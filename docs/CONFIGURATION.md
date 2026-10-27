@@ -2,8 +2,8 @@
 
 Two files, both generated on first start in `plugins/MaceRoulette/`:
 
-* `config.yml` — gameplay, arena, lobby, timings, items and UI toggles (61 leaves, 50 read by
-  `ConfigModel`).
+* `config.yml` — gameplay, arena, lobby, timings, items and UI toggles (50 keys, every one of
+  them read and validated by `ConfigModel`).
 * `messages.yml` — every player-facing string (99 keys, grouped with comments).
 
 Reload both with `/maceroulette reload`. Every value is validated when it is loaded: an invalid /

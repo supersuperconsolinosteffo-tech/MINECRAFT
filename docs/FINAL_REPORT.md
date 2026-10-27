@@ -116,7 +116,7 @@ standalone `/swap`. Permissions: `maceroulette.play` and `maceroulette.swap` (de
 
 ## 7. Configuration
 
-61 config leaves (50 read by `ConfigModel`), 99 message keys. Full reference:
+50 config keys (all read and validated by `ConfigModel`), 99 message keys. Full reference:
 [CONFIGURATION.md](CONFIGURATION.md). Highlights: `match.*` (players, countdown, auto-start),
 `arena.*` (world, centre, radius, shrink, min radius, spawn inset/band, floor thickness, rings,
 clear height, protection, 7 materials), `lobby.*` (position, yaw/pitch, build, compass),
@@ -150,7 +150,7 @@ Install: copy the jar into `plugins/`, restart, then `/maceroulette setlobby`,
 | Compilation | `JAVA=… ./build.sh` | 46 classes compiled, 0 errors, 16 deprecation/unchecked warnings |
 | Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 46, class file version: 65, size: 132096 bytes` → `jar verification: OK` |
 | Unit/integration (headless) | `JAVA=… ./tools/run-tests.sh` | `passed: 147   failed: 0` (9 groups, 200 simulated matches) |
-| Code ↔ resources consistency | `python3 tools/consistency_check.py` | 50/61 config keys read, 99/99 message keys, all permissions declared → `consistency check: OK` |
+| Code ↔ resources consistency | `python3 tools/consistency_check.py` | 50/50 config keys read (the tool also lists the 11 section headers), 99/99 message keys, all permissions declared → `consistency check: OK` |
 
 Details and the per-group breakdown: [TESTING.md](TESTING.md).
 

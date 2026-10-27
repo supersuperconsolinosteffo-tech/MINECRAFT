@@ -93,6 +93,10 @@ permissions: 3 used / 7 declared
 consistency check: OK
 ```
 
+The `61 declared` figure includes the 11 YAML section headers (`match`, `arena`, `arena.center`,
+`arena.materials`, `lobby`, `timings`, `swap`, `clones`, `combat`, `items`, `ui`); the real number
+of configuration leaves is 50 and all 50 are read by `ConfigModel`.
+
 This catches the class of bugs a compiler cannot see: a config key read by `ConfigModel` but
 missing from `config.yml`, a message key used in code but missing from `messages.yml`, a permission
 used in code but not declared in `plugin.yml`, or a command missing from `plugin.yml`.
