@@ -1,0 +1,142 @@
+# ---------------------------------------------------------------------------------------------
+#  Mace Roulette - messages
+#  Colour codes use '&'. Placeholders use {name} and are documented per key in the README.
+#  Missing keys are added automatically with their default value on the next start.
+# ---------------------------------------------------------------------------------------------
+
+# --- prefix ---
+prefix: "&8[&b&lMACE&f&lROULETTE&8] &7"
+
+# --- join ---
+join.success: "&aYou joined the queue &7({current}/{max})&a."
+join.full: "&cThe queue is full."
+join.running: "&cA match is already running - wait for the next one."
+join.eliminated: "&cYou were eliminated in the current match."
+join.already: "&eYou are already in the queue."
+
+# --- leave ---
+leave.success: "&eYou left the queue."
+leave.not-in: "&cYou are not in the queue."
+leave.running: "&cYou cannot leave while the match is running."
+
+# --- queue ---
+queue.waiting: "&7Waiting for players &8(&f{current}/{min}&8)"
+
+# --- countdown ---
+countdown.start: "&bMatch starting in &f{seconds}s &7- &f{current}&7 players ready."
+countdown.tick: "&7Starting in &f{seconds}&7..."
+countdown.cancelled: "&cNot enough players - countdown cancelled."
+
+# --- match ---
+match.start: "&b&lMACE ROULETTE &8- &f{players} players&7. One mace. One chance."
+match.end: "&7Returning to the lobby..."
+match.cancelled: "&cThe match was cancelled."
+match.aborted: "&cThe match ended unexpectedly and was cleaned up."
+
+# --- round ---
+round.title: "&b&lROUND {round}"
+round.subtitle: "&7Arena radius &f{radius}"
+round.choosing: "&e&lTHE MACE IS CHOOSING..."
+round.chosen: "&eTHE MACE HAS CHOSEN &f&l{player}&e!"
+round.chosen-self-title: "&e&lTHE MACE HAS CHOSEN YOU"
+round.chosen-self-subtitle: "&7One strike. Make it count."
+round.delivered: "&a&lYOU HAVE THE MACE"
+round.delivered-others: "&7The mace is in &f{player}&7's hands."
+round.attack-begins: "&cStrike now! &7One attempt only."
+round.timeout: "&7The attempt expired - &cTHE ATTACK FAILED"
+round.hit-clone: "&7That was a mirror image - &cTHE ATTACK FAILED"
+round.failed: "&cTHE ATTACK FAILED"
+round.failed-generic: "&7The mace returned to the center of the arena."
+round.success: "&f{victim} &7was eliminated by the &cMace&7!"
+round.interference: "&cOnly the chosen player may fight this round."
+round.wrong-item: "&cThe Mace is your only weapon this round."
+round.drop-denied: "&cYou cannot drop the mace - the attempt is spent."
+round.wind-charge: "&bWind charge spent. &7The mace is still yours."
+
+# --- swap ---
+swap.used: "&d&lSWAP! &7You exchanged places with your mirror image."
+swap.already: "&cYou already used your swap this match."
+swap.denied-state: "&cYou cannot swap right now."
+swap.eliminated: "&cEliminated players cannot swap."
+swap.not-participant: "&cYou are not in the active match."
+swap.disabled: "&cSwaps are disabled on this server."
+swap.too-close: "&eYou are standing at the arena center - there is no mirror to swap with."
+swap.ready: "&5SWAP: &aREADY"
+swap.used-bar: "&5SWAP: &cUSED"
+
+# --- eliminated ---
+eliminated.broadcast: "&c{player} &7was eliminated. &f{remaining} &7remain."
+eliminated.title: "&c&lELIMINATED"
+eliminated.subtitle: "&7You are now spectating."
+eliminated.hint: "&7Stay in spectator mode - you return to the lobby when the match ends."
+
+# --- spectator ---
+spectator.hint: "&7You are spectating. You return to the lobby when the match ends."
+
+# --- arena ---
+arena.shrinking: "&bThe arena is shrinking..."
+arena.shrunk: "&bArena radius: &f{radius}"
+arena.min-radius: "&bThe arena reached its minimum size."
+
+# --- win ---
+win.title: "&6&lVICTORY"
+win.subtitle: "&f{player} &7wins!"
+win.broadcast: "&6&l{player} WINS MACE ROULETTE!"
+win.you: "&6You won Mace Roulette!"
+
+# --- error ---
+error.generic: "&cSomething went wrong - see the server console."
+error.no-world: "&cWorld &f{world} &cis not loaded."
+
+# --- admin ---
+admin.no-permission: "&cYou do not have permission to do that."
+admin.players-not-enough: "&cAt least &f{min} &cplayers are required to start (now: &f{current}&c)."
+admin.started: "&aMatch forced to start."
+admin.stopped: "&cMatch stopped and cleaned up."
+admin.reload-ok: "&aConfiguration and messages reloaded."
+admin.setlobby: "&aLobby location set to your position."
+admin.setcenter: "&aArena center set to &f{x}, {y}, {z}&a (world &f{world}&a)."
+admin.arena-built: "&aArena generated with radius &f{radius}&a."
+admin.arena-reset: "&aArena restored to its original state."
+admin.lobby-built: "&aLobby generated at the configured location."
+admin.lobby-disabled: "&eLobby generation is disabled (lobby.build: false in config.yml)."
+admin.setup: "&aSetup complete: arena and lobby generated."
+admin.setup-busy: "&cCannot do that while a match is running."
+admin.no-arena: "&cArena is not built yet - run &f/maceroulette setup&c."
+admin.usage: "&7Usage: &f/maceroulette &7<join|leave|start|stop|reload|setcenter|setlobby|setup|buildarena|resetarena|buildlobby|info>"
+admin.unknown-subcommand: "&cUnknown subcommand &f{arg}&c."
+
+# --- info ---
+info.header: "&8&m-----&r &b&lMACE ROULETTE &8&m-----"
+info.lines: "&7State: &f{state}|&7Queue: &f{queue}|&7Alive: &f{alive}|&7Round: &f{round}|&7Arena radius: &f{radius}|&7Clones: &f{clones}|&7Center: &f{x}, {y}, {z} ({world})|&7Lobby: &f{lx}, {ly}, {lz} ({lworld})"
+info.footer: "&8&m---------------------------"
+
+# --- bossbar ---
+bossbar: "&b&lMACE ROULETTE &8- &7Round &f{round} &8- &7Alive &f{alive} &8- &7{phase}"
+bossbar.waiting: "Waiting for players ({current}/{min})"
+bossbar.countdown: "Starting in {seconds}s"
+bossbar.attack: "{player} holds the Mace"
+bossbar.transition: "Next round..."
+
+# --- item ---
+item.mace.name: "&c&lMACE OF FATE"
+item.mace.lore: "&7One strike.|&7One elimination.|&8The mace chose you."
+item.wind.name: "&b&lWIND CHARGE"
+item.wind.lore: "&7Leap into the air.|&8One use only."
+item.compass.name: "&a&lJOIN MACE ROULETTE"
+item.compass.lore: "&7Right-click to join the queue."
+
+# --- lobby ---
+lobby.joined-via-compass: "&aJoining the queue..."
+
+# --- sign ---
+sign.lobby-1: "&b&lMACE ROULETTE"
+sign.lobby-2: "&7/maceroulette join"
+sign.rules-1: "&eONE MACE"
+sign.rules-2: "&7Only the chosen"
+sign.rules-3: "&7player may strike."
+sign.swap-1: "&dONE SWAP"
+sign.swap-2: "&7/swap once"
+sign.swap-3: "&7per match."
+sign.clone-1: "&7Mirrors follow"
+sign.clone-2: "&7their player."

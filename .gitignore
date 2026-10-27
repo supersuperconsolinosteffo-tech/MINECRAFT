@@ -1,0 +1,13 @@
+# build output (rebuild with ./build.sh)
+build/
+target/
+
+# editor / OS noise
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# local server test folders
+run/
+server/

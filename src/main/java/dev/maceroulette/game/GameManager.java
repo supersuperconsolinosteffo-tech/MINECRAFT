@@ -1,0 +1,835 @@
+package dev.maceroulette.game;
+
+import dev.maceroulette.MaceRoulettePlugin;
+import dev.maceroulette.core.ConfigModel;
+import dev.maceroulette.core.GameState;
+import dev.maceroulette.core.MatchSession;
+import dev.maceroulette.core.StateMachine;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
+import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
+import org.bukkit.Location;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.scheduler.BukkitTask;
+
+/**
+ * Orchestrates a whole match: queue, countdown, arena preparation, rounds, mace delivery,
+ * attack window, elimination handling, shrinking, victory and cleanup.
+ *
+ * <p>All transitions go through {@link StateMachine} and all round resolutions through a single
+ * guard, so duplicate callbacks (two damage events, a timeout racing a hit, a disconnect during
+ * the animation) can never end a round twice or eliminate two players for one attempt.</p>
+ */
+public final class GameManager {
+
+    private final MaceRoulettePlugin plugin;
+    private final StateMachine state;
+    private final Set<UUID> queue = new LinkedHashSet<>();
+    private final Set<BukkitTask> tasks = new LinkedHashSet<>();
+    private final Random random = new Random();
+    private MatchSession session;
+    private int countdownRemaining;
+    private BukkitTask countdownTask;
+    private BukkitTask attackTask;
+    private boolean roundFinalised = true;
+    private boolean cleaningUp;
+
+    public GameManager(MaceRoulettePlugin plugin) {
+        this.plugin = plugin;
+        this.state = new StateMachine(message -> plugin.getLogger().warning("[state] " + message));
+    }
+
+    // ------------------------------------------------------------------ accessors
+
+    public GameState state() {
+        return state.current();
+    }
+
+    public StateMachine stateMachine() {
+        return state;
+    }
+
+    public MatchSession session() {
+        return session;
+    }
+
+    public Set<UUID> queue() {
+        return Set.copyOf(queue);
+    }
+
+    public boolean isRunning() {
+        return session != null && state.current().isInMatch();
+    }
+
+    public boolean isQueued(Player player) {
+        return queue.contains(player.getUniqueId());
+    }
+
+    public boolean isParticipant(Player player) {
+        return session != null && session.isParticipant(player.getUniqueId());
+    }
+
+    public boolean isLivingPlayer(Player player) {
+        return session != null && session.isLiving(player.getUniqueId());
+    }
+
+    public Optional<UUID> assassinId() {
+        return session == null ? Optional.empty() : session.assassin();
+    }
+
+    public boolean isActiveAssassin(Player player) {
+        return session != null && session.isActiveAssassin(player.getUniqueId());
+    }
+
+    // ------------------------------------------------------------------ queue
+
+    public void join(Player player) {
+        if (!player.hasPermission("maceroulette.play")) {
+            plugin.ui().send(player, "admin.no-permission");
+            return;
+        }
+        if (session != null && session.isParticipant(player.getUniqueId())) {
+            if (session.isEliminated(player.getUniqueId())) {
+                plugin.ui().send(player, "join.eliminated");
+            } else {
+                plugin.ui().send(player, "join.already");
+            }
+            return;
+        }
+        if (session != null) {
+            plugin.ui().send(player, "join.running");
+            return;
+        }
+        if (queue.contains(player.getUniqueId())) {
+            plugin.ui().send(player, "join.already");
+            return;
+        }
+        if (queue.size() >= plugin.config().maxPlayers) {
+            plugin.ui().send(player, "join.full");
+            return;
+        }
+        queue.add(player.getUniqueId());
+        if (player.getGameMode() == GameMode.SPECTATOR) {
+            player.setGameMode(GameMode.ADVENTURE);
+        }
+        if (!plugin.lobby().isInLobby(player.getLocation())) {
+            plugin.lobby().teleport(player);
+        }
+        plugin.ui().send(player, "join.success",
+                "current", String.valueOf(queue.size()),
+                "max", String.valueOf(plugin.config().maxPlayers));
+        plugin.ui().actionBar(player, "queue.waiting",
+                "current", String.valueOf(queue.size()),
+                "min", String.valueOf(plugin.config().minPlayers));
+        plugin.ui().sound(player, Sound.BLOCK_NOTE_BLOCK_PLING, 0.8f, 1.4f);
+        updateBossBar();
+        tryStartCountdown();
+    }
+
+    public void leave(Player player) {
+        UUID uuid = player.getUniqueId();
+        if (session != null && session.isParticipant(uuid)) {
+            if (session.isLiving(uuid)) {
+                plugin.eliminations().eliminate(player, "leave.success", false);
+            }
+            plugin.ui().send(player, "leave.success");
+            return;
+        }
+        if (queue.remove(uuid)) {
+            plugin.ui().send(player, "leave.success");
+            updateBossBar();
+            if (state.is(GameState.COUNTDOWN) && queue.size() < plugin.config().minPlayers) {
+                cancelCountdown("countdown.cancelled");
+            }
+        } else {
+            plugin.ui().send(player, "leave.not-in");
+        }
+    }
+
+    // ------------------------------------------------------------------ countdown
+
+    private void tryStartCountdown() {
+        if (!plugin.config().autoStart || session != null || !state.is(GameState.WAITING)) {
+            return;
+        }
+        if (queue.size() < plugin.config().minPlayers) {
+            return;
+        }
+        if (!state.transitionTo(GameState.COUNTDOWN)) {
+            return;
+        }
+        countdownRemaining = plugin.config().startCountdownSeconds;
+        plugin.ui().broadcast("countdown.start",
+                "seconds", String.valueOf(countdownRemaining),
+                "current", String.valueOf(queue.size()));
+        updateBossBar();
+        countdownTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            if (!state.is(GameState.COUNTDOWN)) {
+                return;
+            }
+            if (queue.size() < plugin.config().minPlayers) {
+                cancelCountdown("countdown.cancelled");
+                return;
+            }
+            countdownRemaining--;
+            if (countdownRemaining <= 0) {
+                if (countdownTask != null) {
+                    countdownTask.cancel();
+                    countdownTask = null;
+                }
+                startMatch();
+                return;
+            }
+            if (countdownRemaining <= 5 || countdownRemaining % 10 == 0) {
+                plugin.ui().broadcast("countdown.tick", "seconds", String.valueOf(countdownRemaining));
+                for (UUID uuid : queue) {
+                    Player player = Bukkit.getPlayer(uuid);
+                    if (player != null) {
+                        plugin.ui().sound(player, Sound.BLOCK_NOTE_BLOCK_HAT, 0.6f,
+                                1.0f + (10 - Math.min(10, countdownRemaining)) * 0.05f);
+                    }
+                }
+            }
+            updateBossBar();
+        }, 20L, 20L);
+    }
+
+    private void cancelCountdown(String messageKey) {
+        if (countdownTask != null) {
+            countdownTask.cancel();
+            countdownTask = null;
+        }
+        if (state.transitionTo(GameState.WAITING)) {
+            if (messageKey != null) {
+                plugin.ui().broadcast(messageKey);
+            }
+        }
+        updateBossBar();
+    }
+
+    // ------------------------------------------------------------------ match lifecycle
+
+    /** Starts the match immediately (admin command). */
+    public boolean start(org.bukkit.command.CommandSender sender) {
+        if (session != null) {
+            sender.sendMessage(plugin.ui().messages().prefixed("join.running"));
+            return false;
+        }
+        if (queue.size() < plugin.config().minPlayers) {
+            sender.sendMessage(plugin.ui().messages().prefixed("admin.players-not-enough",
+                    "min", String.valueOf(plugin.config().minPlayers),
+                    "current", String.valueOf(queue.size())));
+            return false;
+        }
+        if (countdownTask != null) {
+            countdownTask.cancel();
+            countdownTask = null;
+        }
+        return startMatch();
+    }
+
+    private boolean startMatch() {
+        List<Player> players = new ArrayList<>();
+        for (UUID uuid : queue) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null && player.isOnline()) {
+                players.add(player);
+            }
+        }
+        queue.clear();
+        if (players.size() < plugin.config().minPlayers) {
+            plugin.ui().broadcast("admin.players-not-enough",
+                    "min", String.valueOf(plugin.config().minPlayers),
+                    "current", String.valueOf(players.size()));
+            state.transitionTo(GameState.WAITING);
+            return false;
+        }
+        if (!state.is(GameState.STARTING) && !state.transitionTo(GameState.STARTING)) {
+            return false;
+        }
+        ConfigModel cfg = plugin.config();
+        session = new MatchSession(cfg.maxPlayers, cfg.swapEnabled);
+        for (Player player : players) {
+            session.join(player.getUniqueId());
+        }
+        session.markStarted();
+        plugin.eliminations().clear();
+        roundFinalised = true;
+
+        if (!plugin.arena().build(cfg.startingRadius)) {
+            plugin.getLogger().severe("[game] Could not build the arena - aborting the match.");
+            abortToWaiting("match.cancelled");
+            return false;
+        }
+        List<Location> spawns = plugin.arena().spawnLocations(players.size(), cfg.startingRadius);
+        for (int i = 0; i < players.size(); i++) {
+            Player player = players.get(i);
+            plugin.playerStates().capture(player);
+            plugin.playerStates().enterMatchState(player);
+            Location spawn = i < spawns.size() ? spawns.get(i) : plugin.arena().centerLocation();
+            player.teleport(spawn);
+            player.setFallDistance(0.0f);
+        }
+        plugin.ui().broadcast("match.start", "players", String.valueOf(players.size()));
+        plugin.clones().startTicking();
+        for (Player player : players) {
+            plugin.clones().spawnClone(player);
+            plugin.ui().showBossBar(player, bossBarText());
+        }
+        if (!state.transitionTo(GameState.ROUND_INTRO)) {
+            abortToWaiting("match.cancelled");
+            return false;
+        }
+        plugin.maceManager().showCenterDisplay();
+        beginRound(true);
+        return true;
+    }
+
+    private void beginRound(boolean firstRound) {
+        if (session == null) {
+            return;
+        }
+        session.nextRound();
+        roundFinalised = false;
+        plugin.maceManager().showCenterDisplay();
+        ConfigModel cfg = plugin.config();
+        String round = String.valueOf(session.round());
+        String radius = String.format("%.0f", plugin.arena().currentRadius());
+        for (UUID uuid : session.livingPlayers()) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player == null) {
+                continue;
+            }
+            plugin.ui().title(player, "round.title", "round.subtitle",
+                    "round", round, "radius", radius);
+            plugin.ui().sound(player, Sound.BLOCK_BEACON_ACTIVATE, 0.7f, 1.3f);
+            plugin.ui().swapIndicator(player, session.hasUsedSwap(uuid));
+        }
+        updateBossBar();
+        long delay = firstRound ? 50L : 40L;
+        later(delay, this::announceAssassin);
+    }
+
+    private void announceAssassin() {
+        if (session == null || !state.is(GameState.ROUND_INTRO)) {
+            return;
+        }
+        if (session.livingCount() <= 1) {
+            resolveRound(RoundOutcome.MATCH_DECIDED, null, null);
+            return;
+        }
+        if (!state.transitionTo(GameState.ASSASSIN_ANNOUNCE)) {
+            return;
+        }
+        Optional<UUID> picked = session.selectAssassin(random, plugin.config().allowRepeatAssassin);
+        if (picked.isEmpty()) {
+            resolveRound(RoundOutcome.MATCH_DECIDED, null, null);
+            return;
+        }
+        Player assassin = Bukkit.getPlayer(picked.get());
+        plugin.ui().broadcast("round.choosing");
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            plugin.ui().sound(player, Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, 0.7f, 0.8f);
+        }
+        updateBossBar();
+        later(28L, () -> {
+            if (!state.is(GameState.ASSASSIN_ANNOUNCE)) {
+                return;
+            }
+            plugin.ui().broadcast("round.chosen", "player", assassin != null ? assassin.getName() : "?");
+            if (assassin != null && assassin.isOnline()) {
+                plugin.ui().title(assassin, "round.chosen-self-title", "round.chosen-self-subtitle");
+                plugin.ui().sound(assassin, Sound.ENTITY_WITHER_SPAWN, 0.5f, 1.6f);
+            }
+            long delay = (long) Math.round(plugin.config().announceSeconds * 20.0);
+            later(delay, () -> travelMace(assassin));
+        });
+    }
+
+    private void travelMace(Player assassin) {
+        if (session == null || !state.transitionTo(GameState.MACE_TRAVEL)) {
+            return;
+        }
+        if (assassin == null || !assassin.isOnline()
+                || !session.isActiveAssassin(assassin.getUniqueId())
+                || !assassin.getUniqueId().equals(session.assassin().orElse(null))) {
+            resolveRound(RoundOutcome.ASSASSIN_LEFT, null, null);
+            return;
+        }
+        plugin.maceManager().animateTo(assassin, plugin.config().maceTravelSeconds,
+                () -> deliverItems(assassin));
+    }
+
+    private void deliverItems(Player assassin) {
+        if (session == null || !state.transitionTo(GameState.ATTACK)) {
+            return;
+        }
+        if (assassin == null || !assassin.isOnline() || !session.attemptActive()) {
+            resolveRound(RoundOutcome.ASSASSIN_LEFT, null, null);
+            return;
+        }
+        plugin.items().purge(assassin);
+        ItemStack mace = plugin.items().mace();
+        ItemStack windCharge = plugin.items().windCharge();
+        assassin.getInventory().setItem(0, mace);
+        assassin.getInventory().setItem(1, windCharge);
+        assassin.getInventory().setHeldItemSlot(0);
+        assassin.updateInventory();
+        plugin.ui().send(assassin, "round.delivered");
+        plugin.ui().title(assassin, "round.delivered", "round.attack-begins");
+        plugin.ui().broadcast("round.delivered-others", "player", assassin.getName());
+        plugin.ui().sound(assassin, Sound.ITEM_TRIDENT_RETURN, 1.0f, 1.2f);
+        plugin.ui().particles(assassin.getLocation(), Particle.ENCHANT, 25, 0.5, 0.8, 0.5, 0.1);
+        plugin.ui().swapIndicator(assassin, session.hasUsedSwap(assassin.getUniqueId()));
+        updateBossBar();
+
+        long timeout = (long) Math.round(plugin.config().attackSeconds * 20.0);
+        attackTask = later(timeout, () -> {
+            if (state.is(GameState.ATTACK)) {
+                resolveRound(RoundOutcome.TIMEOUT, null, null);
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ round resolution
+
+    /**
+     * Single entry point for ending the current round. Safe to call from any listener:
+     * once a round is finalised, further calls are ignored.
+     */
+    public void resolveRound(RoundOutcome outcome, Player victim, Player killer) {
+        if (roundFinalised || session == null) {
+            return;
+        }
+        roundFinalised = true;
+        cancelAttackTask();
+        session.resolveRoundWithoutHit();
+        if (!state.transitionTo(GameState.ROUND_RESOLVING)) {
+            plugin.getLogger().warning("[game] Could not enter ROUND_RESOLVING from " + state.current());
+        }
+        plugin.maceManager().hideCenterDisplay();
+        purgeParticipants();
+
+        if (victim != null && outcome == RoundOutcome.HIT_REAL_PLAYER) {
+            plugin.ui().broadcast("round.success",
+                    "victim", victim.getName(),
+                    "killer", killer != null ? killer.getName() : "?");
+            Location location = victim.getLocation();
+            plugin.ui().sound(location, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 1.0f, 1.0f);
+            plugin.ui().particles(location, Particle.EXPLOSION_EMITTER, 1, 0.1);
+            if (location.getWorld() != null) {
+                location.getWorld().strikeLightningEffect(location);
+            }
+            plugin.eliminations().eliminate(victim, null, false);
+        } else {
+            switch (outcome) {
+                case HIT_CLONE -> {
+                    plugin.ui().broadcast("round.hit-clone");
+                    plugin.ui().broadcast("round.failed");
+                }
+                case TIMEOUT -> {
+                    plugin.ui().broadcast("round.timeout");
+                    plugin.ui().broadcast("round.failed");
+                }
+                case MATCH_DECIDED -> {
+                    // no extra message: the win screen follows immediately
+                }
+                case ASSASSIN_LEFT, ASSASSIN_DIED -> {
+                    plugin.ui().broadcast("round.failed");
+                }
+                default -> plugin.ui().broadcast("round.failed");
+            }
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                plugin.ui().sound(player, Sound.BLOCK_ANVIL_LAND, 0.5f, 0.7f);
+            }
+        }
+        updateBossBar();
+        long delay = (long) Math.round(plugin.config().roundTransitionSeconds * 20.0);
+        later(delay, this::afterRound);
+    }
+
+    private void afterRound() {
+        if (session == null) {
+            return;
+        }
+        Optional<UUID> winner = session.winner();
+        if (winner.isPresent()) {
+            endMatch(winner.get());
+            return;
+        }
+        if (session.livingCount() <= 0) {
+            plugin.getLogger().warning("[game] No living players left - aborting the match.");
+            abortToWaiting("match.cancelled");
+            return;
+        }
+        shrinkAndContinue();
+    }
+
+    private void shrinkAndContinue() {
+        if (!state.transitionTo(GameState.SHRINKING)) {
+            return;
+        }
+        ConfigModel cfg = plugin.config();
+        double before = plugin.arena().currentRadius();
+        double after = Math.max(cfg.minRadius, before - cfg.shrinkPerRound);
+        if (after < before - 1.0E-4) {
+            plugin.ui().broadcast("arena.shrinking");
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                plugin.ui().sound(player, Sound.BLOCK_BEACON_DEACTIVATE, 0.6f, 0.7f);
+            }
+            plugin.arena().shrink(after);
+            clampLivingPlayers();
+            plugin.ui().broadcast("arena.shrunk", "radius", String.format("%.0f", plugin.arena().currentRadius()));
+        } else {
+            plugin.ui().broadcast("arena.min-radius");
+        }
+        updateBossBar();
+        long delay = (long) Math.round(cfg.shrinkSeconds * 20.0);
+        later(delay, () -> {
+            if (state.transitionTo(GameState.ROUND_INTRO)) {
+                beginRound(false);
+            }
+        });
+    }
+
+    private void clampLivingPlayers() {
+        if (session == null) {
+            return;
+        }
+        for (UUID uuid : session.livingPlayers()) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player == null) {
+                continue;
+            }
+            if (!plugin.arena().isInsideArena(player.getLocation())) {
+                Location safe = plugin.arena().clampInsideArena(player.getLocation(), 1.2);
+                player.teleport(safe);
+                plugin.clones().refresh(player);
+            }
+        }
+    }
+
+    private void endMatch(UUID winnerId) {
+        if (session == null) {
+            return;
+        }
+        if (!state.isAny(GameState.ROUND_RESOLVING, GameState.SHRINKING, GameState.ROUND_INTRO,
+                GameState.ASSASSIN_ANNOUNCE, GameState.MACE_TRAVEL, GameState.ATTACK)) {
+            return;
+        }
+        if (!state.transitionTo(GameState.ENDING)) {
+            return;
+        }
+        Player winner = Bukkit.getPlayer(winnerId);
+        String name = winner != null ? winner.getName() : "A player";
+        plugin.ui().broadcast("win.broadcast", "player", name);
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            plugin.ui().title(player, "win.title", "win.subtitle", "player", name);
+            plugin.ui().sound(player, Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
+            plugin.ui().particles(player.getLocation().add(0, 1, 0), Particle.FIREWORK, 40, 0.8);
+        }
+        if (winner != null) {
+            plugin.ui().send(winner, "win.you");
+        }
+        updateBossBar();
+        later((long) Math.round(plugin.config().endingSeconds * 20.0), this::cleanupAndReset);
+    }
+
+    // ------------------------------------------------------------------ elimination hooks
+
+    /** Called by {@link EliminationManager} after a player was removed from the living set. */
+    public void onEliminationResolved(Player victim, boolean lastStanding) {
+        if (session == null) {
+            return;
+        }
+        boolean wasAssassin = session.assassin().map(uuid -> uuid.equals(victim.getUniqueId())).orElse(false);
+        if (wasAssassin && state.isAny(GameState.ATTACK, GameState.MACE_TRAVEL)) {
+            resolveRound(RoundOutcome.ASSASSIN_DIED, null, null);
+            return;
+        }
+        if (lastStanding) {
+            resolveRound(RoundOutcome.MATCH_DECIDED, null, null);
+        }
+    }
+
+    /** Called by combat handling when the assassin's mace connects with a mirrored clone. */
+    public void onCloneHit(Player assassin) {
+        if (session == null || !session.isActiveAssassin(assassin.getUniqueId())) {
+            return;
+        }
+        resolveRound(RoundOutcome.HIT_CLONE, null, null);
+    }
+
+    /** Called when the mace connects with a real, living opponent. */
+    public void onMaceHit(Player assassin, Player victim) {
+        if (session == null || !session.isActiveAssassin(assassin.getUniqueId())) {
+            return;
+        }
+        if (!session.isLiving(victim.getUniqueId()) || victim.equals(assassin)) {
+            return;
+        }
+        if (roundFinalised) {
+            return;
+        }
+        resolveRound(RoundOutcome.HIT_REAL_PLAYER, victim, assassin);
+    }
+
+    // ------------------------------------------------------------------ cleanup
+
+    private void cleanupAndReset() {
+        if (cleaningUp) {
+            return;
+        }
+        cleaningUp = true;
+        try {
+            state.forceReset();
+            cancelAllTasks();
+            plugin.maceManager().cleanup();
+            plugin.clones().clearImmediately();
+            plugin.ui().destroyBossBar();
+            plugin.items().purgeAll();
+            restoreParticipants();
+            plugin.arena().restore();
+            if (session != null) {
+                session.close();
+                session = null;
+            }
+            queue.clear();
+            roundFinalised = true;
+            state.transitionTo(GameState.WAITING);
+            plugin.lobby().giveCompass();
+            updateBossBar();
+        } finally {
+            cleaningUp = false;
+        }
+        tryStartCountdown();
+    }
+
+    private void purgeParticipants() {
+        if (session == null) {
+            plugin.items().purgeAll();
+            return;
+        }
+        for (UUID uuid : session.participants()) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null) {
+                plugin.items().purge(player);
+            }
+        }
+    }
+
+    private void restoreParticipants() {
+        for (UUID uuid : plugin.playerStates().tracked()) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player == null) {
+                continue; // stays pending and is restored when the player rejoins
+            }
+            plugin.playerStates().restore(player);
+            if (plugin.lobby().isBuilt()) {
+                // The generated lobby is the safe return point; without one the snapshot location
+                // (already restored above) stays authoritative.
+                plugin.lobby().teleport(player);
+            }
+        }
+    }
+
+    /** Aborts the match and returns to WAITING without a winner (admin stop, fatal error). */
+    public void abortToWaiting(String messageKey) {
+        if (messageKey != null) {
+            plugin.ui().broadcast(messageKey);
+        }
+        cleanupAndReset();
+    }
+
+    public void stop(String messageKey) {
+        if (session == null) {
+            if (state.is(GameState.COUNTDOWN)) {
+                cancelCountdown(messageKey);
+            }
+            return;
+        }
+        if (messageKey != null) {
+            plugin.ui().broadcast(messageKey);
+        }
+        cleanupAndReset();
+    }
+
+    /** Full shutdown used by {@code onDisable()}: restores the world and every player. */
+    public void shutdown() {
+        cancelAllTasks();
+        plugin.maceManager().cleanup();
+        plugin.clones().clearImmediately();
+        plugin.ui().destroyBossBar();
+        plugin.items().purgeAll();
+        for (UUID uuid : plugin.playerStates().tracked()) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null) {
+                plugin.playerStates().restore(player);
+            }
+        }
+        plugin.arena().restore();
+        if (session != null) {
+            session.close();
+            session = null;
+        }
+        state.forceReset();
+        state.transitionTo(GameState.WAITING);
+        queue.clear();
+    }
+
+    // ------------------------------------------------------------------ player session events
+
+    public void handleQuit(Player player) {
+        queue.remove(player.getUniqueId());
+        if (session == null || !session.isParticipant(player.getUniqueId())) {
+            plugin.playerStates().forget(player.getUniqueId());
+        }
+        if (session == null) {
+            return;
+        }
+        if (session.isParticipant(player.getUniqueId()) && session.isLiving(player.getUniqueId())) {
+            plugin.eliminations().eliminate(player, "round.failed", true);
+        }
+        if (state.is(GameState.COUNTDOWN) && queue.size() < plugin.config().minPlayers) {
+            cancelCountdown("countdown.cancelled");
+        }
+        updateBossBar();
+    }
+
+    public void handleJoin(Player player) {
+        UUID uuid = player.getUniqueId();
+        if (session != null && session.isParticipant(uuid)) {
+            session.reconnect(uuid);
+            if (session.isEliminated(uuid)) {
+                plugin.eliminations().sendToSpectator(player);
+                plugin.ui().send(player, "spectator.hint");
+            }
+            return;
+        }
+        if (plugin.playerStates().has(uuid)) {
+            // The player was part of an earlier match and left before it ended.
+            plugin.playerStates().restore(player);
+            if (plugin.lobby().isBuilt()) {
+                // The generated lobby is the safe return point; without one the snapshot location
+                // (already restored above) stays authoritative.
+                plugin.lobby().teleport(player);
+            }
+        } else if (plugin.config().giveLobbyCompass) {
+            plugin.lobby().giveCompass(player);
+        }
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private void updateBossBar() {
+        String text = bossBarText();
+        float progress = 1.0f;
+        if (state.is(GameState.COUNTDOWN)) {
+            progress = Math.max(0.0f, Math.min(1.0f, countdownRemaining
+                    / (float) Math.max(1, plugin.config().startCountdownSeconds)));
+        }
+        plugin.ui().updateBossBar(text, progress);
+    }
+
+    private String bossBarText() {
+        ConfigModel cfg = plugin.config();
+        String round = session == null ? "0" : String.valueOf(session.round());
+        String alive = session == null ? "0" : String.valueOf(session.livingCount());
+        String phase = switch (state.current()) {
+            case WAITING -> plugin.ui().messages().text("bossbar.waiting",
+                    "current", String.valueOf(queue.size()),
+                    "min", String.valueOf(cfg.minPlayers));
+            case COUNTDOWN -> plugin.ui().messages().text("bossbar.countdown",
+                    "seconds", String.valueOf(Math.max(0, countdownRemaining)));
+            case ATTACK -> plugin.ui().messages().text("bossbar.attack",
+                    "player", session.assassin().map(uuid -> {
+                        Player player = Bukkit.getPlayer(uuid);
+                        return player != null ? player.getName() : "?";
+                    }).orElse("?"));
+            default -> plugin.ui().messages().text("bossbar.transition");
+        };
+        return plugin.ui().messages().text("bossbar", "round", round, "alive", alive, "phase", phase);
+    }
+
+    private void cancelAttackTask() {
+        if (attackTask != null) {
+            attackTask.cancel();
+            attackTask = null;
+        }
+    }
+
+    private void cancelAllTasks() {
+        for (BukkitTask task : new ArrayList<>(tasks)) {
+            task.cancel();
+        }
+        tasks.clear();
+        if (countdownTask != null) {
+            countdownTask.cancel();
+            countdownTask = null;
+        }
+        cancelAttackTask();
+    }
+
+    /** Schedules a task that is automatically cancelled on match cleanup. */
+    private BukkitTask later(long delayTicks, Runnable action) {
+        BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            tasks.removeIf(BukkitTask::isCancelled);
+            action.run();
+        }, Math.max(1L, delayTicks));
+        tasks.add(task);
+        return task;
+    }
+
+    public int countdownRemaining() {
+        return countdownRemaining;
+    }
+
+    public String phaseName() {
+        return state.current().name();
+    }
+
+    public boolean hasActiveSession() {
+        return session != null;
+    }
+
+    public List<UUID> livingPlayers() {
+        return session == null ? List.of() : session.livingPlayers();
+    }
+
+    /** Safety tick: keeps the boss bar in sync and detects players who left the arena. */
+    public void tick() {
+        if (session == null) {
+            return;
+        }
+        if (!state.current().isInMatch()) {
+            return;
+        }
+        for (UUID uuid : session.livingPlayers()) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player == null) {
+                continue;
+            }
+            if (plugin.arena().isBelowVoidThreshold(player.getLocation())) {
+                plugin.ui().send(player, "round.failed");
+                plugin.eliminations().eliminate(player, "round.failed", false);
+            }
+        }
+        if (state.is(GameState.ATTACK)) {
+            for (UUID uuid : session.livingPlayers()) {
+                Player player = Bukkit.getPlayer(uuid);
+                if (player != null) {
+                    plugin.ui().swapIndicator(player, session.hasUsedSwap(uuid));
+                }
+            }
+        }
+    }
+}

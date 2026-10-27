@@ -1,0 +1,330 @@
+package dev.maceroulette.command;
+
+import dev.maceroulette.MaceRoulettePlugin;
+import dev.maceroulette.core.ConfigModel;
+import dev.maceroulette.core.GameState;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
+import org.bukkit.entity.Player;
+
+/** {@code /maceroulette} - player commands plus the administrative setup toolkit. */
+public final class MaceRouletteCommand implements CommandExecutor, TabCompleter {
+
+    private static final List<String> PLAYER_SUBCOMMANDS = List.of("help", "join", "leave", "info");
+    private static final List<String> ADMIN_SUBCOMMANDS = List.of("start", "stop", "reload", "setcenter",
+            "setlobby", "setup", "buildarena", "resetarena", "buildlobby", "removelobby");
+
+    private final MaceRoulettePlugin plugin;
+
+    public MaceRouletteCommand(MaceRoulettePlugin plugin) {
+        this.plugin = plugin;
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (args.length == 0) {
+            sendUsage(sender);
+            return true;
+        }
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        switch (sub) {
+            case "join" -> join(sender);
+            case "leave" -> leave(sender);
+            case "swap" -> swap(sender);
+            case "start" -> start(sender);
+            case "stop" -> stop(sender);
+            case "reload" -> reload(sender);
+            case "setcenter" -> setCenter(sender);
+            case "setlobby" -> setLobby(sender);
+            case "setup" -> setup(sender);
+            case "buildarena" -> buildArena(sender);
+            case "resetarena" -> resetArena(sender);
+            case "buildlobby" -> buildLobby(sender);
+            case "removelobby" -> removeLobby(sender);
+            case "info" -> info(sender);
+            case "help" -> sendUsage(sender);
+            default -> {
+                sender.sendMessage(plugin.messages().prefixed("admin.unknown-subcommand", "arg", sub));
+                sendUsage(sender);
+            }
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ player commands
+
+    private void join(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage(plugin.messages().prefixed("swap.not-participant"));
+            return;
+        }
+        plugin.game().join(player);
+    }
+
+    private void leave(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage(plugin.messages().prefixed("swap.not-participant"));
+            return;
+        }
+        plugin.game().leave(player);
+    }
+
+    private void swap(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            return;
+        }
+        plugin.swaps().requestSwap(player);
+    }
+
+    // ------------------------------------------------------------------ admin commands
+
+    private boolean requireAdmin(CommandSender sender, String node) {
+        if (sender.hasPermission("maceroulette.admin") || sender.hasPermission("maceroulette.admin." + node)) {
+            return true;
+        }
+        sender.sendMessage(plugin.messages().prefixed("admin.no-permission"));
+        return false;
+    }
+
+    private void start(CommandSender sender) {
+        if (!requireAdmin(sender, "start")) {
+            return;
+        }
+        if (plugin.game().start(sender)) {
+            sender.sendMessage(plugin.messages().prefixed("admin.started"));
+        }
+    }
+
+    private void stop(CommandSender sender) {
+        if (!requireAdmin(sender, "stop")) {
+            return;
+        }
+        plugin.game().stop("match.cancelled");
+        sender.sendMessage(plugin.messages().prefixed("admin.stopped"));
+    }
+
+    private void reload(CommandSender sender) {
+        if (!requireAdmin(sender, "reload")) {
+            return;
+        }
+        plugin.reloadEverything();
+        sender.sendMessage(plugin.messages().prefixed("admin.reload-ok"));
+    }
+
+    private void setCenter(CommandSender sender) {
+        if (!requireAdmin(sender, "setup")) {
+            return;
+        }
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
+            return;
+        }
+        Location location = player.getLocation();
+        int floorY = location.getBlockY() - 1;
+        plugin.getConfig().set("arena.world", location.getWorld().getName());
+        plugin.getConfig().set("arena.center.x", location.getBlockX() + 0.5);
+        plugin.getConfig().set("arena.center.y", (double) floorY);
+        plugin.getConfig().set("arena.center.z", location.getBlockZ() + 0.5);
+        plugin.saveConfig();
+        plugin.reloadEverything();
+        sender.sendMessage(plugin.messages().prefixed("admin.setcenter",
+                "x", String.valueOf(location.getBlockX() + 0.5),
+                "y", String.valueOf(floorY),
+                "z", String.valueOf(location.getBlockZ() + 0.5),
+                "world", location.getWorld().getName()));
+    }
+
+    private void setLobby(CommandSender sender) {
+        if (!requireAdmin(sender, "setup")) {
+            return;
+        }
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
+            return;
+        }
+        Location location = player.getLocation();
+        plugin.getConfig().set("lobby.world", location.getWorld().getName());
+        plugin.getConfig().set("lobby.x", location.getBlockX() + 0.5);
+        plugin.getConfig().set("lobby.y", (double) location.getBlockY());
+        plugin.getConfig().set("lobby.z", location.getBlockZ() + 0.5);
+        plugin.getConfig().set("lobby.yaw", (double) location.getYaw());
+        plugin.getConfig().set("lobby.pitch", (double) location.getPitch());
+        plugin.saveConfig();
+        plugin.reloadEverything();
+        sender.sendMessage(plugin.messages().prefixed("admin.setlobby"));
+    }
+
+    private void setup(CommandSender sender) {
+        if (!requireAdmin(sender, "setup")) {
+            return;
+        }
+        if (plugin.game().isRunning()) {
+            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
+            return;
+        }
+        ConfigModel cfg = plugin.config();
+        boolean arenaOk = plugin.arena().build(cfg.startingRadius);
+        boolean lobbyOk = cfg.buildLobby ? plugin.lobby().build() : plugin.lobby().isBuilt();
+        if (!arenaOk) {
+            sender.sendMessage(plugin.messages().prefixed("error.no-world", "world", cfg.arenaWorld));
+            return;
+        }
+        org.bukkit.World lobbyWorld = Bukkit.getWorld(cfg.lobbyWorld);
+        if (lobbyWorld != null) {
+            lobbyWorld.setSpawnLocation((int) Math.floor(cfg.lobbyX), (int) Math.floor(cfg.lobbyY),
+                    (int) Math.floor(cfg.lobbyZ));
+        }
+        sender.sendMessage(plugin.messages().prefixed("admin.setup"));
+        sender.sendMessage(plugin.messages().prefixed("admin.arena-built",
+                "radius", String.format("%.0f", cfg.startingRadius)));
+        if (lobbyOk) {
+            sender.sendMessage(plugin.messages().prefixed("admin.lobby-built"));
+        }
+    }
+
+    private void buildArena(CommandSender sender) {
+        if (!requireAdmin(sender, "setup")) {
+            return;
+        }
+        if (plugin.game().isRunning()) {
+            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
+            return;
+        }
+        ConfigModel cfg = plugin.config();
+        if (plugin.arena().build(cfg.startingRadius)) {
+            sender.sendMessage(plugin.messages().prefixed("admin.arena-built",
+                    "radius", String.format("%.0f", cfg.startingRadius)));
+        } else {
+            sender.sendMessage(plugin.messages().prefixed("error.no-world", "world", cfg.arenaWorld));
+        }
+    }
+
+    private void resetArena(CommandSender sender) {
+        if (!requireAdmin(sender, "setup")) {
+            return;
+        }
+        if (plugin.game().isRunning()) {
+            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
+            return;
+        }
+        plugin.arena().restore();
+        sender.sendMessage(plugin.messages().prefixed("admin.arena-reset"));
+    }
+
+    private void buildLobby(CommandSender sender) {
+        if (!requireAdmin(sender, "setup")) {
+            return;
+        }
+        if (plugin.game().isRunning()) {
+            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
+            return;
+        }
+        if (!plugin.config().buildLobby) {
+            sender.sendMessage(plugin.messages().prefixed("admin.lobby-disabled"));
+            return;
+        }
+        if (plugin.lobby().build()) {
+            sender.sendMessage(plugin.messages().prefixed("admin.lobby-built"));
+        } else {
+            sender.sendMessage(plugin.messages().prefixed("error.no-world",
+                    "world", plugin.config().lobbyWorld));
+        }
+    }
+
+    private void removeLobby(CommandSender sender) {
+        if (!requireAdmin(sender, "setup")) {
+            return;
+        }
+        if (plugin.game().isRunning()) {
+            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
+            return;
+        }
+        plugin.lobby().remove();
+        sender.sendMessage(plugin.messages().prefixed("admin.arena-reset"));
+    }
+
+    // ------------------------------------------------------------------ info
+
+    private void info(CommandSender sender) {
+        ConfigModel cfg = plugin.config();
+        var game = plugin.game();
+        sender.sendMessage(plugin.messages().component("info.header"));
+        String state = game.state().name();
+        String queue = game.queue().size() + "/" + cfg.maxPlayers;
+        String alive = game.session() == null ? "0" : String.valueOf(game.session().livingCount());
+        String round = game.session() == null ? "0" : String.valueOf(game.session().round());
+        String radius = String.format("%.0f", plugin.arena().currentRadius());
+        String clones = plugin.clones().cloneCount() + " (" + plugin.clones().rendererStatus() + ")";
+        String lines = plugin.messages().raw("info.lines");
+        for (String line : lines.split("\\|")) {
+            sender.sendMessage(dev.maceroulette.util.Text.of(
+                    dev.maceroulette.config.Messages.apply(line,
+                            "state", state,
+                            "queue", queue,
+                            "alive", alive,
+                            "round", round,
+                            "radius", radius,
+                            "clones", clones,
+                            "x", String.format("%.1f", cfg.centerX),
+                            "y", String.format("%.0f", cfg.centerY),
+                            "z", String.format("%.1f", cfg.centerZ),
+                            "world", cfg.arenaWorld,
+                            "lx", String.format("%.1f", cfg.lobbyX),
+                            "ly", String.format("%.0f", cfg.lobbyY),
+                            "lz", String.format("%.1f", cfg.lobbyZ),
+                            "lworld", cfg.lobbyWorld)));
+        }
+        sender.sendMessage(plugin.messages().component("info.footer"));
+        if (sender instanceof Player player) {
+            player.sendMessage(dev.maceroulette.util.Text.of("&8arena built: &7" + plugin.arena().isBuilt()
+                    + "&8, lobby generated: &7" + plugin.lobby().isBuilt()
+                    + "&8, swap used: &7" + (game.session() != null
+                    && game.session().hasUsedSwap(player.getUniqueId()))));
+        }
+    }
+
+    private void sendUsage(CommandSender sender) {
+        sender.sendMessage(plugin.messages().component("admin.usage"));
+        if (sender.hasPermission("maceroulette.admin")) {
+            sender.sendMessage(dev.maceroulette.util.Text.of("&7Admin: &f"
+                    + String.join(", ", ADMIN_SUBCOMMANDS)));
+        }
+        sender.sendMessage(dev.maceroulette.util.Text.of("&7Player: &f"
+                + String.join(", ", PLAYER_SUBCOMMANDS)));
+    }
+
+    // ------------------------------------------------------------------ tab completion
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if (args.length != 1) {
+            return List.of();
+        }
+        String prefix = args[0].toLowerCase(Locale.ROOT);
+        List<String> options = new ArrayList<>(PLAYER_SUBCOMMANDS);
+        for (String admin : ADMIN_SUBCOMMANDS) {
+            if (sender.hasPermission("maceroulette.admin") || sender.hasPermission("maceroulette.admin." + admin)) {
+                options.add(admin);
+            }
+        }
+        List<String> out = new ArrayList<>();
+        for (String option : options) {
+            if (option.startsWith(prefix)) {
+                out.add(option);
+            }
+        }
+        return out;
+    }
+
+    /** Exposed for tests: allowed states for /swap. */
+    public static boolean swapAllowed(GameState state) {
+        return state.isSwapAllowed();
+    }
+}

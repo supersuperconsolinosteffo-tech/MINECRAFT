@@ -1,0 +1,303 @@
+package dev.maceroulette.game;
+
+import dev.maceroulette.MaceRoulettePlugin;
+import dev.maceroulette.core.CircleGeometry;
+import dev.maceroulette.core.ConfigModel;
+import dev.maceroulette.core.Vec2;
+import dev.maceroulette.game.clone.CloneRenderer;
+import dev.maceroulette.game.clone.MannequinCloneRenderer;
+import dev.maceroulette.game.clone.PacketCloneRenderer;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Player;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.scheduler.BukkitTask;
+
+/**
+ * Keeps one clone per living player and drives the exact reflection relationship
+ * {@code Q = 2C - P} on every tick - continuously, never only at spawn.
+ *
+ * <p>The clone visuals come from a {@link CloneRenderer}. An invisible armour-stand hitbox is
+ * attached to every clone so "the assassin hit a mirror image" can be detected and handled as a
+ * failed attempt instead of being an invisible miss.</p>
+ */
+public final class CloneManager {
+
+    private final MaceRoulettePlugin plugin;
+    private final Set<UUID> tracked = new LinkedHashSet<>();
+    private final Map<UUID, ArmorStand> hitboxes = new HashMap<>();
+    private final NamespacedKey hitboxKey;
+    private CloneRenderer renderer;
+    private BukkitTask task;
+    private String rendererStatus = "not started";
+
+    public CloneManager(MaceRoulettePlugin plugin) {
+        this.plugin = plugin;
+        this.hitboxKey = new NamespacedKey(plugin, "clone_hitbox");
+    }
+
+    public void prepare() {
+        ConfigModel cfg = plugin.config();
+        if (!cfg.clonesEnabled) {
+            renderer = new MannequinCloneRenderer(plugin);
+            rendererStatus = "disabled by configuration";
+            return;
+        }
+        String mode = cfg.cloneRenderer;
+        if (mode.equals("mannequin")) {
+            renderer = new MannequinCloneRenderer(plugin);
+            rendererStatus = "mannequin (forced by config)";
+            return;
+        }
+        PacketCloneRenderer packetRenderer = new PacketCloneRenderer(plugin);
+        if (packetRenderer.initialise()) {
+            renderer = packetRenderer;
+            rendererStatus = "packets (fake players)";
+            return;
+        }
+        if (mode.equals("packets")) {
+            plugin.getLogger().warning("[clones] clones.renderer is 'packets' but the server classes "
+                    + "are not compatible; using mannequin clones instead.");
+        }
+        renderer = new MannequinCloneRenderer(plugin);
+        rendererStatus = "mannequin (packet fallback)";
+    }
+
+    public void startTicking() {
+        stopTicking();
+        ConfigModel cfg = plugin.config();
+        int interval = Math.max(1, cfg.cloneUpdateIntervalTicks);
+        task = plugin.getServer().getScheduler().runTaskTimer(plugin, this::tick, 1L, interval);
+    }
+
+    public void stopTicking() {
+        if (task != null) {
+            task.cancel();
+            task = null;
+        }
+    }
+
+    /** Mirror of the player's current position across the arena center. */
+    public Location mirrorLocation(Player player) {
+        ConfigModel cfg = plugin.config();
+        Vec2 mirror = CircleGeometry.mirror(new Vec2(player.getLocation().getX(), player.getLocation().getZ()),
+                cfg.center());
+        Location out = player.getLocation().clone();
+        out.setX(mirror.x());
+        out.setZ(mirror.z());
+        out.setYaw(CircleGeometry.mirrorYaw(player.getLocation().getYaw()));
+        out.setPitch(CircleGeometry.mirrorPitch(player.getLocation().getPitch()));
+        return out;
+    }
+
+    public void spawnClone(Player player) {
+        if (renderer == null) {
+            prepare();
+        }
+        try {
+            renderer.spawn(player);
+        } catch (Throwable t) {
+            plugin.getLogger().warning("[clones] " + renderer.name() + " failed to spawn a clone for "
+                    + player.getName() + ": " + t.getMessage());
+        }
+        tracked.add(player.getUniqueId());
+        Location mirrored = mirrorLocation(player);
+        try {
+            renderer.update(player, mirrored);
+        } catch (Throwable ignored) {
+            // the next tick will retry
+        }
+        updateHitbox(player, mirrored);
+        if (!renderer.isActive() && renderer instanceof MannequinCloneRenderer) {
+            rendererStatus = "mannequin (" + renderer.status() + ")";
+        }
+    }
+
+    /** Forces an immediate refresh (used right after a swap so no duplicate is visible). */
+    public void refresh(Player player) {
+        if (!tracked.contains(player.getUniqueId()) || renderer == null) {
+            return;
+        }
+        Location mirrored = mirrorLocation(player);
+        try {
+            renderer.update(player, mirrored);
+        } catch (Throwable t) {
+            plugin.getLogger().fine("[clones] refresh failed: " + t.getMessage());
+        }
+        updateHitbox(player, mirrored);
+    }
+
+    public void removeClone(Player player) {
+        tracked.remove(player.getUniqueId());
+        if (renderer != null) {
+            try {
+                renderer.remove(player);
+            } catch (Throwable t) {
+                plugin.getLogger().fine("[clones] remove failed for " + player.getName() + ": " + t.getMessage());
+            }
+        }
+        ArmorStand hitbox = hitboxes.remove(player.getUniqueId());
+        if (hitbox != null && hitbox.isValid()) {
+            hitbox.remove();
+        }
+    }
+
+    public void removeAll() {
+        for (UUID uuid : Set.copyOf(tracked)) {
+            Player player = plugin.getServer().getPlayer(uuid);
+            if (player != null) {
+                removeClone(player);
+            } else {
+                tracked.remove(uuid);
+            }
+        }
+        for (ArmorStand stand : hitboxes.values()) {
+            if (stand != null && stand.isValid()) {
+                stand.remove();
+            }
+        }
+        hitboxes.clear();
+        tracked.clear();
+        if (renderer != null) {
+            try {
+                renderer.removeAll();
+            } catch (Throwable t) {
+                plugin.getLogger().fine("[clones] renderer cleanup failed: " + t.getMessage());
+            }
+        }
+    }
+
+    private void updateHitbox(Player player, Location mirrored) {
+        ConfigModel cfg = plugin.config();
+        if (renderer != null && renderer.providesHitbox()) {
+            // The visual body itself is the hitbox and is already positioned by renderer.update().
+            ArmorStand existing = hitboxes.remove(player.getUniqueId());
+            if (existing != null && existing.isValid()) {
+                existing.remove();
+            }
+            return;
+        }
+        if (!cfg.cloneHitbox) {
+            ArmorStand existing = hitboxes.remove(player.getUniqueId());
+            if (existing != null && existing.isValid()) {
+                existing.remove();
+            }
+            return;
+        }
+        // The armour stand stands on the same block as the mirrored player: its 1.975 block tall
+        // hitbox then covers exactly the same volume as the real player model.
+        Location hitboxLocation = mirrored.clone();
+        ArmorStand stand = hitboxes.get(player.getUniqueId());
+        if (stand == null || !stand.isValid()) {
+            stand = mirrored.getWorld().spawn(hitboxLocation, ArmorStand.class, entity -> {
+                entity.setInvisible(true);
+                entity.setBasePlate(false);
+                entity.setArms(false);
+                entity.setGravity(false);
+                entity.setInvulnerable(false);
+                entity.setSilent(true);
+                entity.setPersistent(false);
+                entity.setCollidable(false);
+                entity.setCanPickupItems(false);
+                entity.setCustomNameVisible(false);
+                entity.setRemoveWhenFarAway(false);
+                entity.getPersistentDataContainer().set(hitboxKey, PersistentDataType.STRING,
+                        player.getUniqueId().toString());
+            });
+            hitboxes.put(player.getUniqueId(), stand);
+        } else {
+            stand.teleport(hitboxLocation);
+        }
+    }
+
+    /** Returns the owner UUID when the entity is a clone hitbox. */
+    public UUID ownerOfHitbox(Entity entity) {
+        if (!(entity instanceof ArmorStand stand)) {
+            return null;
+        }
+        String raw = stand.getPersistentDataContainer().get(hitboxKey, PersistentDataType.STRING);
+        if (raw == null) {
+            return null;
+        }
+        try {
+            return UUID.fromString(raw);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    public boolean isCloneHitbox(Entity entity) {
+        return ownerOfHitbox(entity) != null;
+    }
+
+    private void tick() {
+        if (tracked.isEmpty()) {
+            return;
+        }
+        for (UUID uuid : Set.copyOf(tracked)) {
+            Player player = plugin.getServer().getPlayer(uuid);
+            if (player == null || !player.isOnline()) {
+                continue;
+            }
+            if (player.getWorld() != plugin.arena().world()) {
+                continue;
+            }
+            Location mirrored = mirrorLocation(player);
+            if (plugin.config().clonesEnabled) {
+                try {
+                    renderer.update(player, mirrored);
+                } catch (Throwable t) {
+                    plugin.getLogger().fine("[clones] update failed: " + t.getMessage());
+                }
+            }
+            updateHitbox(player, mirrored);
+        }
+    }
+
+    public void setTracked(Set<UUID> players) {
+        for (UUID uuid : Set.copyOf(tracked)) {
+            if (!players.contains(uuid)) {
+                Player player = plugin.getServer().getPlayer(uuid);
+                if (player != null) {
+                    removeClone(player);
+                } else {
+                    tracked.remove(uuid);
+                }
+            }
+        }
+    }
+
+    public int cloneCount() {
+        return tracked.size();
+    }
+
+    public String rendererStatus() {
+        return rendererStatus + (renderer == null ? "" : " [" + renderer.status() + "]");
+    }
+
+    public boolean isPacketsActive() {
+        return renderer instanceof PacketCloneRenderer && renderer.isActive();
+    }
+
+    public String rendererName() {
+        return renderer == null ? "none" : renderer.name();
+    }
+
+    /** Called when the match ends: hides every remaining clone instantly. */
+    public void clearImmediately() {
+        stopTicking();
+        removeAll();
+    }
+
+    public Material hitboxIcon() {
+        return Material.ARMOR_STAND;
+    }
+}

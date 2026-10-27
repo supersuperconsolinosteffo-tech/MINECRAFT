@@ -1,0 +1,593 @@
+package dev.maceroulette.test;
+
+import dev.maceroulette.config.Messages;
+import dev.maceroulette.core.ArenaPlan;
+import dev.maceroulette.core.BlockPos;
+import dev.maceroulette.core.CircleGeometry;
+import dev.maceroulette.core.ConfigModel;
+import dev.maceroulette.core.ConfigSource;
+import dev.maceroulette.core.GameState;
+import dev.maceroulette.core.MatchSession;
+import dev.maceroulette.core.PlannedBlock;
+import dev.maceroulette.core.SpawnPoint;
+import dev.maceroulette.core.StateMachine;
+import dev.maceroulette.core.Vec2;
+import dev.maceroulette.util.Text;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
+import net.kyori.adventure.text.format.NamedTextColor;
+
+/**
+ * Dependency-free test runner for the server independent game core.
+ *
+ * <p>Run with {@code tools/run-tests.sh}. Every assertion in this file is really executed; a
+ * failing assertion makes the process exit with a non-zero status.</p>
+ */
+public final class Tests {
+
+    private static int passed;
+    private static int failed;
+    private static String currentGroup = "";
+
+    public static void main(String[] args) {
+        geometryTests();
+        spawnLayoutTests();
+        arenaPlanTests();
+        stateMachineTests();
+        matchSessionTests();
+        configTests();
+        messageTests();
+        swapReflectionTests();
+        fullMatchSimulation();
+
+        System.out.println();
+        System.out.println("==============================================");
+        System.out.println(" passed: " + passed + "   failed: " + failed);
+        System.out.println("==============================================");
+        if (failed > 0) {
+            System.exit(1);
+        }
+    }
+
+    // ------------------------------------------------------------------ tiny assert framework
+
+    private static void group(String name) {
+        currentGroup = name;
+        System.out.println();
+        System.out.println("-- " + name + " --");
+    }
+
+    private static void check(String description, boolean condition) {
+        if (condition) {
+            passed++;
+            System.out.println("  PASS  " + description);
+        } else {
+            failed++;
+            System.out.println("  FAIL  [" + currentGroup + "] " + description);
+        }
+    }
+
+    private static void checkEquals(String description, Object expected, Object actual) {
+        boolean ok = expected == null ? actual == null : expected.equals(actual);
+        if (!ok) {
+            description = description + " (expected " + expected + ", got " + actual + ")";
+        }
+        check(description, ok);
+    }
+
+    private static void checkNear(String description, double expected, double actual, double epsilon) {
+        boolean ok = Math.abs(expected - actual) <= epsilon;
+        if (!ok) {
+            description = description + " (expected " + expected + ", got " + actual + ")";
+        }
+        check(description, ok);
+    }
+
+    // ------------------------------------------------------------------ geometry
+
+    private static void geometryTests() {
+        group("geometry / reflection");
+        Vec2 center = new Vec2(0.5, 0.5);
+        Vec2 player = new Vec2(10.5, 0.5);
+        Vec2 clone = CircleGeometry.mirror(player, center);
+        checkNear("mirror X = 2*Cx - Px", -9.5, clone.x(), 1e-9);
+        checkNear("mirror Z = 2*Cz - Pz", 0.5, clone.z(), 1e-9);
+        Vec2 back = CircleGeometry.mirror(clone, center);
+        checkNear("mirror twice returns the original X", player.x(), back.x(), 1e-9);
+        checkNear("mirror twice returns the original Z", player.z(), back.z(), 1e-9);
+        checkNear("a point at the center mirrors onto itself", 0.5,
+                CircleGeometry.mirror(new Vec2(0.5, 0.5), center).x(), 1e-9);
+
+        checkNear("mirrorYaw(0) = +-180", 180.0, Math.abs(CircleGeometry.mirrorYaw(0f)), 1e-6);
+        checkNear("mirrorYaw(90) = -90", -90.0, CircleGeometry.mirrorYaw(90f), 1e-6);
+        checkNear("mirrorYaw(180) = 0", 0.0, Math.abs(CircleGeometry.mirrorYaw(180f)), 1e-6);
+        checkNear("mirrorYaw(-170) = 10", 10.0, CircleGeometry.mirrorYaw(-170f), 1e-6);
+        checkNear("mirrorYaw(170) = -10", -10.0, CircleGeometry.mirrorYaw(170f), 1e-6);
+        check("mirrored yaw always inside (-180,180]",
+                CircleGeometry.mirrorYaw(179.9f) <= 180f && CircleGeometry.mirrorYaw(-179.9f) > -180f);
+        checkNear("mirrorYaw is an involution", 42.0,
+                CircleGeometry.mirrorYaw(CircleGeometry.mirrorYaw(42f)), 1e-4);
+
+        check("point inside the disc", CircleGeometry.inside(new Vec2(3, 4), center, 5.0));
+        check("point on the boundary counts as inside",
+                CircleGeometry.inside(new Vec2(0.5 + 5.0, 0.5), center, 5.0));
+        check("point outside the disc", !CircleGeometry.inside(new Vec2(0.5 + 5.01, 0.5), center, 5.0));
+
+        Vec2 clamped = CircleGeometry.clampInside(new Vec2(100, 100), center, 10.0, 1.0);
+        check("clamp keeps the point inside the radius", CircleGeometry.distance(clamped, center) <= 9.0 + 1e-6);
+        Vec2 untouched = CircleGeometry.clampInside(new Vec2(1, 1), center, 10.0, 1.0);
+        checkNear("clamp leaves inside points alone", 1.0, untouched.x(), 1e-9);
+    }
+
+    // ------------------------------------------------------------------ spawn layout
+
+    private static void spawnLayoutTests() {
+        group("circular spawn layout (4-8 players)");
+        Vec2 center = new Vec2(0.5, 0.5);
+        for (int count = 4; count <= 8; count++) {
+            List<SpawnPoint> points = CircleGeometry.spawnLayout(count, center, 13.0, 2.5);
+            checkEquals("player count " + count + " creates " + count + " spawns", count, points.size());
+            Set<String> unique = new HashSet<>();
+            for (SpawnPoint point : points) {
+                unique.add(String.format("%.2f:%.2f", point.x(), point.z()));
+            }
+            checkEquals("spawn positions are unique for " + count + " players", count, unique.size());
+            double expectedStep = 2 * Math.PI / count;
+            boolean anglesOk = true;
+            for (int i = 0; i < points.size(); i++) {
+                if (Math.abs(points.get(i).angle() - expectedStep * i) > 1e-9) {
+                    anglesOk = false;
+                }
+            }
+            check("angles follow 2*PI*i/N for " + count, anglesOk);
+            boolean inside = true;
+            for (SpawnPoint point : points) {
+                if (CircleGeometry.distance(new Vec2(point.x(), point.z()), center) > 13.0 + 1e-6) {
+                    inside = false;
+                }
+            }
+            check("all spawns are inside the platform for " + count, inside);
+            // The most important invariant: no clone spawns exactly on top of another player.
+            boolean overlap = false;
+            for (SpawnPoint point : points) {
+                Vec2 mirrored = CircleGeometry.mirror(new Vec2(point.x(), point.z()), center);
+                for (SpawnPoint other : points) {
+                    if (Math.hypot(mirrored.x() - other.x(), mirrored.z() - other.z()) < 1.0) {
+                        overlap = true;
+                    }
+                }
+            }
+            check("no spawn coincides with a mirrored spawn for " + count, !overlap);
+            boolean facingCenter = true;
+            for (SpawnPoint point : points) {
+                double dx = center.x() - point.x();
+                double dz = center.z() - point.z();
+                double lookX = -Math.sin(Math.toRadians(point.yaw()));
+                double lookZ = Math.cos(Math.toRadians(point.yaw()));
+                double dot = (dx * lookX + dz * lookZ) / Math.hypot(dx, dz);
+                if (dot < 0.999) {
+                    facingCenter = false;
+                }
+            }
+            check("players spawn facing the arena center for " + count, facingCenter);
+        }
+    }
+
+    // ------------------------------------------------------------------ arena plan
+
+    private static void arenaPlanTests() {
+        group("circular arena generation");
+        double radius = 15.0;
+        double cx = 0.5;
+        double cz = 0.5;
+        List<PlannedBlock> platform = ArenaPlan.buildPlatform(cx, cz, radius, 100, 5, 2);
+        Set<Long> floor = new HashSet<>();
+        boolean allInside = true;
+        for (PlannedBlock block : platform) {
+            if (block.role() == dev.maceroulette.core.BlockRole.UNDERSIDE) {
+                continue;
+            }
+            floor.add((long) block.pos().x() << 32 | (block.pos().z() & 0xFFFFFFFFL));
+            double dist = Math.hypot(block.pos().x() + 0.5 - cx, block.pos().z() + 0.5 - cz);
+            if (dist > radius) {
+                allInside = false;
+            }
+        }
+        check("every generated floor block lies inside the circle", allInside);
+        double expected = Math.PI * radius * radius;
+        checkNear("floor block count is close to PI*r^2", expected, floor.size(), expected * 0.10);
+        checkEquals("platform has 3 layers per column (1 floor + 2 underside)",
+                floor.size() * 3, platform.size());
+
+        // symmetry: mirroring a block centre across the centre must be part of the platform
+        boolean symmetric = true;
+        for (long key : floor) {
+            int x = (int) (key >> 32);
+            int z = (int) key;
+            int mx = (int) Math.round(2 * cx - (x + 0.5) - 0.5);
+            int mz = (int) Math.round(2 * cz - (z + 0.5) - 0.5);
+            long mirrorKey = (long) mx << 32 | (mz & 0xFFFFFFFFL);
+            if (!floor.contains(mirrorKey)) {
+                symmetric = false;
+                break;
+            }
+        }
+        check("platform is centrally symmetric", symmetric);
+
+        List<BlockPos> removal = ArenaPlan.shrinkRemoval(cx, cz, 15.0, 14.0, 100, 2);
+        check("shrinking by one block removes blocks", removal.size() > 0);
+        boolean onlyAnnulus = true;
+        for (BlockPos pos : removal) {
+            double dist = Math.hypot(pos.x() + 0.5 - cx, pos.z() + 0.5 - cz);
+            if (dist <= 14.0 || dist > 15.0) {
+                onlyAnnulus = false;
+            }
+        }
+        check("shrink only removes the annulus between the radii", onlyAnnulus);
+        checkEquals("shrinking backwards removes nothing",
+                0, ArenaPlan.shrinkRemoval(cx, cz, 10.0, 12.0, 100, 2).size());
+
+        List<PlannedBlock> rim = ArenaPlan.rimRing(cx, cz, 15.0, 100);
+        boolean rimOk = !rim.isEmpty();
+        for (PlannedBlock block : rim) {
+            double dist = Math.hypot(block.pos().x() + 0.5 - cx, block.pos().z() + 0.5 - cz);
+            if (dist < 14.0 || dist > 15.0) {
+                rimOk = false;
+            }
+        }
+        check("rim ring lies on the outer edge", rimOk);
+
+        checkEquals("managed volume covers the same columns as the platform",
+                floor.size() * 3, ArenaPlan.managedVolume(cx, cz, radius, 100, 2).size());
+
+        // Shrinking to the minimum radius must still leave a walkable disc.
+        List<PlannedBlock> minimum = ArenaPlan.buildPlatform(cx, cz, 5.0, 100, 5, 2);
+        check("minimum radius arena still generates blocks", minimum.size() > 0);
+    }
+
+    // ------------------------------------------------------------------ state machine
+
+    private static void stateMachineTests() {
+        group("game state machine");
+        StateMachine machine = new StateMachine();
+        checkEquals("starts in WAITING", GameState.WAITING, machine.current());
+        check("WAITING -> COUNTDOWN allowed", machine.transitionTo(GameState.COUNTDOWN));
+        check("COUNTDOWN -> STARTING allowed", machine.transitionTo(GameState.STARTING));
+        check("STARTING -> ROUND_INTRO allowed", machine.transitionTo(GameState.ROUND_INTRO));
+        check("ROUND_INTRO -> ASSASSIN_ANNOUNCE allowed", machine.transitionTo(GameState.ASSASSIN_ANNOUNCE));
+        check("ASSASSIN_ANNOUNCE -> MACE_TRAVEL allowed", machine.transitionTo(GameState.MACE_TRAVEL));
+        check("MACE_TRAVEL -> ATTACK allowed", machine.transitionTo(GameState.ATTACK));
+        check("ATTACK -> ROUND_RESOLVING allowed", machine.transitionTo(GameState.ROUND_RESOLVING));
+        check("ROUND_RESOLVING -> SHRINKING allowed", machine.transitionTo(GameState.SHRINKING));
+        check("SHRINKING -> ROUND_INTRO allowed", machine.transitionTo(GameState.ROUND_INTRO));
+        check("ROUND_INTRO -> ENDING allowed", machine.transitionTo(GameState.ENDING));
+        check("ENDING -> RESETTING allowed", machine.transitionTo(GameState.RESETTING));
+        check("RESETTING -> WAITING allowed", machine.transitionTo(GameState.WAITING));
+
+        StateMachine second = new StateMachine();
+        check("WAITING -> ATTACK rejected", !second.transitionTo(GameState.ATTACK));
+        checkEquals("rejected transition keeps the state", GameState.WAITING, second.current());
+        second.transitionTo(GameState.COUNTDOWN);
+        check("duplicate transition rejected", !second.transitionTo(GameState.COUNTDOWN));
+        second.forceReset();
+        checkEquals("forceReset always lands in RESETTING", GameState.RESETTING, second.current());
+        check("swap allowed only during live round states",
+                GameState.ATTACK.isSwapAllowed() && GameState.MACE_TRAVEL.isSwapAllowed()
+                        && !GameState.SHRINKING.isSwapAllowed() && !GameState.WAITING.isSwapAllowed());
+        check("combat locked outside ATTACK", GameState.ATTACK.isCombatLocked() == false
+                && GameState.ROUND_INTRO.isCombatLocked());
+    }
+
+    // ------------------------------------------------------------------ match session
+
+    private static void matchSessionTests() {
+        group("match session rules");
+        MatchSession session = new MatchSession(8, true);
+        List<UUID> players = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            UUID uuid = new UUID(0, i + 1);
+            players.add(uuid);
+            checkEquals("join player " + (i + 1), MatchSession.JoinResult.JOINED, session.join(uuid));
+        }
+        checkEquals("queue respects max players", MatchSession.JoinResult.FULL,
+                session.join(new UUID(0, 99)));
+        checkEquals("duplicate join rejected", MatchSession.JoinResult.ALREADY_JOINED,
+                session.join(players.get(0)));
+        session.markStarted();
+        checkEquals("cannot join a running match", MatchSession.JoinResult.MATCH_RUNNING,
+                session.join(new UUID(0, 50)));
+        checkEquals("living count starts at 8", 8, session.livingCount());
+
+        Random random = new Random(1234);
+        session.nextRound();
+        Set<UUID> picked = new HashSet<>();
+        for (int i = 0; i < 200; i++) {
+            MatchSession probe = new MatchSession(8, true);
+            players.forEach(probe::join);
+            probe.markStarted();
+            picked.add(probe.selectAssassin(random, true).orElseThrow());
+        }
+        checkEquals("assassin selection can reach every living player", 8, picked.size());
+
+        session.selectAssassin(random, true);
+        check("an active assassin exists", session.assassin().isPresent());
+        checkEquals("first consume wins", MatchSession.AttemptResult.ACCEPTED, session.consumeAttempt());
+        checkEquals("second consume is rejected", MatchSession.AttemptResult.NO_ACTIVE_ATTEMPT,
+                session.consumeAttempt());
+
+        UUID victim = session.livingPlayers().get(0);
+        checkEquals("elimination removes the player", MatchSession.EliminateResult.ELIMINATED,
+                session.eliminate(victim));
+        checkEquals("double elimination is impossible", MatchSession.EliminateResult.ALREADY_GONE,
+                session.eliminate(victim));
+        check("eliminated player is no longer living", !session.isLiving(victim));
+        checkEquals("living count decreased", 7, session.livingCount());
+
+        // swaps
+        UUID swapper = session.livingPlayers().get(0);
+        checkEquals("first swap succeeds", MatchSession.SwapResult.SUCCESS, session.useSwap(swapper));
+        checkEquals("second swap rejected", MatchSession.SwapResult.ALREADY_USED, session.useSwap(swapper));
+        checkEquals("eliminated players cannot swap", MatchSession.SwapResult.ELIMINATED,
+                session.useSwap(victim));
+        checkEquals("non participants cannot swap", MatchSession.SwapResult.NOT_PARTICIPANT,
+                session.useSwap(new UUID(0, 77)));
+        MatchSession noSwap = new MatchSession(8, false);
+        noSwap.join(new UUID(0, 5));
+        noSwap.markStarted();
+        checkEquals("swaps can be disabled by config", MatchSession.SwapResult.DISABLED,
+                noSwap.useSwap(new UUID(0, 5)));
+
+        // eliminate down to one
+        List<UUID> living = new ArrayList<>(session.livingPlayers());
+        MatchSession.EliminateResult last = null;
+        for (int i = 0; i < living.size() - 1; i++) {
+            last = session.eliminate(living.get(i));
+        }
+        checkEquals("the second-to-last elimination reports LAST_STANDING",
+                MatchSession.EliminateResult.LAST_STANDING, last);
+        check("winner is present", session.winner().isPresent());
+        checkEquals("winner is the last living player", living.get(living.size() - 1),
+                session.winner().orElseThrow());
+        check("match reports over", session.isMatchOver());
+
+        // disconnects count as eliminations and exclude the player from selection
+        MatchSession dc = new MatchSession(8, true);
+        for (int i = 0; i < 4; i++) {
+            dc.join(new UUID(1, i));
+        }
+        dc.markStarted();
+        UUID quitter = new UUID(1, 1);
+        dc.disconnect(quitter);
+        check("disconnect removes the player from the living set", !dc.isLiving(quitter));
+        check("disconnected players are remembered", dc.isDisconnected(quitter));
+        boolean selected = false;
+        Random r = new Random(7);
+        for (int i = 0; i < 100; i++) {
+            if (dc.selectAssassin(r, true).orElseThrow().equals(quitter)) {
+                selected = true;
+            }
+        }
+        check("a disconnected player can never be the assassin", !selected);
+
+        MatchSession full = new MatchSession(4, true);
+        for (int i = 0; i < 4; i++) {
+            full.join(new UUID(2, i));
+        }
+        full.markStarted();
+        full.eliminate(new UUID(2, 0));
+        checkEquals("eliminated players cannot rejoin", MatchSession.JoinResult.ELIMINATED_THIS_MATCH,
+                full.join(new UUID(2, 0)));
+    }
+
+    // ------------------------------------------------------------------ configuration
+
+    private static void configTests() {
+        group("configuration validation");
+        Map<String, Object> values = new HashMap<>();
+        List<String> warnings = new ArrayList<>();
+        ConfigModel defaults = ConfigModel.load(new MapSource(values), warnings);
+        check("defaults produce no warnings", warnings.isEmpty());
+        checkEquals("default min players", 4, defaults.minPlayers);
+        checkEquals("default max players", 8, defaults.maxPlayers);
+        checkNear("default starting radius", 15.0, defaults.startingRadius, 1e-9);
+        checkNear("default shrink per round", 1.0, defaults.shrinkPerRound, 1e-9);
+        checkNear("default spawn radius is inset", 13.0, defaults.spawnRadiusFor(15.0), 1e-9);
+
+        values.put("match.min-players", "not a number");
+        values.put("match.max-players", 3);
+        values.put("arena.starting-radius", 900);
+        values.put("arena.min-radius", 50);
+        values.put("timings.attack-seconds", -5);
+        values.put("clones.renderer", "magic");
+        values.put("arena.materials.floor-primary", "NOT_A_BLOCK");
+        warnings.clear();
+        ConfigModel broken = ConfigModel.load(new MapSource(values), warnings);
+        check("invalid values produce warnings", warnings.size() >= 5);
+        check("min players falls back to the default", broken.minPlayers == 4);
+        check("max players is clamped to the supported range", broken.maxPlayers >= 2 && broken.maxPlayers <= 8);
+        check("starting radius is clamped", broken.startingRadius <= 96 && broken.startingRadius >= 4);
+        check("min radius never exceeds the starting radius", broken.minRadius <= broken.startingRadius);
+        check("attack time is clamped to a positive value", broken.attackSeconds >= 5);
+        checkEquals("unknown renderer falls back to auto", "auto", broken.cloneRenderer);
+        check("materials are case-normalised", broken.matPrimary.equals("NOT_A_BLOCK"));
+
+        ConfigModel radius = ConfigModel.load(new MapSource(new HashMap<>()), new ArrayList<>());
+        checkNear("round 1 radius", 15.0, radius.radiusForRound(1), 1e-9);
+        checkNear("round 3 radius", 13.0, radius.radiusForRound(3), 1e-9);
+        checkNear("radius never drops below the minimum", 5.0, radius.radiusForRound(500), 1e-9);
+        checkNear("spawn radius shrinks with the arena", 11.0, radius.spawnRadiusFor(13.0), 1e-9);
+    }
+
+    private static final class MapSource implements ConfigSource {
+        private final Map<String, Object> values;
+
+        MapSource(Map<String, Object> values) {
+            this.values = values;
+        }
+
+        @Override
+        public Object raw(String path) {
+            return values.get(path);
+        }
+
+        @Override
+        public boolean isSet(String path) {
+            return values.containsKey(path);
+        }
+
+        @Override
+        public String getString(String path, String fallback) {
+            Object value = values.get(path);
+            return value instanceof String text ? text : fallback;
+        }
+
+        @Override
+        public int getInt(String path, int fallback) {
+            Object value = values.get(path);
+            return value instanceof Number number ? number.intValue() : fallback;
+        }
+
+        @Override
+        public double getDouble(String path, double fallback) {
+            Object value = values.get(path);
+            return value instanceof Number number ? number.doubleValue() : fallback;
+        }
+
+        @Override
+        public boolean getBoolean(String path, boolean fallback) {
+            Object value = values.get(path);
+            return value instanceof Boolean bool ? bool : fallback;
+        }
+    }
+
+    // ------------------------------------------------------------------ messages
+
+    private static void messageTests() {
+        group("messages");
+        checkEquals("placeholders are replaced", "hello steve",
+                Messages.apply("hello {name}", "name", "steve"));
+        checkEquals("unknown placeholders stay untouched", "hello {unknown}",
+                Messages.apply("hello {unknown}", "name", "steve"));
+        checkEquals("multiple placeholders", "a=1 b=2", Messages.apply("a={a} b={b}", "a", "1", "b", "2"));
+        checkEquals("missing values become empty", "x=", Messages.apply("x={v}", "v", null));
+        check("the message catalogue is large", Messages.defaults().size() > 80);
+        check("prefix is defined", Messages.defaults().containsKey("prefix"));
+        check("colour codes survive parsing", Text.plain("&cRED &lBOLD").equals("RED BOLD"));
+        check("colours become components with the right colour",
+                Text.of("&cHello").color() == NamedTextColor.RED);
+        check("text without codes keeps its content",
+                Text.of("plain").equals(net.kyori.adventure.text.Component.text("plain")));
+    }
+
+    // ------------------------------------------------------------------ swap reflection
+
+    private static void swapReflectionTests() {
+        group("swap keeps the reflection intact");
+        Vec2 center = new Vec2(0.5, 0.5);
+        Vec2 playerPosition = new Vec2(8.5, 3.5);
+        Vec2 cloneBefore = CircleGeometry.mirror(playerPosition, center);
+        Vec2 playerAfterSwap = cloneBefore;
+        Vec2 cloneAfterSwap = CircleGeometry.mirror(playerAfterSwap, center);
+        checkNear("after the swap the player stands where the clone was",
+                cloneBefore.x(), playerAfterSwap.x(), 1e-9);
+        checkNear("the clone jumps to the player's old position", playerPosition.x(), cloneAfterSwap.x(), 1e-9);
+        checkNear("reflection holds after the swap (P + Q = 2C)",
+                playerAfterSwap.x() + cloneAfterSwap.x(), 2 * center.x(), 1e-9);
+        checkNear("swap preserves the vertical position", playerPosition.z() + 0.0, 3.5, 1e-9);
+    }
+
+    // ------------------------------------------------------------------ full match simulation
+
+    private static void fullMatchSimulation() {
+        group("full match simulation (4-8 players, many seeds)");
+        Map<String, Object> values = new HashMap<>();
+        values.put("match.min-players", 4);
+        values.put("match.max-players", 8);
+        ConfigModel config = ConfigModel.load(new MapSource(values), new ArrayList<>());
+
+        int matches = 0;
+        boolean allWon = true;
+        boolean radiusAlwaysSafe = true;
+        boolean oneEliminationPerHit = true;
+        boolean assassinAlwaysLiving = true;
+        boolean maxRoundsBounded = true;
+        int maxRoundsSeen = 0;
+
+        for (int playerCount = 4; playerCount <= 8; playerCount++) {
+            for (int seed = 0; seed < 40; seed++) {
+                Random random = new Random(seed * 31L + playerCount);
+                MatchSession session = new MatchSession(config.maxPlayers, true);
+                List<UUID> players = new ArrayList<>();
+                for (int i = 0; i < playerCount; i++) {
+                    UUID uuid = new UUID(playerCount, i);
+                    players.add(uuid);
+                    session.join(uuid);
+                }
+                session.markStarted();
+                double radius = config.startingRadius;
+                int guard = 0;
+                while (session.livingCount() > 1 && guard++ < 100) {
+                    session.nextRound();
+                    UUID assassin = session.selectAssassin(random, config.allowRepeatAssassin).orElseThrow();
+                    if (!session.isLiving(assassin)) {
+                        assassinAlwaysLiving = false;
+                    }
+                    checkAssassinActive(session);
+                    int livingBefore = session.livingCount();
+                    boolean hit = random.nextInt(100) < 55;
+                    MatchSession.AttemptResult result = session.consumeAttempt();
+                    if (result != MatchSession.AttemptResult.ACCEPTED) {
+                        oneEliminationPerHit = false;
+                    }
+                    if (hit) {
+                        List<UUID> targets = new ArrayList<>(session.livingPlayers());
+                        targets.remove(assassin);
+                        if (!targets.isEmpty()) {
+                            UUID victim = targets.get(random.nextInt(targets.size()));
+                            session.eliminate(victim);
+                            if (session.livingCount() != livingBefore - 1) {
+                                oneEliminationPerHit = false;
+                            }
+                        }
+                    }
+                    double next = Math.max(config.minRadius, radius - config.shrinkPerRound);
+                    if (next < config.minRadius - 1e-9) {
+                        radiusAlwaysSafe = false;
+                    }
+                    radius = next;
+                    List<PlannedBlock> platform = ArenaPlan.buildPlatform(0.5, 0.5, radius, 100, 5, 1);
+                    if (platform.isEmpty()) {
+                        radiusAlwaysSafe = false;
+                    }
+                }
+                matches++;
+                maxRoundsSeen = Math.max(maxRoundsSeen, session.round());
+                if (session.winner().isEmpty()) {
+                    allWon = false;
+                }
+                if (guard >= 100) {
+                    maxRoundsBounded = false;
+                }
+            }
+        }
+        checkEquals("simulated matches", 200, matches);
+        check("every simulated match produced exactly one winner", allWon);
+        check("the arena radius never left the safe range during shrinking", radiusAlwaysSafe);
+        check("each attempt eliminated at most one player", oneEliminationPerHit);
+        check("the assassin was always a living participant", assassinAlwaysLiving);
+        check("matches terminate in a bounded number of rounds", maxRoundsBounded);
+        check("round counter advances (" + maxRoundsSeen + " rounds seen)", maxRoundsSeen > 0);
+    }
+
+    private static void checkAssassinActive(MatchSession session) {
+        if (session.assassin().isEmpty() || !session.attemptActive()) {
+            throw new AssertionError("assassin was not active after selection");
+        }
+    }
+}

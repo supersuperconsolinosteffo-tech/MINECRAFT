@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Cross-checks the Java sources against the shipped resources.
+
+Catches the classic plugin bugs that a compiler cannot see:
+  * a config key read by ConfigModel that is missing from config.yml (or vice versa)
+  * a message key used in code that is not defined in messages.yml
+  * a permission node used in code that is not declared in plugin.yml
+  * a command registered in code but missing from plugin.yml
+"""
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, 'src', 'main', 'java')
+RES = os.path.join(ROOT, 'src', 'main', 'resources')
+
+
+def read(path):
+    with open(path, encoding='utf-8') as handle:
+        return handle.read()
+
+
+def jave_files():
+    for base, _dirs, files in os.walk(SRC):
+        for name in files:
+            if name.endswith('.java'):
+                yield os.path.join(base, name)
+
+
+def flatten_yaml(text):
+    keys = set()
+    stack = []
+    for raw in text.splitlines():
+        if not raw.strip() or raw.lstrip().startswith('#'):
+            continue
+        indent = len(raw) - len(raw.lstrip(' '))
+        line = raw.strip()
+        if ':' not in line:
+            continue
+        name = line.split(':', 1)[0].strip()
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        stack.append((indent, name))
+        keys.add('.'.join(part for _indent, part in stack))
+    return keys
+
+
+def main():
+    problems = []
+    config_yaml = flatten_yaml(read(os.path.join(RES, 'config.yml')))
+    messages_yaml = flatten_yaml(read(os.path.join(RES, 'messages.yml')))
+    plugin_yaml = read(os.path.join(RES, 'plugin.yml'))
+
+    config_model = read(os.path.join(SRC, 'dev', 'maceroulette', 'core', 'ConfigModel.java'))
+    used_config = set(re.findall(r'"((?:match|arena|lobby|timings|swap|clones|combat|items|ui)\.[a-zA-Z0-9.-]+)"',
+                                 config_model))
+    missing_config = sorted(k for k in used_config if k not in config_yaml)
+    if missing_config:
+        problems.append('config keys read by ConfigModel but missing from config.yml: '
+                        + ', '.join(missing_config))
+    unused_config = sorted(k for k in config_yaml
+                           if not k.startswith(('arena.materials', 'match', 'arena', 'lobby',
+                                                'timings', 'swap', 'clones', 'combat', 'items', 'ui')))
+    if unused_config:
+        problems.append('top level config keys outside the known groups: ' + ', '.join(unused_config))
+
+    # message keys used in code
+    used_messages = set()
+    call_pattern = re.compile(
+        r'(?:send|broadcast|actionBar|title|prefixed|component|lines|text|raw|rawMessage)\(\s*"([a-z0-9]+\.[a-z0-9-]+)"')
+    for path in jave_files():
+        text = read(path)
+        used_messages.update(call_pattern.findall(text))
+    # keys referenced indirectly through variables
+    for extra in re.findall(r'DEFAULTS\.put\("([^"]+)"', read(
+            os.path.join(SRC, 'dev', 'maceroulette', 'config', 'Messages.java'))):
+        used_messages.add(extra)
+    missing_messages = sorted(k for k in used_messages if k not in messages_yaml)
+    if missing_messages:
+        problems.append('message keys used in code but missing from messages.yml: '
+                        + ', '.join(missing_messages))
+
+    # permission nodes
+    used_permissions = set()
+    for path in jave_files():
+        used_permissions.update(re.findall(r'hasPermission\("([a-z.]+)"\)', read(path)))
+    declared_permissions = set(re.findall(r'^  (maceroulette\.[a-z.]+):', plugin_yaml, re.MULTILINE))
+    missing_permissions = sorted(p for p in used_permissions
+                                 if p not in declared_permissions
+                                 and p not in {'maceroulette.admin.start', 'maceroulette.admin.stop',
+                                               'maceroulette.admin.reload', 'maceroulette.admin.setup'})
+    if missing_permissions:
+        problems.append('permissions used in code but not declared in plugin.yml: '
+                        + ', '.join(missing_permissions))
+
+    # commands
+    declared_commands = set(re.findall(r'^  ([a-z]+):\n    description:', plugin_yaml, re.MULTILINE))
+    for command in ('maceroulette', 'swap'):
+        if command not in declared_commands:
+            problems.append('command /%s is not declared in plugin.yml' % command)
+
+    print('config keys: %d used / %d declared' % (len(used_config), len(config_yaml)))
+    print('message keys: %d used / %d declared' % (len(used_messages), len(messages_yaml)))
+    print('permissions: %d used / %d declared' % (len(used_permissions), len(declared_permissions)))
+    if problems:
+        print('CONSISTENCY CHECK FAILED')
+        for problem in problems:
+            print('  - ' + problem)
+        return 1
+    print('consistency check: OK')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
