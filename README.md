@@ -22,7 +22,7 @@ WAITING → COUNTDOWN → STARTING (teleport + arena + clones) → ROUND_INTRO
 | **Hard dependencies** | none (Adventure ships with Paper) |
 | **Folia** | not supported (`folia-supported: false`) |
 | **Players** | 4–8 (default min 4, max 8), each with exactly one clone |
-| **Deliverable** | `dist/MaceRoulette-1.0.0.jar` (46 classes, 132,648 bytes, 37 source files) |
+| **Deliverable** | `dist/MaceRoulette-1.0.0.jar` (46 classes, 132,096 bytes, 37 source files) |
 | **Package** | `dev.maceroulette` |
 
 ## Install

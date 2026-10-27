@@ -7,7 +7,7 @@ ships its own configuration and message catalogue, generates and restores its ow
 and implements the full round loop: mirrored clones, one assassin per round, a flying mace, exactly
 one attack, shrinking arena, single winner and full cleanup.
 
-* **Deliverable:** `dist/MaceRoulette-1.0.0.jar` — 46 classes, 37 source files, 132,648 bytes,
+* **Deliverable:** `dist/MaceRoulette-1.0.0.jar` — 46 classes, 37 source files, 132,096 bytes,
   50 jar entries (46 classes + `plugin.yml`, `config.yml`, `messages.yml`, `META-INF/MANIFEST.MF`).
 * **Source:** `src/main/java/dev/maceroulette/` (~5,400 lines), split into 8 packages (see
   [ARCHITECTURE.md](ARCHITECTURE.md)).
@@ -148,7 +148,7 @@ Install: copy the jar into `plugins/`, restart, then `/maceroulette setlobby`,
 | Check | Command | Result |
 |---|---|---|
 | Compilation | `JAVA=… ./build.sh` | 46 classes compiled, 0 errors, 16 deprecation/unchecked warnings |
-| Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 46, class file version: 65, size: 132648 bytes` → `jar verification: OK` |
+| Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 46, class file version: 65, size: 132096 bytes` → `jar verification: OK` |
 | Unit/integration (headless) | `JAVA=… ./tools/run-tests.sh` | `passed: 147   failed: 0` (9 groups, 200 simulated matches) |
 | Code ↔ resources consistency | `python3 tools/consistency_check.py` | 50/61 config keys read, 99/99 message keys, all permissions declared → `consistency check: OK` |
 

@@ -68,7 +68,7 @@ python3 tools/verify_jar.py dist/MaceRoulette-1.0.0.jar dev.maceroulette.MaceRou
 ```
 
 ```text
-   classes: 46, class file version: 65, size: 132648 bytes
+   classes: 46, class file version: 65, size: 132096 bytes
    plugin.yml name=MaceRoulette version=1.0.0 api-version='1.21' main=dev.maceroulette.MaceRoulettePlugin
    jar verification: OK
 ```
