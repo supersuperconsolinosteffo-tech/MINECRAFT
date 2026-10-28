@@ -83,9 +83,17 @@ Mapping to the requested phase list:
 
 1. `GameManager.deliverItems` puts the tagged mace in slot 0 and the wind charge in slot 1 and
    starts the attack timeout task.
-2. `MatchListener.onDamageByEntity` (priority `HIGH`) validates the attacker against
-   `GameState.ATTACK`, `session.isActiveAssassin(uuid)` and the item in hand. All vanilla damage
-   is cancelled; the plugin resolves the round itself.
+2. Two independent, complementary detectors decide what the mace hit:
+   * `MatchListener.onSwing` (`PlayerAnimationEvent`, `MONITOR`) ray-casts the swing
+     (`RayCast`, 3.2-block reach, 0.6 × 1.8 body) against the **live clone positions** published by
+     `CloneManager.cloneLocations()`. If a clone is the closest thing in front of the mace, the
+     round ends with `HIT_CLONE`. This is the primary clone-hit path because it does not depend on
+     the client or the server being able to damage an invisible hitbox entity — live testing showed
+     armour stands produce no damage event for survival players at all. A real player standing
+     closer along the same ray takes priority and is left to the damage event below.
+   * `MatchListener.onDamageByEntity` (priority `HIGH`) validates real-player damage against
+     `GameState.ATTACK`, `session.isActiveAssassin(uuid)` and the item in hand. All vanilla damage
+     is cancelled; the plugin resolves the round itself.
 3. `GameManager.resolveRound` is the **only** place a round ends. It is guarded by a
    `roundFinalised` boolean plus `MatchSession.resolveRoundWithoutHit()`, so two damage events, a
    damage event racing the timeout, or a disconnect during the animation can never resolve the
@@ -94,6 +102,16 @@ Mapping to the requested phase list:
    which removes the player from the living set exactly once and reports `LAST_STANDING`.
 5. `afterRound()` checks `session.winner()` (exactly one living player) → `endingSeconds` victory
    screen → `cleanupAndReset()`; otherwise `shrinkAndContinue()` → next `ROUND_INTRO`.
+
+### Spawn layout
+
+`CircleGeometry.spawnLayout(count, centre, radius)` places player `i` at
+`angle = 2π·i/count`, `x = cx + r·cos(angle)`, `z = cz + r·sin(angle)`, yaw facing the centre. Every
+player is on the **same** circle (unit-tested for N = 4…8 and measured live with 8 clients:
+radius 13.00..13.00, angular deviation 0.0000 rad). Because `Q = 2C − P` mirrors a point of a
+centred circle onto the same circle, a clone may stand on the spot where another player spawned;
+clone hitboxes are non-collidable, so this is visual only and is exactly what the reflection rule
+implies.
 
 ## Safety mechanisms
 

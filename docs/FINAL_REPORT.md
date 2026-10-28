@@ -7,27 +7,29 @@ ships its own configuration and message catalogue, generates and restores its ow
 and implements the full round loop: mirrored clones, one assassin per round, a flying mace, exactly
 one attack, shrinking arena, single winner and full cleanup.
 
-* **Deliverable:** `dist/MaceRoulette-1.0.0.jar` — 46 classes, 37 source files, 132,096 bytes,
-  50 jar entries (46 classes + `plugin.yml`, `config.yml`, `messages.yml`, `META-INF/MANIFEST.MF`).
-* **Source:** `src/main/java/dev/maceroulette/` (~5,400 lines), split into 8 packages (see
+* **Deliverable:** `dist/MaceRoulette-1.0.0.jar` — 47 classes, 135,828 bytes, 51 jar entries
+  (47 classes + `plugin.yml`, `config.yml`, `messages.yml`, `META-INF/MANIFEST.MF`),
+  SHA-256 `3927c75696f223a2ca2e94f5d0912ccfcb0cdb37a6f172a958e49fabc0a85046`.
+* **Source:** `src/main/java/dev/maceroulette/` (~5,600 lines), split into 8 packages (see
   [ARCHITECTURE.md](ARCHITECTURE.md)).
-* **Tests:** 147 headless assertions, all passing; plus jar verification and a code/resources
-  consistency check. No live Paper server was available in the build environment — see
-  [§9](#9-what-was-actually-tested-and-what-was-not).
+* **Tests:** **166 headless assertions** (0 failures) **plus 44 live checks on a real Paper
+  1.21.1-128 server** with 4–8 real protocol clients: a 23-check gameplay suite, a 13-check
+  full-match-to-victory run and an 8-check limits/edge-case suite — all passing. Details:
+  [TESTING.md](TESTING.md).
 
 ## 2. Target platform and versions
 
 | Decision | Value | Why |
 |---|---|---|
-| Server | **Paper 1.21.4+** | The Mace, Wind Charge, `ItemDisplay` and the 1.21 display-entity API are 1.21 features; `Material.MACE` was added in 1.21. Paper is the requested target and gives Adventure by default. |
+| Server | **Paper 1.21.1+** (verified live on **Paper 1.21.1-128**) | The Mace, Wind Charge, `ItemDisplay` and the 1.21 display-entity API are 1.21 features; `Material.MACE` was added in 1.21. The jar is compiled against the 1.21.4 API available in the build environment and executes on 1.21.1 (proven by the live run). |
 | `api-version` | `'1.21'` | Declares the minimum API level. |
-| Java | **21** | Required by Paper 1.21.4 itself; the jar is compiled to class-file major 65. |
+| Java | **21** | Required by Paper 1.21; the jar is compiled to class-file major 65. |
 | Client | vanilla, **no mods** | Everything is server-side: clones, mace, effects, UI. |
 | Hard dependencies | **none** | Only `org.bukkit.*` and the Adventure classes shipped with Paper. |
 | Optional soft dependency | none | Works standalone on a fresh server. |
 | Folia | **not supported** (`folia-supported: false`) | Uses the global scheduler and a single-region world model. |
 
-The plugin was compiled against the Paper 1.21.4 API and uses only long-stable Bukkit API calls plus
+The plugin was compiled against the Paper 1.21.4 API and runs on Paper 1.21.1+ (verified live); it uses only long-stable Bukkit API calls plus
 the 1.21 display entities. The only reflection is in the optional fake-player clone renderer, and it
 fails soft.
 
@@ -40,10 +42,10 @@ fails soft.
 | Circular floating arena, radius 15 default, shrink 1/round, configurable min radius, centre, height, materials | implemented | `ArenaPlan` + `ArenaManager`, `arena.*` config keys |
 | Mathematically accurate circle | implemented & unit-tested | `CircleGeometry.inside`, `ArenaPlan.buildPlatform`; tests check all blocks within `r` and count ≈ `πr²` |
 | Safe reset, never delete unrelated blocks | implemented | `BlockJournal` records original `BlockData`; persist/restore across restarts |
-| Even circular spawn layout `angle = 2π·i/N`, `x = cx + r·cos`, `z = cz + r·sin` | implemented & unit-tested | `CircleGeometry.spawnLayout`; 30 assertions for N = 4…8 |
+| Even circular spawn layout `angle = 2π·i/N`, `x = cx + r·cos`, `z = cz + r·sin` | implemented, unit-tested **and measured live** (8 clients: radius 13.00..13.00, 0.0000 rad deviation) | `CircleGeometry.spawnLayout`; 40 assertions for N = 4…8 |
 | Real-time mirrored clones `Q = 2C − P` every tick (not spawn-only, not offset) | implemented | `CloneManager.tick()` on a 1-tick timer by default; `CircleGeometry.mirror` |
 | Y follows the player, `mirroredYaw = normalize(yaw + 180)`, pitch handling | implemented & unit-tested | `CloneManager.mirrorLocation`, `CircleGeometry.mirrorYaw/mirrorPitch` |
-| Actual player skin via fake player/packet rendering (not an armour stand with a head) | implemented, **live-unverified** | `PacketCloneRenderer`: `ClientboundPlayerInfoUpdatePacket` (profile copies the real skin properties) + `ClientboundAddEntityPacket`; automatic mannequin fallback |
+| Actual player skin via fake player/packet rendering (not an armour stand with a head) | implemented & live-exercised (packets), visuals not eyeballed | `PacketCloneRenderer`: `ClientboundPlayerInfoUpdatePacket` (profile copies the real skin properties) + `ClientboundAddEntityPacket`; `/maceroulette info` reports the active path |
 | Animation sync | **partial** (position, yaw, pitch, held item/armour) | arm-swing/walk animation packets are *not* mirrored; documented limitation |
 | `/swap` once per match per player, survives rounds and disconnects, teleports to Q, clone stays correct, effect, ActionBar READY/USED, clear double-use feedback | implemented & unit-tested (rules) | `SwapManager`, `MatchSession.useSwap`, `UIManager.swapIndicator` |
 | Centre decorative mace (ItemDisplay) flying to the chosen player with animation/particles/sounds | implemented | `MaceManager.animateTo` |
@@ -116,9 +118,9 @@ standalone `/swap`. Permissions: `maceroulette.play` and `maceroulette.swap` (de
 
 ## 7. Configuration
 
-50 config keys (all read and validated by `ConfigModel`), 99 message keys. Full reference:
+49 config keys (all read and validated by `ConfigModel`), 99 message keys. Full reference:
 [CONFIGURATION.md](CONFIGURATION.md). Highlights: `match.*` (players, countdown, auto-start),
-`arena.*` (world, centre, radius, shrink, min radius, spawn inset/band, floor thickness, rings,
+`arena.*` (world, centre, radius, shrink, min radius, spawn inset, floor thickness, rings,
 clear height, protection, 7 materials), `lobby.*` (position, yaw/pitch, build, compass),
 `timings.*` (six phase durations), `swap.*`, `clones.*` (renderer mode, interval, hitbox),
 `combat.allow-foreign-damage`, `items.unbreakable-mace`, `ui.sounds|particles|bossbar`.
@@ -147,41 +149,52 @@ Install: copy the jar into `plugins/`, restart, then `/maceroulette setlobby`,
 
 | Check | Command | Result |
 |---|---|---|
-| Compilation | `JAVA=… ./build.sh` | 46 classes compiled, 0 errors, 16 deprecation/unchecked warnings |
-| Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 46, class file version: 65, size: 132096 bytes` → `jar verification: OK` |
-| Unit/integration (headless) | `JAVA=… ./tools/run-tests.sh` | `passed: 147   failed: 0` (9 groups, 200 simulated matches) |
-| Code ↔ resources consistency | `python3 tools/consistency_check.py` | 50/50 config keys read (the tool also lists the 11 section headers), 99/99 message keys, all permissions declared → `consistency check: OK` |
+| Compilation | `JAVA=… ./build.sh` | 47 classes compiled, 0 errors |
+| Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 47, class file version: 65, size: 135828 bytes` → `jar verification: OK` |
+| Unit/integration (headless) | `JAVA=… ./tools/run-tests.sh` | `passed: 166   failed: 0` (10 groups, 200 simulated matches) |
+| Code ↔ resources consistency | `python3 tools/consistency_check.py` | 49/49 config leaves read, 99/99 message keys, all permissions declared → `consistency check: OK` |
+| **Live gameplay suite** (4 clients) | `/tmp/bots/final.js` | **23 / 23 PASS** — match start, mirror maths, assassin draw, 1 mace + 1 wind charge, non-assassin refusal, `/swap` + double-use refusal, mace kill → spectator, **clone hit → failed round, no elimination**, lobby return, cleanup, arena restore, second match |
+| **Live full match** (6 clients) | `/tmp/bots/winrun.js` | **13 / 13 PASS** — 5 eliminations across 5 rounds, single winner, others spectating, everyone back in the lobby, clones gone, immediately re-joinable |
+| **Live limits/edge** (8 clients) | `/tmp/bots/edge.js` | **8 / 8 PASS** — 3-player start refused, 4-player auto-start, 8-player match, one-circle spawn ring, even angles, 8 clones, mid-match disconnect handled, world survives |
+| **Live spawn geometry** | `/tmp/bots/ring.js` | 8 spawns at radius 13.00 (13.00..13.00), angles exactly 0/45/90/…/315° |
 
 Details and the per-group breakdown: [TESTING.md](TESTING.md).
 
-**Not executed (no Paper server in the build environment)**
+**Not executed**
 
-* `onEnable`/`onDisable` on a real server, world block writes and restores against a real world.
-* Packet clone rendering, real-skin transfer, and the mannequin fallback's visuals.
-* Sounds, particles, titles, boss bar, sign text, spectator camera behaviour.
-* Real 4–8 player matches, client disconnects mid-round, plugin disable mid-match.
+* **Visual inspection by a human.** The live clients are protocol clients: they prove packets,
+  positions, rules and state, but nobody looked at the screen. Skin rendering, the mace flight
+  animation, particles, titles, boss bar and sign text were not eyeballed.
+* Animation mirroring (not implemented, see limitations).
+* `kill -9` in the middle of a round (the journal recovery path exists and was exercised on a clean
+  restart, not on a crash).
+* Load beyond the 8-player maximum (spectators, multiple arenas — the latter is out of scope).
+* The mannequin fallback's rendered result on a live client.
 
-Nothing in this report claims those workloads pass; they are written defensively (soft-failing
-reflection, automatic renderer fallback, single cleanup path discovered by `/maceroulette info`) and
-the manual smoke-test checklist in [TESTING.md §5](TESTING.md#5-what-is-not-covered-honest-list) can
-validate them on a test server in a few minutes.
+Nothing in this report claims those workloads pass.
 
 ## 10. Known limitations
 
-1. **Fake-player layer is unverified on a live server.** The NMS class names and packet constructor
-   shapes used by `PacketCloneRenderer` match Paper 1.21.4 as resolved reflectively, but Paper
-   updates can change records/constructors at any time. Every step is wrapped; if initialisation
-   fails the plugin logs a warning and uses the mannequin renderer. `/maceroulette info` shows which
-   renderer is active.
+1. **Fake-player packets are exercised, not eyeballed.** `PacketCloneRenderer` was verified live on
+   Paper 1.21.1-128 (clones exist for every client, mirror with 0.00 error, rotate, carry the mace,
+   and `/maceroulette info` reports `packets`, `movement=MoveEntity(PosRot+Pos)`,
+   `equipment=true`), but the *rendered* skin/model was never inspected by a human. The reflective
+   NMS calls are wrapped: on a future Paper build that changes them the plugin warns and falls back
+   to the mannequin renderer.
 2. **Mannequin fallback is an armour stand with a player-head skin**, not a real player model. It
    exists only for servers where the packet path is unavailable; the primary implementation is the
    packet fake player.
 3. **Animations are not mirrored.** Clones reproduce position, body yaw, pitch, held item, armour and
    the player's name, but arm swing, walking animation, crouching or eating animations are not
    replicated (that would require animation packets for every action). This is a visual-only gap.
-4. **Clone hitboxes are armour stands.** In packet mode the visible clone is not a server entity, so
-   an invisible armour stand is placed on it to make "hit a clone" detectable. That stand is
-   invulnerable to game rules (all damage to it is cancelled) and is removed with the clone.
+4. **Clone hits are resolved by ray-cast, not by the hitbox entity being damageable.** Live testing
+   showed that in survival a player swing at an armour stand produces no damage event at all
+   (armour stands are effectively immune to survival melee), so clone hits would have been
+   impossible if they depended on it. `MatchListener.onSwing` ray-casts the authoritative clone
+   position on every arm swing (3.2-block reach, 0.6 × 1.8 body) and ends the round when a clone is
+   the nearest thing in front of the mace; real players are still resolved through
+   `EntityDamageByEntityEvent`. The invisible stands remain as a visual/aiming aid and are removed
+   with the clone.
 5. **`folia-supported: false`.** The plugin uses the global scheduler; Folia's regionised
    threading is not supported.
 6. **One match at a time per server.** There is a single arena/lobby and a single `GameManager`;
@@ -212,7 +225,7 @@ validate them on a test server in a few minutes.
   and `ItemFactory` + `PlayerStateManager` respectively, to avoid thin pass-through classes. The
   mapping is documented in [ARCHITECTURE.md](ARCHITECTURE.md#requested-class-names--actual-implementation).
 * **Pure core.** All rules, geometry and configuration live in `core/` without a single Bukkit
-  import, which is what makes 147 assertions runnable without a server.
+  import, which is what makes 166 assertions runnable without a server.
 * **Single resolution, single elimination path.** Duplicate damage events, timeouts racing hits and
   disconnects are the classic minigame bugs; they are structurally prevented rather than patched.
 * **Honest degradation.** Clones, the renderer and every reflective API are optional: the game
@@ -227,3 +240,7 @@ JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java ./tools/run-tests.sh
 python3 tools/verify_jar.py dist/MaceRoulette-1.0.0.jar dev.maceroulette.MaceRoulettePlugin
 python3 tools/consistency_check.py
 ```
+
+Live run (as done here): put the jar in a Paper 1.21.1 server's `plugins/`, start it, run
+`/maceroulette setup`, then drive real clients. The exact suites, their checks and their observed
+output are listed in [TESTING.md §5](TESTING.md#5-live-integration-tests-on-paper-1211).

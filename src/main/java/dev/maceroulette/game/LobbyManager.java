@@ -46,7 +46,10 @@ public final class LobbyManager {
         built = flagMatchesConfig();
     }
 
-    /** The generated flag stores where the lobby was built; a moved lobby is rebuilt. */
+    /**
+     * The generated flag stores where the lobby was built; a moved lobby - or a world that was
+     * deleted/reset while the flag survived - is treated as missing and rebuilt.
+     */
     private boolean flagMatchesConfig() {
         File flag = new File(plugin.getDataFolder(), "lobby-built.flag");
         if (!flag.isFile()) {
@@ -54,10 +57,32 @@ public final class LobbyManager {
         }
         YamlConfiguration marker = YamlConfiguration.loadConfiguration(flag);
         ConfigModel cfg = config();
-        return cfg.lobbyWorld.equals(marker.getString("world"))
+        boolean samePlace = cfg.lobbyWorld.equals(marker.getString("world"))
                 && Math.abs(cfg.lobbyX - marker.getDouble("x")) < 0.51
                 && Math.abs(cfg.lobbyY - marker.getDouble("y")) < 0.51
                 && Math.abs(cfg.lobbyZ - marker.getDouble("z")) < 0.51;
+        if (!samePlace) {
+            return false;
+        }
+        World world = Bukkit.getWorld(cfg.lobbyWorld);
+        if (world == null) {
+            return false;
+        }
+        // The plaza centre is a light block: if it is air, the world no longer contains our lobby
+        // (fresh world, restored backup, ...) and generating it again is the safe choice.
+        Block centreBlock = world.getBlockAt((int) Math.floor(cfg.lobbyX),
+                (int) Math.floor(cfg.lobbyY) - 1, (int) Math.floor(cfg.lobbyZ));
+        if (centreBlock.getType().isAir()) {
+            logger.warning("[lobby] The generated lobby is missing from the world - it will be rebuilt "
+                    + "by /maceroulette setup (and the world spawn re-pointed).");
+            return false;
+        }
+        return true;
+    }
+
+    /** True when the plaza exists in the world right now (used before teleporting players). */
+    public boolean isUsable() {
+        return built || flagMatchesConfig();
     }
 
     public World world() {
@@ -81,6 +106,12 @@ public final class LobbyManager {
         Location location = lobbyLocation();
         if (location == null || location.getWorld() == null) {
             plugin.ui().send(player, "error.no-world", "world", config().lobbyWorld);
+            return;
+        }
+        if (!isUsable()) {
+            // Never drop a player into a lobby that is not actually there.
+            plugin.getLogger().warning("[lobby] Lobby is not generated - keeping the player's own "
+                    + "position instead of teleporting into empty air.");
             return;
         }
         player.teleport(location);

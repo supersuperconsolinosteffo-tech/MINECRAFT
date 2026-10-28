@@ -1,7 +1,6 @@
 package dev.maceroulette.listener;
 
 import dev.maceroulette.MaceRoulettePlugin;
-import dev.maceroulette.core.GameState;
 import dev.maceroulette.game.GameManager;
 import org.bukkit.Material;
 import org.bukkit.entity.ArmorStand;
@@ -26,7 +25,16 @@ import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
+import java.util.Map;
+import java.util.UUID;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.util.Vector;
+import dev.maceroulette.core.GameState;
+import dev.maceroulette.util.RayCast;
+import org.bukkit.event.player.PlayerAnimationEvent;
+import org.bukkit.event.player.PlayerAnimationType;
 
 /**
  * Combat rules, item protection and world protection.
@@ -43,6 +51,73 @@ public final class MatchListener implements Listener {
     }
 
     // ------------------------------------------------------------------ combat
+
+    /** Reach used for the swing test; matches the vanilla survival attack range. */
+    private static final double ATTACK_REACH = 3.2;
+
+    /**
+     * Detects "the assassin hit a mirror image" from the arm swing itself.
+     *
+     * <p>Server-side damage events are not a reliable signal for this: whether an invisible hitbox
+     * entity may be attacked depends on the entity type, the game mode and the server build, and a
+     * client can legitimately be unable to report a hit on a stand even though the mace visibly
+     * connected. The swing packet, however, is always sent, so the authoritative clone position is
+     * ray-cast here. Real players are resolved by {@link #onDamageByEntity} as usual, so this
+     * handler only ever ends the round when a clone is the nearest thing in front of the mace.</p>
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onSwing(PlayerAnimationEvent event) {
+        if (event.getAnimationType() != PlayerAnimationType.ARM_SWING) {
+            return;
+        }
+        GameManager game = plugin.game();
+        if (game.state() != GameState.ATTACK || !game.isRunning()) {
+            return;
+        }
+        Player attacker = event.getPlayer();
+        if (!game.isLivingPlayer(attacker) || !game.isActiveAssassin(attacker)) {
+            return;
+        }
+        if (!plugin.items().isMace(attacker.getInventory().getItemInMainHand())) {
+            return;
+        }
+        Location eye = attacker.getEyeLocation();
+        Vector direction = eye.getDirection().normalize();
+        double nearest = ATTACK_REACH;
+        boolean playerInFront = false;
+        for (UUID id : game.livingPlayers()) {
+            Player other = Bukkit.getPlayer(id);
+            if (other == null || other.equals(attacker) || !other.getWorld().equals(eye.getWorld())) {
+                continue;
+            }
+            double d = bodyDistance(eye, direction, other.getLocation(), nearest);
+            if (d >= 0) {
+                playerInFront = true;
+                nearest = d;
+            }
+        }
+        if (playerInFront) {
+            // A real player is in front of the mace: the damage event decides that hit.
+            return;
+        }
+        for (Map.Entry<UUID, Location> entry : plugin.clones().cloneLocations().entrySet()) {
+            Location mirror = entry.getValue();
+            if (mirror == null || !eye.getWorld().equals(mirror.getWorld())) {
+                continue;
+            }
+            double d = bodyDistance(eye, direction, mirror, nearest);
+            if (d >= 0 && d <= nearest) {
+                nearest = d;
+                game.onCloneHit(attacker);
+                return;
+            }
+        }
+    }
+
+    private static double bodyDistance(Location eye, Vector direction, Location feet, double maxDistance) {
+        Vector[] box = RayCast.bodyBox(feet, 0.6, 1.8);
+        return RayCast.boxDistance(eye.toVector(), direction, box[0], box[1], maxDistance);
+    }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDamageByEntity(EntityDamageByEntityEvent event) {
@@ -92,7 +167,6 @@ public final class MatchListener implements Listener {
         if (victimIsLivingPlayer) {
             game.onMaceHit(attacker, (Player) event.getEntity());
         } else {
-            plugin.ui().send(attacker, "round.failed");
             game.resolveRound(dev.maceroulette.game.RoundOutcome.HIT_CLONE, null, null);
         }
     }

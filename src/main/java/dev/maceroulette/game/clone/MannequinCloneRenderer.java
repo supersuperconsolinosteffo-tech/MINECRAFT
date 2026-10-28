@@ -67,12 +67,19 @@ public final class MannequinCloneRenderer implements CloneRenderer {
             entity.setCollidable(false);
             entity.setCanPickupItems(false);
             entity.setSmall(false);
+            // Must stay a real, hittable armour stand (a marker has no hitbox at all).
+            entity.setMarker(false);
             entity.setCustomName(owner.getName());
             entity.setCustomNameVisible(true);
             entity.setRemoveWhenFarAway(false);
             entity.getPersistentDataContainer().set(hitboxKey, PersistentDataType.STRING,
                     owner.getUniqueId().toString());
         });
+        if (stand.isMarker()) {
+            stand.setMarker(false);
+            plugin.getLogger().warning("[clones] Mannequin for " + owner.getName()
+                    + " spawned as a marker stand - corrected.");
+        }
         equipmentSignatures.remove(owner.getUniqueId());
         applyEquipment(owner, stand);
         return stand;

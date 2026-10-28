@@ -33,9 +33,6 @@ arena:
   min-radius: 5.0
   # Distance between the platform edge and the player spawn ring.
   spawn-inset: 2.0
-  # For even player counts half of the ring is placed this many blocks further in, so that a
-  # player's mirrored clone never spawns inside another player.
-  spawn-band-offset: 2.5
   # Solid layers below the floor.
   floor-thickness: 2
   # Draw a marker ring every N blocks (0 = no rings).

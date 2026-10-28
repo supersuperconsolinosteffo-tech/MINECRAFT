@@ -6,9 +6,10 @@ have to build anything by hand.
 
 ## 1. Requirements
 
-* **Paper 1.21.4 or newer** (the plugin declares `api-version: '1.21'` and uses the 1.21
-  `Material.MACE`, `Material.WIND_CHARGE` and display entities).
-* **Java 21** (required by Paper 1.21.4 itself).
+* **Paper 1.21.1 or newer** (the plugin declares `api-version: '1.21'` and uses the 1.21
+  `Material.MACE`, `Material.WIND_CHARGE` and display entities; it was verified live on
+  Paper 1.21.1-128).
+* **Java 21** (required by Paper 1.21).
 * At least **4 players** for a match; **8** maximum.
 * No other plugins are required. Any permissions plugin (LuckPerms, …) is optional.
 
@@ -23,7 +24,7 @@ Folia is **not** supported: the game relies on the global scheduler (`folia-supp
 3. Watch the console. You should see:
 
    ```text
-   [MaceRoulette] Starting Mace Roulette (Paper 1.21.4 / Java 21 build)
+   [MaceRoulette] Starting Mace Roulette 1.0.0 (Paper 1.21.1+ / Java 21)
    [MaceRoulette] Arena center: world 0.5/100.0/0.5 radius 15.0 (min 5.0)
    [MaceRoulette] Lobby: world 0.5/120.0/40.5 [not generated]
    [MaceRoulette] Clones: packets (fake players) [ready (...)]   <- or "mannequin (...)"

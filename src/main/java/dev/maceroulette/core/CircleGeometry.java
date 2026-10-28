@@ -76,30 +76,23 @@ public final class CircleGeometry {
     /**
      * Evenly distributed spawn points.
      *
-     * <p>Angles follow the canonical {@code angle = 2*PI*i/N} distribution. Because a mirror image
-     * of an evenly spaced ring point lands exactly on another ring point for even player counts
-     * (which would make two figures stand inside each other at match start), half of the players
-     * are placed on a slightly smaller concentric band when the count is even. The distribution
-     * stays symmetric and no spawn point overlaps a mirrored one.</p>
+     * <p>Every player stands on one exact circle: {@code angle = 2*PI*i/N},
+     * {@code x = cx + r*cos(angle)}, {@code z = cz + r*sin(angle)}. The layout is therefore
+     * rotationally symmetric and each mirrored clone {@code Q = 2C - P} lands on the same circle
+     * exactly opposite its owner, which is what the reflection rule requires.</p>
      *
      * @param count       number of players (1..8)
      * @param center      arena center
      * @param spawnRadius base spawn radius (already inset from the platform edge)
-     * @param bandOffset  radial offset applied to the second half (>= 0)
      */
-    public static List<SpawnPoint> spawnLayout(int count, Vec2 center, double spawnRadius, double bandOffset) {
+    public static List<SpawnPoint> spawnLayout(int count, Vec2 center, double spawnRadius) {
         List<SpawnPoint> points = new ArrayList<>();
         if (count <= 0) {
             return points;
         }
-        boolean even = count % 2 == 0;
-        double safeBand = Math.max(0.0, bandOffset);
+        double radius = Math.max(1.0, spawnRadius);
         for (int i = 0; i < count; i++) {
             double angle = 2.0 * Math.PI * i / count;
-            double radius = (even && i >= count / 2) ? spawnRadius - safeBand : spawnRadius;
-            if (radius < 1.5) {
-                radius = safeBand >= 0 ? Math.max(1.5, spawnRadius * 0.55) : radius;
-            }
             double x = center.x() + radius * Math.cos(angle);
             double z = center.z() + radius * Math.sin(angle);
             // Face the arena center (Minecraft yaw: 0 = south/+Z, 90 = west/-X,

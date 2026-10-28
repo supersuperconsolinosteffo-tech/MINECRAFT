@@ -31,7 +31,6 @@ public final class ConfigModel {
     public final double shrinkPerRound;
     public final double minRadius;
     public final double spawnInset;
-    public final double spawnBandOffset;
     public final int floorThickness;
     public final int ringEvery;
     public final int clearAboveHeight;
@@ -95,7 +94,6 @@ public final class ConfigModel {
         this.shrinkPerRound = b.shrinkPerRound;
         this.minRadius = b.minRadius;
         this.spawnInset = b.spawnInset;
-        this.spawnBandOffset = b.spawnBandOffset;
         this.floorThickness = b.floorThickness;
         this.ringEvery = b.ringEvery;
         this.clearAboveHeight = b.clearAboveHeight;
@@ -176,7 +174,6 @@ public final class ConfigModel {
             b.minRadius = b.startingRadius;
         }
         b.spawnInset = doubleIn(src, warnings, "arena.spawn-inset", 2.0, 0.0, b.startingRadius - 2.0);
-        b.spawnBandOffset = doubleIn(src, warnings, "arena.spawn-band-offset", 2.5, 0.0, 8.0);
         b.floorThickness = intIn(src, warnings, "arena.floor-thickness", 2, 1, 8);
         b.ringEvery = intIn(src, warnings, "arena.ring-every", 5, 0, 32);
         b.clearAboveHeight = intIn(src, warnings, "arena.clear-above-height", 14, 0, 64);
@@ -341,7 +338,6 @@ public final class ConfigModel {
         double shrinkPerRound;
         double minRadius;
         double spawnInset;
-        double spawnBandOffset;
         int floorThickness;
         int ringEvery;
         int clearAboveHeight;

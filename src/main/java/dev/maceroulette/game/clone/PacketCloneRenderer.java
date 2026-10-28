@@ -53,6 +53,8 @@ public final class PacketCloneRenderer implements CloneRenderer {
     private Class<?> craftItemStackClass;
     private Class<?> pairClass;
     private Class<?> relativeClass;
+    private Class<?> posRotClass;
+    private Class<?> posClass;
 
     public PacketCloneRenderer(JavaPlugin plugin) {
         this.plugin = plugin;
@@ -85,6 +87,8 @@ public final class PacketCloneRenderer implements CloneRenderer {
             craftItemStackClass = Reflect.cls("org.bukkit.craftbukkit.inventory.CraftItemStack");
             pairClass = Reflect.cls("com.mojang.datafixers.util.Pair");
             relativeClass = Reflect.cls("net.minecraft.world.entity.RelativeMovement");
+            posRotClass = Reflect.cls("net.minecraft.network.protocol.game.ClientboundMoveEntityPacket$PosRot");
+            posClass = Reflect.cls("net.minecraft.network.protocol.game.ClientboundMoveEntityPacket$Pos");
 
             List<String> missing = new ArrayList<>();
             if (addEntityClass == null) missing.add("ClientboundAddEntityPacket");
@@ -100,17 +104,17 @@ public final class PacketCloneRenderer implements CloneRenderer {
                         + "); falling back to mannequin clones.");
                 return false;
             }
-            if (teleportClass == null && positionSyncClass == null) {
-                teleportSupported = false;
-                status = "no teleport packet found";
+            teleportSupported = (positionSyncClass != null && positionMoveRotationClass != null)
+                    || hasAbsoluteTeleportConstructor() || posRotClass != null;
+            if (!teleportSupported) {
+                status = "no usable movement packet found";
                 plugin.getLogger().warning("[clones] Packet renderer cannot move clones (" + status + ").");
                 return false;
             }
             if (craftItemStackClass == null || equipmentPacketClass == null || pairClass == null) {
                 equipmentSupported = false;
             }
-            status = "ready (teleport=" + (teleportClass != null ? "Teleport" : "PositionSync")
-                    + ", equipment=" + equipmentSupported + ")";
+            status = "ready (movement=" + movementMode() + ", equipment=" + equipmentSupported + ")";
             plugin.getLogger().info("[clones] Packet renderer " + status);
             return true;
         } catch (Throwable t) {
@@ -127,7 +131,12 @@ public final class PacketCloneRenderer implements CloneRenderer {
         final int entityId;
         final Object gameProfile;
         Location lastLocation;
+        float lastYaw;
         float lastPitch;
+        double lastX;
+        double lastY;
+        double lastZ;
+        boolean spawned;
         String lastEquipment = "";
 
         Clone(UUID owner, UUID profileId, String name, int entityId, Object gameProfile) {
@@ -154,10 +163,10 @@ public final class PacketCloneRenderer implements CloneRenderer {
             Clone clone = new Clone(owner.getUniqueId(), profileId, owner.getName(),
                     nextEntityId++, profile);
             announceProfile(owner, clone);
-            spawnEntity(owner, clone);
             clones.put(owner.getUniqueId(), clone);
             active.set(true);
-            update(owner, owner.getLocation());
+            // The clone is positioned by the first update() call (the mirrored location),
+            // never at the owner's own position.
         } catch (Throwable t) {
             status = "spawn failed: " + t.getClass().getSimpleName() + ": " + t.getMessage();
             plugin.getLogger().log(Level.WARNING, "[clones] Could not spawn packet clone for "
@@ -263,13 +272,12 @@ public final class PacketCloneRenderer implements CloneRenderer {
         return Reflect.staticField(entityTypeClass, "PLAYER");
     }
 
-    private void spawnEntity(Player owner, Clone clone) {
+    private void spawnEntity(Player owner, Clone clone, Location loc) {
         Object type = entityTypePlayer();
         if (type == null) {
             status = "EntityType.PLAYER missing";
             return;
         }
-        Location loc = owner.getLocation();
         Object vec = Reflect.newInstance(vec3Class, 0.0D, 0.0D, 0.0D);
         Object packet = Reflect.newInstance(addEntityClass,
                 clone.entityId, clone.profileId, loc.getX(), loc.getY(), loc.getZ(),
@@ -280,12 +288,37 @@ public final class PacketCloneRenderer implements CloneRenderer {
             return;
         }
         sendToAll(packet);
+        clone.spawned = true;
+        clone.lastX = loc.getX();
+        clone.lastY = loc.getY();
+        clone.lastZ = loc.getZ();
+        clone.lastYaw = loc.getYaw();
+        clone.lastPitch = loc.getPitch();
+        clone.lastLocation = loc.clone();
+    }
+
+    /** Removes the client side entity so it can be re-added at a distant position. */
+    private void despawnEntity(Clone clone) {
+        try {
+            Object packet = Reflect.newInstance(removeEntitiesClass, new int[]{clone.entityId});
+            if (packet != null) {
+                sendToAll(packet);
+            }
+        } catch (Throwable t) {
+            plugin.getLogger().log(Level.FINE, "[clones] despawn failed", t);
+        }
+        clone.spawned = false;
     }
 
     @Override
     public void update(Player owner, Location mirrored) {
         Clone clone = clones.get(owner.getUniqueId());
         if (clone == null) {
+            return;
+        }
+        if (!clone.spawned) {
+            spawnEntity(owner, clone, mirrored);
+            sendEquipmentIfChanged(owner, clone);
             return;
         }
         Location previous = clone.lastLocation;
@@ -298,6 +331,10 @@ public final class PacketCloneRenderer implements CloneRenderer {
         }
         Object packet = buildMovePacket(clone, mirrored);
         if (packet == null) {
+            // The position jumped further than a relative packet can express: re-add the entity.
+            despawnEntity(clone);
+            spawnEntity(owner, clone, mirrored);
+            sendEquipmentIfChanged(owner, clone);
             return;
         }
         clone.lastLocation = mirrored.clone();
@@ -306,7 +343,44 @@ public final class PacketCloneRenderer implements CloneRenderer {
         sendEquipmentIfChanged(owner, clone);
     }
 
+    private boolean hasAbsoluteTeleportConstructor() {
+        if (teleportClass == null) {
+            return false;
+        }
+        for (java.lang.reflect.Constructor<?> ctor : teleportClass.getDeclaredConstructors()) {
+            Class<?>[] params = ctor.getParameterTypes();
+            if (params.length >= 4 && params[0] == int.class) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String movementMode() {
+        if (positionSyncClass != null && positionMoveRotationClass != null) {
+            return "PositionSync";
+        }
+        if (hasAbsoluteTeleportConstructor()) {
+            return "Teleport";
+        }
+        return posClass != null ? "MoveEntity(PosRot+Pos)" : "MoveEntity(PosRot)";
+    }
+
+    /**
+     * Builds a movement packet for the given location. Paper 1.21.2+ accepts an absolute
+     * {@code ClientboundEntityPositionSyncPacket}; on 1.21.x builds where the only teleport packet
+     * takes a live {@code Entity}, relative {@code ClientboundMoveEntityPacket} packets are used
+     * instead (and the clone is re-spawned when the jump is too large for one packet).
+     */
     private Object buildMovePacket(Clone clone, Location loc) {
+        Object absolute = buildAbsoluteMovePacket(clone, loc);
+        if (absolute != null) {
+            return absolute;
+        }
+        return buildRelativeMovePacket(clone, loc);
+    }
+
+    private Object buildAbsoluteMovePacket(Clone clone, Location loc) {
         Object rotation = buildPositionMoveRotation(loc);
         if (positionSyncClass != null && rotation != null) {
             Object packet = Reflect.newInstance(positionSyncClass, clone.entityId, rotation, Boolean.FALSE);
@@ -314,30 +388,66 @@ public final class PacketCloneRenderer implements CloneRenderer {
                 return packet;
             }
         }
-        if (teleportClass != null) {
-            if (rotation != null) {
-                Object rel = relativeSet();
-                Object packet = rel != null
-                        ? Reflect.newInstance(teleportClass, clone.entityId, rotation, rel, Boolean.FALSE)
-                        : null;
-                if (packet == null) {
-                    packet = Reflect.newInstance(teleportClass, clone.entityId, rotation, Boolean.FALSE);
-                }
+        if (teleportClass == null) {
+            return null;
+        }
+        if (rotation != null && relativeClass != null) {
+            Object rel = relativeSet();
+            if (rel != null) {
+                Object packet = Reflect.newInstance(teleportClass, clone.entityId, rotation, rel, Boolean.FALSE);
                 if (packet != null) {
                     return packet;
                 }
             }
-            Object legacy = Reflect.newInstance(teleportClass, clone.entityId,
-                    loc.getX(), loc.getY(), loc.getZ(), loc.getYaw(), loc.getPitch(), relativeSet());
-            if (legacy != null) {
-                return legacy;
+        }
+        if (!hasAbsoluteTeleportConstructor()) {
+            return null;
+        }
+        // Last resort on builds that expose a plain numeric constructor.
+        Object legacy = Reflect.newInstance(teleportClass, clone.entityId,
+                loc.getX(), loc.getY(), loc.getZ(), loc.getYaw(), loc.getPitch(), false);
+        return legacy;
+    }
+
+    /** Relative move packets carry deltas in 1/4096 of a block and a signed byte rotation. */
+    private Object buildRelativeMovePacket(Clone clone, Location loc) {
+        double dx = loc.getX() - clone.lastX;
+        double dy = loc.getY() - clone.lastY;
+        double dz = loc.getZ() - clone.lastZ;
+        boolean moved = Math.abs(dx) > 1.0E-4 || Math.abs(dy) > 1.0E-4 || Math.abs(dz) > 1.0E-4;
+        boolean turned = Math.abs(loc.getYaw() - clone.lastYaw) > 0.5f
+                || Math.abs(loc.getPitch() - clone.lastPitch) > 0.5f;
+        if (!moved && !turned) {
+            return null; // nothing to send; caller keeps the clone still
+        }
+        short sx = (short) Math.round(dx * 4096.0);
+        short sy = (short) Math.round(dy * 4096.0);
+        short sz = (short) Math.round(dz * 4096.0);
+        if (moved) {
+            long max = 32767L;
+            if (Math.abs(Math.round(dx * 4096.0)) > max || Math.abs(Math.round(dy * 4096.0)) > max
+                    || Math.abs(Math.round(dz * 4096.0)) > max) {
+                return null; // too far for a relative packet: the caller re-spawns the clone
             }
         }
-        if (teleportSupported) {
-            teleportSupported = false;
-            status = "no working teleport packet";
+        byte yaw = angleByte(loc.getYaw());
+        byte pitch = angleByte(loc.getPitch());
+        if (moved && posRotClass != null) {
+            return Reflect.newInstance(posRotClass, clone.entityId, sx, sy, sz, yaw, pitch, Boolean.FALSE);
+        }
+        if (moved && posClass != null) {
+            return Reflect.newInstance(posClass, clone.entityId, sx, sy, sz, Boolean.FALSE);
+        }
+        // Rotation only: PosRot with zero deltas is what vanilla uses for a pure head turn.
+        if (posRotClass != null) {
+            return Reflect.newInstance(posRotClass, clone.entityId, (short) 0, (short) 0, (short) 0,
+                    yaw, pitch, Boolean.FALSE);
         }
         return null;
+    }
+
+    private static byte angleByte(float degrees) {
+        return (byte) Math.round(degrees * 256.0f / 360.0f);
     }
 
     private Object relativeSet() {

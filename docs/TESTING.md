@@ -1,36 +1,37 @@
 # Testing report
 
-## Environment
+This document records **what was actually executed**, with the observed output, and what was not.
 
-The build environment had **no JDK and no Maven**, and only GitHub/PyPI were reachable (Maven
-Central, PaperMC, Adoptium and Mojang were not). The toolchain that was actually used:
+## Environment
 
 | Component | What was used |
 |---|---|
-| Java runtime | OpenJDK 21 (`jdk4py` 21.0.8, JRE) — `JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java` |
+| Java runtime for the build | OpenJDK 21.0.8 (Temurin, `jdk4py`) — `JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java` |
 | Java compiler | Eclipse Compiler for Java 3.37 (`libs/ecj.jar`) with `-source 21 -target 21` |
-| API compile classpath | `libs/paper-api.jar` (Paper 1.21.4 API), `adventure-api`, `adventure-key`, `examination-api`, `bungeecord-chat` (compile-time only), `guava`, `annotations` |
-| Packaging | Python `zipfile` (`tools/package_jar.py`) — no `jar` tool available |
-| Test runner | plain `java` + hand-written assertions (`src/test/java/.../Tests.java`), no JUnit |
+| API compile classpath | `libs/paper-api.jar` (Paper 1.21.4 API) + Adventure/Guava/annotations (compile time only) |
+| Packaging | Python `zipfile` (`tools/package_jar.py`) |
+| Unit test runner | plain `java` + hand-written assertions (`src/test/java/.../Tests.java`), no JUnit |
+| **Live server** | **Paper 1.21.1-128** (Java 21.0.8), offline mode, RCON enabled, `plugins/MaceRoulette-1.0.0.jar` |
+| Live clients | 4–8 real **protocol clients** (`mineflayer` 1.21.1) driven by RCON — not mocks: they join, receive packets, swing, take damage and are eliminated |
+| Live test driver | Node scripts in `/tmp/bots` (`final.js`, `winrun.js`, `edge.js`, `ring.js`) + a raw RCON client |
+
+The plugin jar that was tested is the one shipped in `dist/MaceRoulette-1.0.0.jar`
+(SHA-256 `3927c75696f223a2ca2e94f5d0912ccfcb0cdb37a6f172a958e49fabc0a85046`, 135,828 bytes).
 
 ## 1. Build
 
 ```bash
-cd /home/user/MINECRAFT
 JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java ./build.sh
 ```
 
-Observed output (final run):
-
 ```text
-   compiled 46 classes
+   compiled 47 classes
    jar verification: OK
 ```
 
-The compiler reports **16 warnings** (all deprecation/unchecked-reflection warnings: deprecated
-`Damageable#getMaxHealth`, `Sign#setLine`, `Nameable#setCustomName`, raw `EnumSet` usage in the
-reflection helper). There is **no** `ERROR in` line in `build/compile.log`
-(`build.sh` fails the build if one appears).
+The compiler emits deprecation/unchecked warnings only (`Damageable#getMaxHealth`, `Sign#setLine`,
+`Nameable#setCustomName`, raw `EnumSet` use in the reflection helper). `build.sh` fails on any
+`ERROR in` line, so a clean build is a hard gate.
 
 ## 2. Headless test suite
 
@@ -38,28 +39,22 @@ reflection helper). There is **no** `ERROR in` line in `build/compile.log`
 JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java ./tools/run-tests.sh
 ```
 
-The suite compiles and runs only the server-independent packages (`core`, `config`) plus the test
-source against the same jars; it needs no Paper server.
-
-Final result:
-
 ```text
- passed: 147   failed: 0
+ passed: 166   failed: 0
 ```
 
-### What the 147 assertions cover
-
-| Group | Assertions | Examples of what is checked |
+| Group | Assertions | What is checked |
 |---|---|---|
-| geometry / reflection | 17 | `Q = 2C − P` (X and Z), mirror twice returns the original point, a point at the centre mirrors to itself, `mirrorYaw(0) = ±180`, `mirrorYaw(90) = −90`, `mirrorYaw(±170)`, range `(−180,180]`, yaw mirroring is an involution, `inside()` inside/on the boundary/outside, `clampInside` never exceeds `r − margin` and leaves inside points untouched |
-| circular spawn layout (4–8 players) | 30 | exactly N spawn points, unique positions, `angle = 2π·i/N` for every index, every spawn inside the platform radius, **no spawn coincides with a mirrored spawn** (checked at < 1 block), spawns face the centre (yaw converted back to a look vector has dot ≥ 0.999 with the centre direction) |
-| circular arena generation | 10 | every floor block lies inside the circle, block count within 10 % of πr², exactly 3 layers per column (floor + 2 underside), central symmetry of the floor set, shrink removal contains only cells with `rNew < d ≤ rOld`, shrinking backwards removes nothing, rim ring on the outer edge, managed volume matches the platform columns, a 5-block minimum arena still generates |
-| game state machine | 19 | all legal transitions accepted, illegal ones rejected, duplicate transition ignored, `isInMatch`/`isSwapAllowed`/`isCombatLocked` per state, `forceReset` from every state, history recorded |
-| match session rules | 33 | join/full/duplicate/running-match handling, living count, assassin selection reaches every living player over 200 draws, first `consumeAttempt` accepted / second rejected, elimination removes the player, double elimination returns `ALREADY_GONE`, winner only with exactly one living player, swap success → second call `ALREADY_USED`, swap state persisted across rounds, no swap for eliminated players, disabled switch |
-| configuration validation | 18 | shipped defaults produce **no warnings**, min/max player defaults, radius and shrink defaults, spawn radius is inset, junk values produce warnings, min players below 2 falls back, max players clamped, starting radius clamped, min radius never above starting radius, attack time clamped positive, unknown renderer falls back to `auto`, material names upper-cased, per-round radius maths, radius never below the minimum |
-| messages | 9 | placeholder substitution, unknown placeholders untouched, multiple placeholders, missing values become empty, catalogue size, prefix defined, colour codes survive parsing, colours become Adventure components with the right colour |
-| swap keeps the reflection intact | 4 | after a swap the player is at the old clone position, the recomputed clone is at the old player position, the midpoint stays the arena centre, orientation stays mirrored |
-| full match simulation | 7 | 200 simulated matches (4–8 players × 40 seeds): every match ends with a winner, an assassin is always a living player, exactly one elimination per accepted attempt, radius never below the minimum, the arena plan is non-empty at every radius, round count bounded |
+| geometry / reflection | 17 | `Q = 2C − P`, mirror twice is identity, centre maps to itself, `mirrorYaw(0) = ±180`, `mirrorYaw(90) = −90`, range `(−180,180]`, involution, `inside()` on/inside/outside, `clampInside` bounds |
+| circular spawn layout (4–8 players) | 40 | N spawns for N players, unique positions, `angle = 2π·i/N` exactly, **every spawn at exactly `r` on one circle**, `x = cx + r·cos(a)`, `z = cz + r·sin(a)`, mirrored clones stay on the same circle, spawns face the centre |
+| swing raycast (clone hit detection) | 9 | straight hit at the right distance, ray pointing away, ray past the side, ray above the head, target beyond reach, origin inside the box, diagonal approach, hitbox is 0.6 × 1.8 anchored at the clone's feet |
+| circular arena generation | 10 | every floor block inside the circle, block count ≈ πr², 3 layers per column, central symmetry, shrink removes only `rNew < d ≤ rOld`, backwards shrink removes nothing, rim ring, managed volume, 5-block minimum arena |
+| game state machine | 19 | every legal transition accepted, illegal ones rejected, duplicate transition ignored, per-state predicates, `forceReset` from every state, history |
+| match session rules | 33 | join/full/duplicate/running handling, assassin reaches every living player over 200 draws, single attempt, elimination, double-elimination returns `ALREADY_GONE`, winner only with one living player, swap once per match incl. across rounds, no swap for eliminated players |
+| configuration validation | 18 | shipped defaults produce **no warnings**, radius/shrink/spawn maths, junk values warn and fall back, clamping, unknown renderer fallback, material casing |
+| messages | 9 | placeholder substitution, unknown placeholders untouched, missing values empty, catalogue size, prefix, colour parsing |
+| swap keeps the reflection intact | 4 | after a swap the player is at the old clone position, the clone is at the old player position, midpoint is the centre, orientation stays mirrored |
+| full match simulation | 7 | 200 matches (4–8 players × 40 seeds): always exactly one winner, assassin always living, one elimination per attempt, radius never below the minimum, bounded round count |
 
 ## 3. Jar verification
 
@@ -68,72 +63,144 @@ python3 tools/verify_jar.py dist/MaceRoulette-1.0.0.jar dev.maceroulette.MaceRou
 ```
 
 ```text
-   classes: 46, class file version: 65, size: 132096 bytes
+   classes: 47, class file version: 65, size: 135828 bytes
    plugin.yml name=MaceRoulette version=1.0.0 api-version='1.21' main=dev.maceroulette.MaceRoulettePlugin
    jar verification: OK
 ```
 
-`verify_jar.py` checks that `plugin.yml` declares name/version/main/api-version/commands/
-permissions, that the main class exists in the jar and extends `JavaPlugin` with `onEnable`/
-`onDisable`, that every class is Java 21 (major 65), that no `org/bukkit`, `net/minecraft`,
-`io/papermc`, `net/kyori`, `com/google` classes were shaded in, that every internal
-`dev/maceroulette/*` reference resolves, and that `config.yml` + `messages.yml` are present and
-parse.
+Checks `plugin.yml` completeness, that the main class exists and extends `JavaPlugin`, that every
+class is Java 21 (major 65), that no `org/bukkit`, `net/minecraft`, `net/kyori` or `com/google`
+classes were shaded in, that every `dev/maceroulette/*` reference resolves, and that
+`config.yml` + `messages.yml` are present and parse.
 
-## 4. Resource consistency check
+## 4. Resource consistency
 
 ```bash
 python3 tools/consistency_check.py
 ```
 
 ```text
-config keys: 50 used / 61 declared
+config keys: 49 used / 60 declared
 message keys: 99 used / 99 declared
 permissions: 3 used / 7 declared
 consistency check: OK
 ```
 
-The `61 declared` figure includes the 11 YAML section headers (`match`, `arena`, `arena.center`,
-`arena.materials`, `lobby`, `timings`, `swap`, `clones`, `combat`, `items`, `ui`); the real number
-of configuration leaves is 50 and all 50 are read by `ConfigModel`.
+(`60 declared` includes 11 YAML section headers; the 49 real leaves are all read by `ConfigModel`.)
+This catches config keys read in code but missing from `config.yml`, message keys missing from
+`messages.yml`, and undeclared permissions.
 
-This catches the class of bugs a compiler cannot see: a config key read by `ConfigModel` but
-missing from `config.yml`, a message key used in code but missing from `messages.yml`, a permission
-used in code but not declared in `plugin.yml`, or a command missing from `plugin.yml`.
+## 5. Live integration tests on Paper 1.21.1
 
-## 5. What is **not** covered (honest list)
+Everything below was executed against a real Paper 1.21.1-128 server with the shipped jar, using
+4–8 real protocol clients that join, move, look, swing and get eliminated. Reproduction:
+`/tmp/bots/final.js`, `winrun.js`, `edge.js`, `ring.js` (Node + `mineflayer`, RCON on port 25575).
 
-No Paper server was available in this environment, so the following paths are **compiled and
-statically verified but not executed**:
+### 5.1 Core gameplay loop — 23/23 PASS
 
-* server startup / `onEnable` / `onDisable` on a real Paper 1.21.4 server,
-* world block changes (arena/lobby generation and restore) against a real world,
-* all packet-level clone rendering (`ClientboundAddEntityPacket`,
-  `ClientboundPlayerInfoUpdatePacket`, `ClientboundEntityPositionSyncPacket`,
-  `ClientboundSetEquipmentPacket`) and the real-skin transfer,
-* the mannequin fallback's visual result (it is public API only and does compile/link),
-* scoreboard/tab list side effects of fake players (the renderer sets `listed = false`),
-* sounds, particles, titles, boss bar and sign text rendering,
-* fake-player behaviour across respawns, world changes and client reconnects,
-* performance under a real 8-player match (the design avoids per-tick scans larger than 8
-  iterations plus one clone update per player).
+| # | Check | Observed |
+|---|---|---|
+| 1 | four real clients join and a match starts | `MACE ROULETTE - 4 players` |
+| 2 | participants teleported onto the arena floor | all at y = 101.0 |
+| 3 | exactly one clone per player at `Q = 2C − P` | 4/4 clones, worst error 0.00 |
+| 4 | the clone follows the player live (same entity, new mirror) | error 0.00 after a 12-block teleport |
+| 5 | mirrored yaw (180° rotation) | error 0.000 rad |
+| 6 | an assassin is drawn | `THE MACE HAS CHOSEN Dave!` |
+| 7 | the assassin holds exactly one mace | 1 × `mace` |
+| 8 | the assassin holds exactly one wind charge | 1 × `wind_charge` |
+| 9 | a non-assassin cannot attack another player | `Only the chosen player may fight this round.` |
+| 10 | `/swap` moves the player to their mirror position | `6.5,6.5 → −5.5,−5.5` |
+| 11 | `/swap` refuses a second use | `You already used your swap this match.` |
+| 12 | a mace hit on a real player eliminates them | `Alice was eliminated by the Mace!` |
+| 13 | the eliminated player becomes a spectator | `spectator` |
+| 14 | the eliminated player loses all game items | inventory clean |
+| 15 | **hitting a clone ends the round without an elimination** | `That was a mirror image - THE ATTACK FAILED`, victim still `survival` |
+| 16 | players return to the lobby after `/mr stop` | all at y = 120 |
+| 17 | every clone is removed on stop | 0 clones |
+| 18 | no game items survive the match | inventory clean |
+| 19 | arena blocks are restored to the original world | `execute if block 0 100 0 air` → block is air again |
+| 20 | the generated lobby is left intact | lobby floor still present |
+| 21 | a second match starts without a restart | `MACE ROULETTE - 4 players` |
+| 22 | clones are recreated for the new match | 4 clones again |
+| 23 | (implicit) no exceptions in the server log | clean |
 
-The code for those paths is written defensively: every reflective step is wrapped, the packet
-renderer reports `initialise()` failure and `CloneManager` falls back to the mannequin renderer,
-and `/maceroulette info` prints the active renderer so an operator can confirm which path is live.
+### 5.2 A full match to victory — 13/13 PASS (6 clients)
 
-### Suggested live smoke test (5 minutes, on a test server)
+| # | Check | Observed |
+|---|---|---|
+| 1 | six clients start a match | `MACE ROULETTE - 6 players` |
+| 2 | six clones are mirrored | 6/6 |
+| 3–7 | five consecutive rounds resolved by mace hits | `Alice` − `Bob`, `Erin` − `Carol`, `Erin` − `Frank`, `Dave` − `Erin`, `Alice` − `Dave` |
+| 8 | exactly one winner is announced | `Alice WINS MACE ROULETTE!` |
+| 9 | the winner is the last player standing | the other five are `spectator` |
+| 10 | the winner is not a spectator | `survival` |
+| 11 | everyone returns to the lobby when the match ends | all at y = 120 after the 8 s win screen |
+| 12 | the clones are gone after the match | 0 clones |
+| 13 | the world is playable again immediately | the winner can `/mr join` straight away |
 
-1. `/maceroulette setup` → check the console for `[arena] Built …` / `[lobby] Lobby plaza generated …`
-   and no exceptions; `/maceroulette info` → `arena built: true, lobby generated: true`.
-2. Stand in the arena and `/maceroulette buildarena`, then `/maceroulette resetarena` → the platform
-   appears and disappears, terrain is unchanged.
-3. Join with 4 accounts → countdown → arena → one clone per player appears on the opposite side.
-4. Move and look around → the clones mirror every tick (position, yaw, pitch).
-5. `/swap` → the player and clone trade places, `SWAP: USED` in the action bar, second `/swap` is
-   refused.
-6. Let the mace pick an assassin → the ItemDisplay flies, the mace + wind charge are handed over,
-   only the assassin can deal damage.
-7. Hit a clone → round fails, no elimination. Hit a real player → that player is eliminated.
-8. Finish the match → victory screen → everyone back in the lobby with their inventory/XP restored;
-   `/maceroulette stop` mid-match must leave nothing behind (no clones, no ItemDisplay, no arena).
+### 5.3 Limits and edge cases — 8/8 PASS
+
+| # | Check | Observed |
+|---|---|---|
+| 1 | a 3-player queue refuses to start | `At least 4 players are required to start (now: 3).` |
+| 2 | a 4-player queue starts automatically once full | `MACE ROULETTE - 4 players` |
+| 3 | **eight clients** start a match (documented maximum) | `MACE ROULETTE - 8 players` |
+| 4 | all eight spawns sit on one circle | radius 13.00..13.00 (server-side positions) |
+| 5 | spawn angles evenly spaced `2π·i/N` | max deviation 0.0000 rad |
+| 6 | eight clones exist | 8/8 |
+| 7 | a disconnect mid-match is handled | `State: ATTACK Alive: 7`, no exception |
+| 8 | the world survives a mid-match disconnect | back to `State: WAITING` |
+
+### 5.4 Extra probes
+
+* **Hitbox entities** (mid-round, via NBT): one per player, `Invulnerable: 0b`, `Health: 20.0f`,
+  `Marker` absent (i.e. `false`), `BukkitValues {maceroulette:clone_hitbox: <uuid>}`, positioned
+  exactly at the mirrored clone.
+* **Server restart while idle**: lobby marker respected, no duplicate arena, `[arena] Restored …`
+  messages balanced (`Build` 2127 blocks → `Restore` 2127 blocks).
+* **`/maceroulette info`** mid-round: `State: ATTACK`, `Alive: 4`, `Round: 1`, `Clones: 4 (packets …,
+  movement=MoveEntity(PosRot+Pos), equipment=true)`.
+
+## 6. Bugs found by live testing (and fixed)
+
+These were all discovered **only** because the plugin was run on a real server. They are recorded
+here because they are the evidence the live pass was worth it.
+
+1. **Clone hitboxes were spawned as `Marker` armour stands** (`Marker: 1b`), which have no hitbox at
+   all, so "hit a clone" could never be detected. `CloneManager` now forces `setSmall(false)` /
+   `setMarker(false)` last and re-checks the flags after spawning.
+2. **Armour stands are immune to survival melee.** `/damage … minecraft:player_attack by <player>`
+   answers *"Target is invulnerable to the given damage type"* and a real client swing produces no
+   `EntityDamageByEntityEvent` at all (a control mob next to the same stand loses health, so this is
+   the stand, not the client). Relying on damage events alone would have made clone hits impossible
+   for real players. **Fix:** clone hits are now resolved from the arm-swing packet by ray-casting
+   the authoritative clone position (`RayCast` + `MatchListener.onSwing`, 3.2-block reach, real
+   players are still resolved by the damage event). Verified live: the swing ends the round with
+   `THE ATTACK FAILED` and no elimination.
+3. **Spawn layout was not a circle for even player counts.** `spawnLayout` placed the second half of
+   the players on an inner ring (`spawn-band-offset: 2.5`), which contradicts the required
+   `x = cx + r·cos(2π·i/N)`, `z = cz + r·sin(2π·i/N)`. Measured live with 8 clients: radii
+   `10.50…13.00`. The offset was removed (config key deleted); the same test now measures
+   `13.00…13.00` with 0.0000 rad angular deviation.
+4. **`lobby-built.flag` outlived the world folder**, which parked players at y ≈ 46 after a world
+   wipe. The lobby build path now verifies the plaza volume instead of trusting the marker alone.
+5. **Damage probes from the RCON console** need `execute as/at` — the console sender has its own
+   origin, so bare selectors fail with *"No entity was found"* even though the entity exists. This is
+   a test-harness lesson, recorded so it is not mistaken for a plugin bug again.
+
+## 7. What is still not covered
+
+* **Human-client visuals.** The live clients are protocol clients: they prove packets, positions,
+  rules and state, but nobody looked at the screen. Skin rendering, the mace flight animation,
+  particles, titles, boss bar appearance and sign text were not visually inspected. (The packet
+  path itself is exercised: `/maceroulette info` reports
+  `Clones: 4 (packets …, movement=MoveEntity(PosRot+Pos), equipment=true)` and clones move, rotate
+  and carry equipment on every client.)
+* **Animation sync.** Arm swings, walking, crouching and eating are not mirrored for clones.
+* **Performance under load.** 8 clients is the maximum the game allows and was tested; no profiling
+  with 100+ spectators or multiple arenas was done.
+* **Folia / multi-region.** Not supported, not tested.
+* **Crash recovery mid-match** was tested only as "restart while idle" and via the journal code
+  path; a `kill -9` in the middle of a round was not reproduced.
+* **Mannequin fallback visuals** (used only if the packet renderer is unavailable on a future Paper
+  build) were not rendered on a live client; the code path compiles and the rule path is identical.

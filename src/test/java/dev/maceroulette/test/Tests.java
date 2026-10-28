@@ -12,7 +12,9 @@ import dev.maceroulette.core.PlannedBlock;
 import dev.maceroulette.core.SpawnPoint;
 import dev.maceroulette.core.StateMachine;
 import dev.maceroulette.core.Vec2;
+import dev.maceroulette.util.RayCast;
 import dev.maceroulette.util.Text;
+import org.bukkit.util.Vector;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -44,6 +46,7 @@ public final class Tests {
         configTests();
         messageTests();
         swapReflectionTests();
+        rayCastTests();
         fullMatchSimulation();
 
         System.out.println();
@@ -131,7 +134,7 @@ public final class Tests {
         group("circular spawn layout (4-8 players)");
         Vec2 center = new Vec2(0.5, 0.5);
         for (int count = 4; count <= 8; count++) {
-            List<SpawnPoint> points = CircleGeometry.spawnLayout(count, center, 13.0, 2.5);
+            List<SpawnPoint> points = CircleGeometry.spawnLayout(count, center, 13.0);
             checkEquals("player count " + count + " creates " + count + " spawns", count, points.size());
             Set<String> unique = new HashSet<>();
             for (SpawnPoint point : points) {
@@ -153,17 +156,34 @@ public final class Tests {
                 }
             }
             check("all spawns are inside the platform for " + count, inside);
-            // The most important invariant: no clone spawns exactly on top of another player.
-            boolean overlap = false;
+            boolean oneCircle = true;
             for (SpawnPoint point : points) {
-                Vec2 mirrored = CircleGeometry.mirror(new Vec2(point.x(), point.z()), center);
-                for (SpawnPoint other : points) {
-                    if (Math.hypot(mirrored.x() - other.x(), mirrored.z() - other.z()) < 1.0) {
-                        overlap = true;
-                    }
+                if (Math.abs(CircleGeometry.distance(new Vec2(point.x(), point.z()), center) - 13.0) > 1e-6) {
+                    oneCircle = false;
                 }
             }
-            check("no spawn coincides with a mirrored spawn for " + count, !overlap);
+            check("every spawn lies exactly on the circle r = " + 13.0 + " for " + count, oneCircle);
+            boolean cartesianOk = true;
+            for (int i = 0; i < points.size(); i++) {
+                SpawnPoint point = points.get(i);
+                double angle = 2 * Math.PI * i / count;
+                if (Math.abs(point.x() - (center.x() + 13.0 * Math.cos(angle))) > 1e-9
+                        || Math.abs(point.z() - (center.z() + 13.0 * Math.sin(angle))) > 1e-9) {
+                    cartesianOk = false;
+                }
+            }
+            check("x = cx + r*cos(a) and z = cz + r*sin(a) for " + count, cartesianOk);
+            // The clone of every spawn lands exactly on the opposite side of the same circle,
+            // because Q = 2C - P mirrors a point of a centred circle onto itself.
+            boolean mirrorOnCircle = true;
+            for (SpawnPoint point : points) {
+                Vec2 mirrored = CircleGeometry.mirror(new Vec2(point.x(), point.z()), center);
+                double mirroredRadius = CircleGeometry.distance(mirrored, center);
+                if (Math.abs(mirroredRadius - 13.0) > 1e-6) {
+                    mirrorOnCircle = false;
+                }
+            }
+            check("mirrored clones stay on the same circle for " + count, mirrorOnCircle);
             boolean facingCenter = true;
             for (SpawnPoint point : points) {
                 double dx = center.x() - point.x();
@@ -583,6 +603,43 @@ public final class Tests {
         check("the assassin was always a living participant", assassinAlwaysLiving);
         check("matches terminate in a bounded number of rounds", maxRoundsBounded);
         check("round counter advances (" + maxRoundsSeen + " rounds seen)", maxRoundsSeen > 0);
+    }
+
+    // ------------------------------------------------------------------ attack raycast
+
+    private static void rayCastTests() {
+        group("swing raycast (clone hit detection)");
+        Vector eye = new Vector(0.0, 1.62, 0.0);
+        Vector feet = new Vector(0.0, 0.0, 2.0);
+        Vector[] box = RayCast.bodyBox(locationOf(feet), 0.6, 1.8);
+
+        double straight = RayCast.boxDistance(eye, new Vector(0, 0, 1), box[0], box[1], 3.2);
+        check("a straight swing reaches a clone two blocks ahead", Math.abs(straight - 1.7) < 1e-6);
+
+        check("a swing that points away never hits the clone",
+                RayCast.boxDistance(eye, new Vector(0, 0, -1), box[0], box[1], 3.2) < 0);
+        check("a swing past the side of the clone misses",
+                RayCast.boxDistance(new Vector(1.0, 1.62, 0.0), new Vector(0, 0, 1), box[0], box[1], 3.2) < 0);
+        check("a swing above the clone's head misses",
+                RayCast.boxDistance(new Vector(0.0, 3.0, 0.0), new Vector(0, 0, 1), box[0], box[1], 3.2) < 0);
+        check("a clone behind the attacker's reach is not hit",
+                RayCast.boxDistance(eye, new Vector(0, 0, 1), box[0], box[1], 1.0) < 0);
+        check("a swing that starts inside the clone reports zero distance",
+                RayCast.boxDistance(new Vector(0.0, 1.0, 2.0), new Vector(0, 0, 1), box[0], box[1], 3.2) == 0.0);
+        check("the ray/projection agrees for a diagonal approach",
+                RayCast.boxDistance(new Vector(-2.0, 1.62, 2.0), new Vector(1, 0, 0), box[0], box[1], 3.2) > 1.6);
+
+        Vector[] body = RayCast.bodyBox(locationOf(new Vector(5.0, 10.0, -3.0)), 0.6, 1.8);
+        check("the clone hitbox is 0.6 blocks wide",
+                Math.abs((body[1].getX() - body[0].getX()) - 0.6) < 1e-9
+                        && Math.abs((body[1].getZ() - body[0].getZ()) - 0.6) < 1e-9);
+        check("the clone hitbox is 1.8 blocks tall and stands on the clone's feet",
+                Math.abs((body[1].getY() - body[0].getY()) - 1.8) < 1e-9
+                        && Math.abs(body[0].getY() - 10.0) < 1e-9);
+    }
+
+    private static org.bukkit.Location locationOf(Vector vector) {
+        return new org.bukkit.Location(null, vector.getX(), vector.getY(), vector.getZ());
     }
 
     private static void checkAssassinActive(MatchSession session) {

@@ -2,7 +2,7 @@
 
 Two files, both generated on first start in `plugins/MaceRoulette/`:
 
-* `config.yml` — gameplay, arena, lobby, timings, items and UI toggles (50 keys, every one of
+* `config.yml` — gameplay, arena, lobby, timings, items and UI toggles (49 keys, every one of
   them read and validated by `ConfigModel`).
 * `messages.yml` — every player-facing string (99 keys, grouped with comments).
 
@@ -36,7 +36,6 @@ covered by the headless test suite (18 validation assertions).
 | `shrink-per-round` | `1.0` | 0–8 | radius removed after every completed round |
 | `min-radius` | `5.0` | 2–`starting-radius` | the arena never shrinks below this |
 | `spawn-inset` | `2.0` | 0–`starting-radius − 2` | distance between the platform edge and the spawn ring |
-| `spawn-band-offset` | `2.5` | 0–8 | for **even** player counts, alternating spawns are moved this far inward so a mirrored player never lands inside another player |
 | `floor-thickness` | `2` | 1–8 | solid layers under the floor surface |
 | `ring-every` | `5` | 0–32 | draw a marker ring every N blocks (0 = no rings) |
 | `clear-above-height` | `14` | 0–64 | blocks above the floor cleared inside the arena when it is generated |
@@ -88,7 +87,7 @@ default and log a warning.
 | `enabled` | `true` | boolean | render mirror images at all (the reflection maths still runs) |
 | `renderer` | `auto` | `auto`, `packets`, `mannequin` | `auto` = fake-player packets, fall back to mannequins; `packets` = same but warns if unavailable; `mannequin` = force the API-only fallback |
 | `update-interval-ticks` | `1` | 1–10 | how often clone positions/orientations are pushed (1 = every tick) |
-| `hitbox` | `true` | boolean | add an invisible hitbox so "you hit a mirror image" can end the round instead of counting as a miss |
+| `hitbox` | `true` | boolean | add the invisible aiming hitbox on each clone (clone hits are detected by the swing ray-cast regardless; the hitbox is the visual/aiming aid) |
 
 ## `combat`
 

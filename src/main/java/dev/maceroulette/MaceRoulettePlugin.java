@@ -23,7 +23,8 @@ import org.bukkit.plugin.java.JavaPlugin;
 /**
  * Mace Roulette - a mirrored-clone mace elimination minigame.
  *
- * <p>Target: Paper 1.21.4 / Java 21. No client mods, no required dependencies.</p>
+ * <p>Target: Paper 1.21.1+ / Java 21 (verified live on Paper 1.21.1-128). No client mods, no
+ * required dependencies.</p>
  */
 public final class MaceRoulettePlugin extends JavaPlugin {
 
@@ -42,7 +43,7 @@ public final class MaceRoulettePlugin extends JavaPlugin {
 
     @Override
     public void onEnable() {
-        getLogger().info("Starting Mace Roulette (Paper 1.21.4 / Java 21 build)");
+        getLogger().info("Starting Mace Roulette 1.0.0 (Paper 1.21.1+ / Java 21)");
 
         saveDefaultConfig();
         messages = new Messages(this);

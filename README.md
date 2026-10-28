@@ -16,13 +16,13 @@ WAITING → COUNTDOWN → STARTING (teleport + arena + clones) → ROUND_INTRO
 
 | | |
 |---|---|
-| **Server** | Paper 1.21.4 or newer (also works on Paper 1.21.x forks that keep the Bukkit API) |
+| **Server** | Paper 1.21.1 or newer — **verified live on Paper 1.21.1-128** (also works on Paper 1.21.x forks that keep the Bukkit API) |
 | **Java** | 21 |
 | **Client mods** | none |
 | **Hard dependencies** | none (Adventure ships with Paper) |
 | **Folia** | not supported (`folia-supported: false`) |
 | **Players** | 4–8 (default min 4, max 8), each with exactly one clone |
-| **Deliverable** | `dist/MaceRoulette-1.0.0.jar` (46 classes, 132,096 bytes, 37 source files) |
+| **Deliverable** | `dist/MaceRoulette-1.0.0.jar` (47 classes, 135,828 bytes, 38 source files) |
 | **Package** | `dev.maceroulette` |
 
 ## Install
@@ -112,7 +112,7 @@ The compiled plugin is committed at `dist/MaceRoulette-1.0.0.jar`. To rebuild:
 
 ```bash
 JAVA=/path/to/java21/bin/java ./build.sh          # compiles src/main/java + packages dist/*.jar
-JAVA=/path/to/java21/bin/java ./tools/run-tests.sh # 147 headless assertions, no server needed
+JAVA=/path/to/java21/bin/java ./tools/run-tests.sh # 166 headless assertions, no server needed
 python3 tools/verify_jar.py                        # jar structure/linkage checks
 python3 tools/consistency_check.py                 # config/messages/permissions cross-check
 ```
@@ -125,20 +125,29 @@ JDK is not required — a Java 21 runtime is enough. `libs/*.jar` are compile-ti
 
 Run and passing in this repository:
 
-* **147/147 assertions** in `src/test/java/dev/maceroulette/test/Tests.java` — geometry,
-  reflection maths, 4–8 player spawn layout, arena plan, state machine, match rules, config
-  validation, message placeholders, swap integrity and 200 simulated matches.
-* jar verification: 46 classes, all class file major 65 (Java 21), no shaded server/library
+* **166/166 assertions** in `src/test/java/dev/maceroulette/test/Tests.java` — geometry,
+  reflection maths, exact-circle 4–8 player spawn layout, swing ray-cast, arena plan, state machine,
+  match rules, config validation, message placeholders, swap integrity and 200 simulated matches.
+* jar verification: 47 classes, all class file major 65 (Java 21), no shaded server/library
   classes, every internal reference resolvable, `plugin.yml`/`config.yml`/`messages.yml` present.
 * resource consistency: every config key read by the code exists in `config.yml`, every message
   key used in code exists in `messages.yml`, every permission exists in `plugin.yml`.
 
-**Not verified here:** a live Paper server was not available in the build environment, so the
-in-game visual/network layer (fake-player packets, skin transfer, mannequin fallback, particles,
-sounds, sign text rendering) has not been exercised end-to-end. The packet renderer degrades
-automatically to an API-only mannequin renderer if the server classes do not match, and
-`/maceroulette info` reports which renderer is active. See
-[docs/TESTING.md](docs/TESTING.md) for the exact test log and the honest list of untested paths.
+**Live server run — Paper 1.21.1-128, 4–8 real protocol clients:**
+
+* **23/23** gameplay checks (match start, `Q = 2C − P` mirroring while moving, assassin draw,
+  exactly one mace + one wind charge, non-assassin refusal, `/swap` and double-use refusal, mace
+  kill → spectator, **clone hit → failed round with no elimination**, lobby return, full cleanup,
+  arena restoration, second match without a restart).
+* **13/13** checks in a complete 6-player match played to the end (five eliminations, one winner,
+  everyone back in the lobby, clones removed, immediately playable again).
+* **8/8** limits/edge checks (3 players refused, 4 auto-start, 8-player maximum, one-circle spawn
+  ring measured server-side at radius 13.00 with zero angular deviation, mid-match disconnect).
+
+**Not verified:** the *rendered* visuals were not inspected by a human — the live clients are
+protocol clients, so skins, the mace flight animation, particles, titles, boss bar and sign text
+were exercised over the network but not reviewed on screen. See
+[docs/TESTING.md](docs/TESTING.md) for the exact test logs and the honest list of untested paths.
 
 ## Documentation
 

@@ -34,6 +34,7 @@ public final class CloneManager {
     private final MaceRoulettePlugin plugin;
     private final Set<UUID> tracked = new LinkedHashSet<>();
     private final Map<UUID, ArmorStand> hitboxes = new HashMap<>();
+    private final Map<UUID, Location> mirrors = new HashMap<>();
     private final NamespacedKey hitboxKey;
     private CloneRenderer renderer;
     private BukkitTask task;
@@ -115,6 +116,7 @@ public final class CloneManager {
         } catch (Throwable ignored) {
             // the next tick will retry
         }
+        mirrors.put(player.getUniqueId(), mirrored.clone());
         updateHitbox(player, mirrored);
         if (!renderer.isActive() && renderer instanceof MannequinCloneRenderer) {
             rendererStatus = "mannequin (" + renderer.status() + ")";
@@ -132,11 +134,13 @@ public final class CloneManager {
         } catch (Throwable t) {
             plugin.getLogger().fine("[clones] refresh failed: " + t.getMessage());
         }
+        mirrors.put(player.getUniqueId(), mirrored.clone());
         updateHitbox(player, mirrored);
     }
 
     public void removeClone(Player player) {
         tracked.remove(player.getUniqueId());
+        mirrors.remove(player.getUniqueId());
         if (renderer != null) {
             try {
                 renderer.remove(player);
@@ -165,6 +169,7 @@ public final class CloneManager {
             }
         }
         hitboxes.clear();
+        mirrors.clear();
         tracked.clear();
         if (renderer != null) {
             try {
@@ -198,9 +203,12 @@ public final class CloneManager {
         ArmorStand stand = hitboxes.get(player.getUniqueId());
         if (stand == null || !stand.isValid()) {
             stand = mirrored.getWorld().spawn(hitboxLocation, ArmorStand.class, entity -> {
+                // Order matters: marker stands have no hitbox at all, and some armour-stand
+                // setters imply it, so marker is cleared last and verified below.
                 entity.setInvisible(true);
                 entity.setBasePlate(false);
                 entity.setArms(false);
+                entity.setSmall(false);
                 entity.setGravity(false);
                 entity.setInvulnerable(false);
                 entity.setSilent(true);
@@ -209,13 +217,37 @@ public final class CloneManager {
                 entity.setCanPickupItems(false);
                 entity.setCustomNameVisible(false);
                 entity.setRemoveWhenFarAway(false);
+                entity.setMarker(false);
                 entity.getPersistentDataContainer().set(hitboxKey, PersistentDataType.STRING,
                         player.getUniqueId().toString());
             });
+            if (stand.isMarker() || stand.isInvulnerable()) {
+                // A marker/invulnerable stand can never receive a hit, which would silently turn
+                // "the assassin hit a mirror image" into an ordinary miss.
+                stand.setMarker(false);
+                stand.setInvulnerable(false);
+                plugin.getLogger().warning("[clones] Hitbox for " + player.getName()
+                        + " was not hittable (marker=" + stand.isMarker()
+                        + ", invulnerable=" + stand.isInvulnerable() + ") - corrected.");
+            }
             hitboxes.put(player.getUniqueId(), stand);
         } else {
             stand.teleport(hitboxLocation);
         }
+    }
+
+    /**
+     * Current mirror position of every tracked clone. The values are the authoritative
+     * {@code Q = 2C - P} position used for rendering, so a swing test always agrees with what the
+     * player sees.
+     */
+    public Map<UUID, Location> cloneLocations() {
+        return Map.copyOf(mirrors);
+    }
+
+    /** Mirror position of one clone, or {@code null} when that player has no clone. */
+    public Location cloneLocation(UUID owner) {
+        return mirrors.get(owner);
     }
 
     /** Returns the owner UUID when the entity is a clone hitbox. */
@@ -251,6 +283,7 @@ public final class CloneManager {
                 continue;
             }
             Location mirrored = mirrorLocation(player);
+            mirrors.put(uuid, mirrored.clone());
             if (plugin.config().clonesEnabled) {
                 try {
                     renderer.update(player, mirrored);

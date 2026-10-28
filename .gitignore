@@ -11,3 +11,7 @@ target/
 # local server test folders
 run/
 server/
+
+# python bytecode
+__pycache__/
+*.pyc

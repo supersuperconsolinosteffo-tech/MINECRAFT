@@ -281,8 +281,7 @@ public final class ArenaManager {
     public List<Location> spawnLocations(int count, double radiusForRound) {
         ConfigModel cfg = config();
         double spawnRadius = cfg.spawnRadiusFor(radiusForRound);
-        List<SpawnPoint> points = CircleGeometry.spawnLayout(count, cfg.center(), spawnRadius,
-                cfg.spawnBandOffset);
+        List<SpawnPoint> points = CircleGeometry.spawnLayout(count, cfg.center(), spawnRadius);
         List<Location> out = new ArrayList<>(points.size());
         World world = world();
         for (SpawnPoint point : points) {
