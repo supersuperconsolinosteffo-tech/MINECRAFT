@@ -71,6 +71,22 @@ public final class GameManager {
         return session != null && state.current().isInMatch();
     }
 
+    /**
+     * True whenever a match exists, including the inter-round phases ({@code ROUND_RESOLVING},
+     * {@code SHRINKING}, {@code ENDING}) where the arena is still live and players are still
+     * standing on it. Damage protection and "is this player part of the match" checks must use
+     * this, not {@link #isRunning()}: while the arena shrinks the players are very much in the
+     * match even though the state machine has left the attack phases.
+     */
+    public boolean isInMatch() {
+        return session != null;
+    }
+
+    /** True while the current round still has its single, unconsumed attempt. */
+    public boolean attemptActive() {
+        return session != null && session.attemptActive();
+    }
+
     public boolean isQueued(Player player) {
         return queue.contains(player.getUniqueId());
     }

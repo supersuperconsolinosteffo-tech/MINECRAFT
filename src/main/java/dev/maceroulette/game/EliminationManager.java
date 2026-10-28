@@ -82,12 +82,41 @@ public final class EliminationManager {
     }
 
     /** Called when a participant dies from a non-plugin cause (void, etc). */
-    public void handleNaturalDeath(Player player) {
+    public void handleUnexpectedDeath(Player player) {
         GameManager game = plugin.game();
-        if (!game.isRunning() || !game.isLivingPlayer(player)) {
+        if (!game.isInMatch() || !game.isLivingPlayer(player)) {
             return;
         }
-        eliminate(player, "round.failed", false);
+        // A living player may only leave the match through a verified mace smash. If something
+        // outside the game rules manages to kill a participant (/kill, another plugin, a bug), the
+        // player is put back on their feet instead of being eliminated: an accidental death must
+        // never decide a round. Damage protection usually prevents this path entirely.
+        plugin.getLogger().warning("[game] " + player.getName()
+                + " died during a match - reviving instead of eliminating"
+                + " (only a verified mace smash eliminates a player).");
+        plugin.getServer().getScheduler().runTask(plugin, () -> revive(player));
+    }
+
+    /** Puts a living participant back into the arena after an unexpected death. */
+    private void revive(Player player) {
+        if (!player.isOnline()) {
+            return;
+        }
+        MatchSession session = plugin.game().session();
+        if (session == null || !session.isLiving(player.getUniqueId())) {
+            return;
+        }
+        if (player.isDead()) {
+            player.spigot().respawn();
+        }
+        player.setGameMode(GameMode.SURVIVAL);
+        player.setHealth(player.getMaxHealth());
+        player.setFoodLevel(20);
+        player.setSaturation(20.0f);
+        player.setFallDistance(0.0f);
+        player.teleport(plugin.arena().clampInsideArena(player.getLocation(), 1.2));
+        plugin.clones().refresh(player);
+        plugin.ui().send(player, "round.revived");
     }
 
     public List<UUID> eliminatedThisMatch() {

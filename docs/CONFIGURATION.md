@@ -93,7 +93,7 @@ default and log a warning.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `allow-foreign-damage` | `false` | whether players **not** in the match may damage participants. Environmental damage (fall, fire, void, drowning…) is always cancelled during a match; falling off the arena is handled as an elimination instead. |
+| `allow-foreign-damage` | `false` | whether players **not** in the match may hurt participants. Damage to participants is cancelled for the whole match (including the inter-round shrink) and can never be lethal: only a verified mace smash eliminates, so this option changes the "ouch" factor, not the game outcome. |
 
 ## `items`
 

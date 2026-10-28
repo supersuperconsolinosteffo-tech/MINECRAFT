@@ -32,6 +32,7 @@ public final class PacketCloneRenderer implements CloneRenderer {
     private final AtomicBoolean active = new AtomicBoolean(false);
     private int nextEntityId = 2_000_000;
     private String status = "not initialised";
+    private String skinStatus = "unknown";
     private boolean equipmentSupported = true;
     private boolean teleportSupported = true;
 
@@ -174,32 +175,117 @@ public final class PacketCloneRenderer implements CloneRenderer {
         }
     }
 
+    /**
+     * Builds the fake profile the clone is announced with.
+     *
+     * <p>The clone must wear the owner's real skin, so the skin properties ({@code textures} with
+     * its signature) are copied onto a <em>new</em> profile whose id is unique per clone - reusing
+     * the owner's own id would collide with the real player in the tab list.</p>
+     *
+     * <p>Properties are collected from the public Paper API first
+     * ({@code Player#getPlayerProfile()}), then from the server's {@code GameProfile} as a fallback,
+     * because the two can differ across builds. A profile only carries a texture if the player
+     * actually signed in with a Mojang skin: on an offline-mode server (or for a player who uses the
+     * default skin) there is nothing to copy and the client renders a default Steve/Alex - which is
+     * correct, not a bug. The outcome is logged once per clone so this is never a guess.</p>
+     */
     private Object buildProfile(Player owner, Object realProfile, UUID profileId) {
         try {
             Class<?> profileClass = Class.forName("com.mojang.authlib.GameProfile");
-            Object profile;
-            if (realProfile != null) {
-                profile = profileClass.getConstructor(UUID.class, String.class)
-                        .newInstance(profileId, owner.getName());
-                Object source = Reflect.call(realProfile, "getProperties");
-                Object target = Reflect.call(profile, "getProperties");
-                if (source != null && target != null) {
-                    Object entries = Reflect.call(source, "entries");
-                    if (entries instanceof Iterable<?> iterable) {
-                        for (Object entry : iterable) {
-                            if (entry instanceof Map.Entry<?, ?> mapEntry) {
-                                Reflect.call(target, "put", mapEntry.getKey(), mapEntry.getValue());
-                            }
-                        }
-                    }
-                }
-            } else {
-                profile = profileClass.getConstructor(UUID.class, String.class)
-                        .newInstance(profileId, owner.getName());
+            Object profile = profileClass.getConstructor(UUID.class, String.class)
+                    .newInstance(profileId, owner.getName());
+            Object target = Reflect.call(profile, "getProperties");
+            List<Object[]> properties = new ArrayList<>();
+            collectBukkitProperties(owner, properties);
+            if (properties.isEmpty()) {
+                collectNmsProperties(realProfile, properties);
             }
+            for (Object[] property : properties) {
+                if (target == null) {
+                    break;
+                }
+                Reflect.call(target, "put", property[0], property[1]);
+            }
+            Object textures = target == null ? null : Reflect.call(target, "get", "textures");
+            boolean hasTexture = textures instanceof Iterable<?> iterable && iterable.iterator().hasNext();
+            skinStatus = hasTexture
+                    ? "custom (" + properties.size() + " profile propert"
+                        + (properties.size() == 1 ? "y" : "ies") + ", textures=yes)"
+                    : "default (no textures property - the player has no skin on this server)"
+                            + (properties.isEmpty() ? "" : " [" + properties.size() + " other prop(s)]");
+            plugin.getLogger().info("[clones] skin for " + owner.getName() + ": " + skinStatus);
             return profile;
         } catch (Throwable t) {
             plugin.getLogger().log(Level.FINE, "[clones] profile copy failed", t);
+            return null;
+        }
+    }
+
+    /** Copies the properties Paper exposes through {@code Player#getPlayerProfile()}. */
+    private void collectBukkitProperties(Player owner, List<Object[]> out) {
+        try {
+            Object playerProfile = Reflect.call(owner, "getPlayerProfile");
+            if (playerProfile == null) {
+                return;
+            }
+            Object set = Reflect.call(playerProfile, "getProperties");
+            if (!(set instanceof Iterable<?> iterable)) {
+                return;
+            }
+            for (Object property : iterable) {
+                String name = (String) Reflect.call(property, "getName");
+                String value = (String) Reflect.call(property, "getValue");
+                String signature = (String) Reflect.call(property, "getSignature");
+                Object authlibProperty = newProperty(name, value, signature);
+                if (authlibProperty != null) {
+                    out.add(new Object[]{name, authlibProperty});
+                }
+            }
+        } catch (Throwable t) {
+            plugin.getLogger().log(Level.FINE, "[clones] PlayerProfile properties unavailable", t);
+        }
+    }
+
+    /** Copies the properties of the server-side {@code GameProfile} (works without the API path). */
+    private void collectNmsProperties(Object realProfile, List<Object[]> out) {
+        try {
+            if (realProfile == null) {
+                return;
+            }
+            Object map = Reflect.call(realProfile, "getProperties");
+            Object entries = map == null ? null : Reflect.call(map, "entries");
+            if (!(entries instanceof Iterable<?> iterable)) {
+                return;
+            }
+            for (Object entry : iterable) {
+                if (!(entry instanceof Map.Entry<?, ?> mapEntry)) {
+                    continue;
+                }
+                Object value = mapEntry.getValue();
+                String name = (String) Reflect.call(value, "getName");
+                String textureValue = (String) Reflect.call(value, "getValue");
+                String signature = (String) Reflect.call(value, "getSignature");
+                Object authlibProperty = newProperty(name, textureValue, signature);
+                if (authlibProperty != null) {
+                    out.add(new Object[]{name, authlibProperty});
+                }
+            }
+        } catch (Throwable t) {
+            plugin.getLogger().log(Level.FINE, "[clones] GameProfile properties unavailable", t);
+        }
+    }
+
+    private Object newProperty(String name, String value, String signature) {
+        try {
+            Class<?> propertyClass = Class.forName("com.mojang.authlib.properties.Property");
+            if (signature != null) {
+                return propertyClass.getConstructor(String.class, String.class, String.class)
+                        .newInstance(name, value, signature);
+            }
+            return propertyClass.getConstructor(String.class, String.class)
+                    .newInstance(name, value);
+        } catch (Throwable t) {
+            plugin.getLogger().log(Level.FINE, "[clones] could not build a skin property", t);
             return null;
         }
     }
@@ -614,7 +700,7 @@ public final class PacketCloneRenderer implements CloneRenderer {
 
     @Override
     public String status() {
-        return status + " / " + clones.size() + " clones";
+        return status + " / " + clones.size() + " clones / skin: " + skinStatus;
     }
 
     private static Object defaultValue(Class<?> type) {

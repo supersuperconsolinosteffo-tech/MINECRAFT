@@ -11,12 +11,13 @@ This document records **what was actually executed**, with the observed output, 
 | API compile classpath | `libs/paper-api.jar` (Paper 1.21.4 API) + Adventure/Guava/annotations (compile time only) |
 | Packaging | Python `zipfile` (`tools/package_jar.py`) |
 | Unit test runner | plain `java` + hand-written assertions (`src/test/java/.../Tests.java`), no JUnit |
-| **Live server** | **Paper 1.21.1-128** (Java 21.0.8), offline mode, RCON enabled, `plugins/MaceRoulette-1.1.0.jar` |
+| **Live server** | **Paper 1.21.1-128** (Java 21.0.8), offline mode, RCON enabled, `plugins/MaceRoulette-1.2.0.jar` |
 | Live clients | 4–8 real **protocol clients** (`mineflayer` 1.21.1) driven by RCON — not mocks: they join, receive packets, swing, take damage and are eliminated |
-| Live test driver | Node scripts in `/tmp/bots` (`final.js`, `winrun.js`, `edge.js`, `ring.js`, `force.js`, `regress.js`, `maxforce.js`) + a raw RCON client |
+| Live test driver | Node scripts in `/tmp/bots` + a raw RCON client. 1.1.0 suites: `final.js`, `winrun.js`, `edge.js`, `ring.js`, `force.js`, `regress.js`, `maxforce.js`. 1.2.0 suites: `fix_wind.js`, `fix_combat.js`, `fix_match.js`, `preserve.js`, `fix_death.js`, `fix_skin.js`, plus `vanilla.js` (control) and `windrepro.js` (reproduction) |
+| Live diagnostics plugin | `/tmp/probe` (`dev.probe.Probe`, test-only, **not shipped**): logs raw damage/interact/launch events and injects a synthetic skin property via `/addskin` |
 
-The plugin jar that was tested is the one shipped in `dist/MaceRoulette-1.1.0.jar`
-(SHA-256 `3626c9ea547e12b6a5c608507fdd0d3048b9bfad5a23c3d2f12c73274c99b72c`, 139,033 bytes).
+The plugin jar that was tested is the one shipped in `dist/MaceRoulette-1.2.0.jar`
+(SHA-256 `f1ff1df65e9fd2695a51a2444bd47053c836db6a6d392236ff0dc5e91cf31cae`, 147,710 bytes).
 
 **Reproducible build:** `tools/package_jar.py` writes every zip entry with a fixed timestamp, so
 rebuilding the same sources produces the *identical* file and the published SHA-256 can be
@@ -30,12 +31,13 @@ JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java ./build.sh
 ```
 
 ```text
-   compiled 49 classes
+   compiled 53 classes
    jar verification: OK
 ```
 
 The compiler emits deprecation/unchecked warnings only (`Damageable#getMaxHealth`, `Sign#setLine`,
-`Nameable#setCustomName`, raw `EnumSet` use in the reflection helper). `build.sh` fails on any
+`Nameable#setCustomName`, raw `EnumSet` use in the reflection helper, `Player#getFallDistance`).
+`build.sh` fails on any `ERROR in` line, so a clean build is a hard gate. `build.sh` fails on any
 `ERROR in` line, so a clean build is a hard gate.
 
 ## 2. Headless test suite
@@ -45,7 +47,7 @@ JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java ./tools/run-tests.sh
 ```
 
 ```text
- passed: 182   failed: 0
+ passed: 209   failed: 0
 ```
 
 | Group | Assertions | What is checked |
@@ -61,16 +63,17 @@ JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java ./tools/run-tests.sh
 | swap keeps the reflection intact | 4 | after a swap the player is at the old clone position, the clone is at the old player position, midpoint is the centre, orientation stays mirrored |
 | start policy (`start` vs `forcestart`) | 16 | forced start allowed down to 2 and up to the maximum, refused at 0 (`NO_PLAYERS`), 1 (`NEEDS_TWO`) and above the maximum (`TOO_MANY`), unforced start still honours `max(2, min-players)` across the whole 2–8 × 2–8 grid, `forced` never lowers the effective floor below 2 |
 | full match simulation | 7 | 200 matches (4–8 players × 40 seeds): always exactly one winner, assassin always living, one elimination per attempt, radius never below the minimum, bounded round count |
+| smash validation (`CombatRules`) | 27 | a `mace_smash` damage type with a real fall only is `VALID_SMASH`; the same hit without the damage type, without fall distance, from a non-assassin, outside `ATTACK`, on a clone, with a spent attempt, or during the shrink is refused with the documented verdict; a mace *not* used for the hit (sword, fist, projectile) never qualifies; magic/fall/void causes are never projectiles; `allow-foreign-damage` only ever softens `ENTITY_ATTACK` |
 
 ## 3. Jar verification
 
 ```bash
-python3 tools/verify_jar.py dist/MaceRoulette-1.1.0.jar dev.maceroulette.MaceRoulettePlugin
+python3 tools/verify_jar.py dist/MaceRoulette-1.2.0.jar dev.maceroulette.MaceRoulettePlugin
 ```
 
 ```text
-   classes: 49, class file version: 65, size: 139033 bytes
-   plugin.yml name=MaceRoulette version=1.1.0 api-version='1.21' main=dev.maceroulette.MaceRoulettePlugin
+   classes: 53, class file version: 65, size: 147710 bytes
+   plugin.yml name=MaceRoulette version=1.2.0 api-version='1.21' main=dev.maceroulette.MaceRoulettePlugin
    jar verification: OK
 ```
 
@@ -87,7 +90,7 @@ python3 tools/consistency_check.py
 
 ```text
 config keys: 49 used / 60 declared
-message keys: 104 used / 104 declared
+message keys: 106 used / 106 declared
 permissions: 3 used / 8 declared
 consistency check: OK
 ```
@@ -121,6 +124,10 @@ Everything below was executed against a real Paper 1.21.1-128 server with the sh
 4–8 real protocol clients that join, move, look, swing and get eliminated. Reproduction:
 `/tmp/bots/final.js`, `winrun.js`, `edge.js`, `ring.js` (Node + `mineflayer`, RCON on port 25575).
 
+§5.1–§5.5 were run against the **1.1.0** jar and are kept as the record of that build. §5.6 is the
+full re-run against the **1.2.0** jar (the one shipped in `dist/`), executed after the three fixes
+in §6.9–§6.11.
+
 ### 5.1 Core gameplay loop — 23/23 PASS
 
 | # | Check | Observed |
@@ -136,7 +143,7 @@ Everything below was executed against a real Paper 1.21.1-128 server with the sh
 | 9 | a non-assassin cannot attack another player | `Only the chosen player may fight this round.` |
 | 10 | `/swap` moves the player to their mirror position | `6.5,6.5 → −5.5,−5.5` |
 | 11 | `/swap` refuses a second use | `You already used your swap this match.` |
-| 12 | a mace hit on a real player eliminates them | `Alice was eliminated by the Mace!` |
+| 12 | a mace hit on a real player eliminates them *(1.1.0 behaviour — since 1.2.0 only a genuine smash does, see §5.6)* | `Alice was eliminated by the Mace!` |
 | 13 | the eliminated player becomes a spectator | `spectator` |
 | 14 | the eliminated player loses all game items | inventory clean |
 | 15 | **hitting a clone ends the round without an elimination** | `That was a mirror image - THE ATTACK FAILED`, victim still `survival` |
@@ -227,6 +234,56 @@ drawn → exactly one mace + one wind charge → `/swap` works once → second `
 clone fails the round with no elimination → everyone back at lobby y = 120 → clones gone → arena
 restored (`2127` blocks) → second match starts without a restart. **12/12 PASS.**
 
+### 5.6 Re-run on the shipped 1.2.0 jar — 73/73 PASS across six suites
+
+The three fixes in §6.9–§6.11 were each verified, then the whole feature surface was re-run on the
+**same jar that ships in `dist/`** (SHA-256 `f1ff1df6…31cae`), on a freshly restarted server with
+`messages.yml` deleted first so the new default keys were regenerated
+(`[messages] Loaded 106 custom message(s) of 106 known keys`).
+
+| Suite | Clients | Checks | What it proves |
+|---|---|---|---|
+| `fix_wind.js` | 4 | **13/13** | The wind charge bug (§6.9) is fixed end-to-end: block click reaches the server as `RIGHT_CLICK_BLOCK` with `useItem=DEFAULT useBlock=ALLOW cancelled=false`; the follow-up `use_item` that a vanilla client sends after a block click throws the charge (`new launches=1`); chat confirms it; knockback is real (`peak y=107.07 from 101.00`); the item is consumed; no leftover projectile; a second use creates nothing; the mace stays; a non-assassin has no wind charge |
+| `fix_combat.js` | 4 | **14/14** | Only a genuine smash eliminates (§6.10): a flat mace hit is refused with feedback and cancels the vanilla damage; a 0.77-block fall is not a smash; a real falling smash eliminates and the target becomes a spectator; a second attack in the same round cannot eliminate again; a sword cannot eliminate; a non-assassin cannot eliminate; environmental damage cannot kill or eliminate; a mirror hit fails the round and eliminates nobody — including when the hit is a *falling* smash |
+| `fix_match.js` | 4 | **13/13** | Two consecutive matches played to a winner using smashes only (3 rounds each, winners Carol then Dave), every other player spectating, everyone back at lobby y = 120, clones gone, 6 rounds total, no exceptions or `SEVERE` entries |
+| `preserve.js` | 4 | **19/19** | No collateral regression: `/mr setup` builds lobby + arena (2127 blocks, radius 15); clones mirror while players move (error 0.00); boss-bar packets still arrive; the decorative `item_display` mace exists during flight and is gone after delivery; `/swap` works once, lands the player on the mirror spot, keeps the mirror and refuses a second use; the arena shrinks 15 → 14; `/mr stop` restores 2127 blocks and leaves no clone or display behind; players return to the lobby; `/mr fs` still starts a 2-player match; no exceptions |
+| `fix_death.js` | 4 | **7/7** | Death vectors cannot end a round: a player standing on the ring that is being shrunk survives (y 101 → 101, not eliminated); a 45-block fall cannot kill or eliminate; `/kill` cannot eliminate; a real smash afterwards still eliminates |
+| `fix_skin.js` | 4 | **7/7** | The skin path (§6.11): with a synthetic `textures` property injected into a player's profile, the plugin reports `skin for Alice: custom (1 profile property, textures=yes)`; players without one are reported as `default` (not an error); the clone is announced under its own UUID (`real=10920508…` vs `clone=f31c0b84…`); 4 player-info entries carry the property; a skinless player's entry carries none; the clone is still at `Q = 2C − P` |
+
+Total: **73 live checks, 0 failures**, against `dist/MaceRoulette-1.2.0.jar`. The only exceptions in
+`logs/latest.log` are the sandbox's own `api.minecraftservices.com` handshake failures (no internet
+in the test environment); there is no `[MaceRoulette]` `WARN`, `ERROR` or exception line in the run.
+
+**What is protocol-client evidence and what is not.** All of §5.1–§5.6 is driven by `mineflayer`
+clients over the real network protocol against the real server: the packets, positions, inventories,
+damage events, chat and state transitions are genuine server behaviour, not mocks or unit stubs.
+They are still **not** a human sitting at a keyboard: nobody looked at the screen, so skin rendering,
+the flight animation, particles and title styling remain unverified (§7).
+
+**How the wind-charge evidence was obtained (why it is trustworthy).** A control run
+(`/tmp/bots/vanilla.js`) on the same server, with the plugin's listener disabled, showed that a
+`USE_ITEM_ON` block click launches **0** wind charges and the follow-up plain `USE_ITEM` launches
+**1** — i.e. the throw is vanilla's own fallback path. The failing build cancelled the interaction,
+Paper answered `InteractionResult.FAIL`, and that suppressed the fallback, so the charge never left
+the hand. The fixed build leaves the assassin's interaction alone, and the same script now records
+`new launches=1`. This was measured, not assumed.
+
+**How the smash evidence was obtained.** Nothing the client says is trusted; the rule uses only
+state the server computed itself: the attacker's identity, the phase and attempt flags, the held
+item, the damage cause, elytra state, the attacker's server-tracked **fall distance**, and — when the
+running server provides it — the damage-type key `minecraft:mace_smash`. Damage *magnitude* is never
+consulted (it depends on enchantments and fall height, and a client could not be trusted with it
+anyway).
+
+On the target runtime (Paper 1.21.1) there is no separate smash damage type: a normal hit and a
+smash both arrive as `minecraft:player_attack`, so the decisive evidence is the same one vanilla
+itself uses in `MaceItem.canSmashAttack` — `fallDistance > 1.5 && !isFallFlying()`. Fall distance is
+integrated by the server from movement packets and cannot be set by the client; a genuine smash
+always lands while it is still non-zero. On 1.21.2+ builds that do tag the hit with
+`minecraft:mace_smash`, the tag is accepted as conclusive *in addition*, which makes the rule
+stricter, never looser — a flat hit without the tag is still refused even if it deals maximum damage.
+The refusal path cancels the vanilla damage, so a refused hit deals no health damage either.
+
 ## 6. Bugs found by live testing (and fixed)
 
 These were all discovered **only** because the plugin was run on a real server. They are recorded
@@ -271,11 +328,52 @@ here because they are the evidence the live pass was worth it.
    origin, so bare selectors fail with *"No entity was found"* even though the entity exists. This is
    a test-harness lesson, recorded so it is not mistaken for a plugin bug again.
 
+9. **The wind charge could not be thrown at all (1.2.0).** Reported symptom: the wind charge was in
+   the hand but clicking with it did nothing. Root cause found by instrumenting the raw interact
+   event (`/tmp/probe`): `MatchListener.onInteract` cancelled block interactions for everyone to keep
+   players from breaking the arena, and Paper maps a cancelled interaction to
+   `InteractionResult.FAIL`. `FAIL` is not `PASS`, so vanilla's `useOn → PASS → use()` fallback never
+   ran — and that fallback is exactly what throws a wind charge when the player clicks a block (the
+   throw itself arrives as a *second* `USE_ITEM` packet; the block click alone throws nothing, proven
+   by the `vanilla.js` control). **Fix:** the assassin's interaction attempt is left completely
+   untouched during `ATTACK`; everybody else is still cancelled exactly as before, so the arena is
+   still protected and no state validation was removed or bypassed. Verified: `fix_wind.js` 13/13.
+10. **Any mace hit eliminated the target (1.2.0).** The rule is that only a mace *smash* may
+    eliminate. The old listener accepted any melee hit from the assassin. **Fix:** the decision moved
+    into a pure, unit-tested `CombatRules` class: cause must be a direct melee hit, the attacker must
+    be the assassin in `ATTACK` with an unspent attempt and a mace in hand, the victim must be a
+    living opponent, and the hit must be a genuine smash (server `mace_smash` tag when available,
+    otherwise the attacker's server-tracked fall distance > 1.5 blocks and no elytra). A refused hit
+    is cancelled with a message and costs nothing; damage magnitude is never used as evidence.
+    Verified: `fix_combat.js` 14/14, `fix_match.js` 13/13 (whole matches won with smashes only).
+11. **Clone skin mismatch — the cause was the server, not the renderer (1.2.0, partially verified).**
+    `PacketCloneRenderer` rebuilt the fake profile from `Player#getPlayerProfile()`. Profile
+    construction was rewritten to copy every profile property explicitly (not just the textures one)
+    and to log what it found: `skin for <player>: custom (N profile properties, textures=yes)` or
+    `default (no textures property - the player has no skin on this server)`. Live result on a
+    **genuine** server profile (a synthetic `textures` property was injected, `fix_skin.js` 7/7):
+    the property is copied into the clone's own profile, announced under its own UUID, present on the
+    wire in all four player-info packets, while a skinless player's copy carries none and does not
+    error — and the clone stays at `Q = 2C − P`. **Honest limitation:** the test server runs in
+    offline mode, where *no* player has a `textures` property at all (all real players report
+    `default`, which is correct behaviour), so a real custom skin was never available to test with;
+    and no human has looked at the rendered clone. Skin *fidelity* therefore remains unverified.
+
 ## 7. What is still not covered
 
 * **Human-client visuals.** The live clients are protocol clients: they prove packets, positions,
   rules and state, but nobody looked at the screen. Skin rendering, the mace flight animation,
-  particles, titles and sign text were not visually inspected. The boss bar *text* was captured
+  particles, titles and sign text were not visually inspected.
+* **Clone skin fidelity.** The profile-copy path is proven (§5.6, `fix_skin.js`), but the server used
+  for testing is offline-mode, so no player on it has a `textures` property: every real player
+  correctly reports `default`, and the "custom skin" case could only be exercised with a synthetic
+  property. Whether a real player's skin *looks* right on the clone is unverified and needs one
+  human with a Minecraft client on an online-mode server.
+* **Smash detection on newer Paper builds.** On 1.21.1 the smash is decided by the attacker's
+  server-tracked fall distance (vanilla's own rule), because a normal hit and a smash share
+  `minecraft:player_attack`. The `minecraft:mace_smash` damage-type path is implemented and unit
+  tested but *not* observed on 1.21.1 (the type does not exist there); it was not run against a
+  1.21.2+ server. The boss bar *text* was captured
   from the real `boss_bar` packet (§5.4); its on-screen styling was not reviewed. (The packet
   path itself is exercised: `/maceroulette info` reports
   `Clones: 4 (packets …, movement=MoveEntity(PosRot+Pos), equipment=true)` and clones move, rotate

@@ -7,16 +7,18 @@ ships its own configuration and message catalogue, generates and restores its ow
 and implements the full round loop: mirrored clones, one assassin per round, a flying mace, exactly
 one attack, shrinking arena, single winner and full cleanup.
 
-* **Deliverable:** `dist/MaceRoulette-1.1.0.jar` — 49 classes, 139,033 bytes, 53 jar entries
-  (49 classes + `plugin.yml`, `config.yml`, `messages.yml`, `META-INF/MANIFEST.MF`),
-  SHA-256 `3626c9ea547e12b6a5c608507fdd0d3048b9bfad5a23c3d2f12c73274c99b72c`.
-  Version 1.1.0 adds the admin `/maceroulette forcestart` command; everything else is 1.0.0.
+* **Deliverable:** `dist/MaceRoulette-1.2.0.jar` — 53 classes, 147,710 bytes,
+  SHA-256 `f1ff1df65e9fd2695a51a2444bd47053c836db6a6d392236ff0dc5e91cf31cae`.
+  Version 1.1.0 added the admin `/maceroulette forcestart` command; **1.2.0 fixes the wind charge**
+  (it could not be thrown at all), **restricts eliminations to genuine mace smashes** and reworks the
+  clone skin-profile copy — see [CHANGELOG.md](../CHANGELOG.md).
 * **Source:** `src/main/java/dev/maceroulette/` (~5,700 lines), split into 8 packages (see
   [ARCHITECTURE.md](ARCHITECTURE.md)).
-* **Tests:** **182 headless assertions** (0 failures) **plus 58 live checks on a real Paper
-  1.21.1-128 server** with 2–8 real protocol clients: a 23-check gameplay suite, a 13-check
-  full-match-to-victory run, an 8-check limits/edge-case suite, a 13-check `/forcestart` suite and
-  a 12-check regression run of the whole loop on the shipped jar — all passing. Details:
+* **Tests:** **209 headless assertions** (0 failures) **plus** the live suites on a real Paper
+  1.21.1-128 server with 2–8 real protocol clients: the 1.0.0/1.1.0 runs (gameplay, full match to
+  victory, limits/edge cases, `/forcestart`, regression) and **73 checks re-run on the shipped
+  1.2.0 jar** (wind charge 13, smash-only elimination 14, two consecutive matches 13,
+  collateral-regression preservation 19, death vectors 7, skin plumbing 7) — all passing. Details:
   [TESTING.md](TESTING.md).
 
 ## 2. Target platform and versions
@@ -93,19 +95,34 @@ fails soft.
 
 * **Clone reflection**: `Q = (2Cx − Px, Py, 2Cz − Pz)`; yaw `normalize(yaw + 180°)`; pitch mirrored
   (`−pitch`); updated every tick while the player is in the arena world.
-* **Clone rendering**: a packet fake player (own random entity UUID and game profile carrying the
-  real player's skin properties) is the primary renderer. Because a fake player is not an entity,
-  an invisible armour stand with the same bounding box provides the server-side hitbox, so
-  "the assassin hit a mirror image" is a detectable, rules-relevant event. The public-API fallback
-  renders a player-head mannequin (which is also its own hitbox).
+* **Clone rendering**: a packet fake player is the primary renderer — its own random entity UUID and
+  a game profile that copies the real player's `textures` property when the server has one (offline
+  mode players have none, so the clone legitimately falls back to the default skin; see
+  [§10](#10-known-limitations)). Because it is a client-side packet entity and not a real server
+  entity, it has no server-side hitbox: "the assassin hit a mirror image" is detected server-side by
+  ray-casting the swing (`PlayerAnimationEvent` + `RayCast`) against the published clone positions.
+  The public-API fallback renders a player-head mannequin, which *is* a real armour stand and
+  therefore its own hitbox.
 * **Assassin draw**: uniform over living, connected participants (`selectAssassin`), optionally
   excluding the previous round's assassin (`match.allow-repeat-assassin`).
 * **Round resolution**: exactly one code path (`GameManager.resolveRound`) guarded by a boolean and
   by `MatchSession` attempt flags; vanilla damage is always cancelled and the plugin applies the
   outcome itself, so a mace hit can never kill through normal damage, never roll back and never
   eliminate twice.
-* **Wind charge**: the assassin receives exactly one for mobility. Using it never consumes the
-  single mace attempt — only a mace hit, a clone hit or the attack timeout end the round.
+* **Wind charge**: the assassin receives exactly one for mobility, and using it never consumes the
+  single mace attempt — only a valid mace smash, a clone hit or the attack timeout end the round.
+  The item is handed over like any vanilla item: the plugin does not spawn the projectile and does
+  not listen for it. The interaction listener only *cancels* the block-side of an interaction for
+  non-assassins; the assassin's own interaction is left completely untouched, because Paper answers
+  a cancelled interaction with `InteractionResult.FAIL`, which suppresses vanilla's
+  `useOn` → `PASS` → `use()` fallback chain. That chain is exactly what throws a wind charge when
+  the player clicks a block with it (the throw arrives as a second `USE_ITEM` packet), so cancelling
+  the click silently ate the charge. See [§11](#11-design-decisions-worth-recording).
+* **Attempt accounting (exactly when the one attempt is consumed)**: the attempt is spent only by
+  `VALID_SMASH` (a legal mace smash on a living opponent) or by a hit on a mirror image
+  (`HIT_CLONE`), plus the `attack-seconds` timeout, which ends the round without a winner. Nothing
+  else touches it — a normal mace hit, a swing at nothing, a wind-charge use, environmental damage,
+  a non-assassin's attack and any damage blocked by the plugin all leave the attempt intact.
 * **Spectating**: eliminated/left players become spectators at `centre.y + 12`, cannot deal damage,
   cannot be targeted, and are returned to the lobby at match end.
 * **Player state**: game mode, inventory, armour, off-hand, health, food, saturation, XP, effects,
@@ -128,7 +145,7 @@ combination of queue size, minimum, maximum and `forced`.
 
 ## 7. Configuration
 
-49 config keys (all read and validated by `ConfigModel`), 104 message keys. Full reference:
+49 config keys (all read and validated by `ConfigModel`), 106 message keys. Full reference:
 [CONFIGURATION.md](CONFIGURATION.md). Highlights: `match.*` (players, countdown, auto-start),
 `arena.*` (world, centre, radius, shrink, min radius, spawn inset, floor thickness, rings,
 clear height, protection, 7 materials), `lobby.*` (position, yaw/pitch, build, compass),
@@ -147,7 +164,7 @@ JAVA=/path/to/java21/bin/java ./build.sh
 # outputs
 build/classes/...                  compiled classes
 build/compile.log                  full compiler log (fails the build on "ERROR in")
-dist/MaceRoulette-1.1.0.jar        the plugin
+dist/MaceRoulette-1.2.0.jar        the plugin
 ```
 
 Install: copy the jar into `plugins/`, restart, then `/maceroulette setlobby`,
@@ -159,16 +176,22 @@ Install: copy the jar into `plugins/`, restart, then `/maceroulette setlobby`,
 
 | Check | Command | Result |
 |---|---|---|
-| Compilation | `JAVA=… ./build.sh` | 49 classes compiled, 0 errors |
-| Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 49, class file version: 65, size: 139033 bytes` → `jar verification: OK` |
-| Unit/integration (headless) | `JAVA=… ./tools/run-tests.sh` | `passed: 182   failed: 0` (11 groups incl. the start-policy grid, 200 simulated matches) |
-| Code ↔ resources consistency | `python3 tools/consistency_check.py` | 49/49 config leaves read, 104/104 message keys, 8 permissions declared, 8 checks → `consistency check: OK`; each check negative-tested |
+| Compilation | `JAVA=… ./build.sh` | 53 classes compiled, 0 errors |
+| Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 53, class file version: 65, size: 147710 bytes` → `jar verification: OK` |
+| Unit/integration (headless) | `JAVA=… ./tools/run-tests.sh` | `passed: 209   failed: 0` (12 groups incl. the start-policy grid, combat rules, 200 simulated matches) |
+| Code ↔ resources consistency | `python3 tools/consistency_check.py` | 49/49 config leaves read, 106/106 message keys, 8 permissions declared, 8 checks → `consistency check: OK`; each check negative-tested |
 | **Live gameplay suite** (4 clients) | `/tmp/bots/final.js` | **23 / 23 PASS** — match start, mirror maths, assassin draw, 1 mace + 1 wind charge, non-assassin refusal, `/swap` + double-use refusal, mace kill → spectator, **clone hit → failed round, no elimination**, lobby return, cleanup, arena restore, second match |
 | **Live full match** (6 clients) | `/tmp/bots/winrun.js` | **13 / 13 PASS** — 5 eliminations across 5 rounds, single winner, others spectating, everyone back in the lobby, clones gone, immediately re-joinable |
 | **Live limits/edge** (8 clients) | `/tmp/bots/edge.js` | **8 / 8 PASS** — 3-player start refused, 4-player auto-start, 8-player match, one-circle spawn ring, even angles, 8 clones, mid-match disconnect handled, world survives |
 | **Live spawn geometry** | `/tmp/bots/ring.js` | 8 spawns at radius 13.00 (13.00..13.00), angles exactly 0/45/90/…/315° |
 | **Live `/forcestart`** (2–9 clients) | `/tmp/bots/force.js` + `maxforce.js` + `queuekeep.js` | **13 / 13 PASS** — non-op denied, `start` still honours the minimum, 2-player forced match played to a winner, forced start announced + acknowledged, refusals at 0 and 1 player, queue intact after a refusal, full-queue `/mr fs` starts all 8 within 6.0 s during the countdown |
-| **Live regression on the shipped jar** (4 clients) | `/tmp/bots/regress.js` | **12 / 12 PASS** — start, `Q = 2C − P`, assassin, 1 mace + 1 wind charge, `/swap` + double-use refusal, clone hit fails the round, lobby return, clones gone, arena restored (2127 blocks), second match |
+| **Live regression on the 1.1.0 jar** (4 clients) | `/tmp/bots/regress.js` | **12 / 12 PASS** — start, `Q = 2C − P`, assassin, 1 mace + 1 wind charge, `/swap` + double-use refusal, clone hit fails the round, lobby return, clones gone, arena restored (2127 blocks), second match |
+| **1.2.0 wind charge suite** (4 clients) | `/tmp/bots/fix_wind.js` | **13 / 13 PASS** on the shipped 1.2.0 jar — block click no longer denied, follow-up `use_item` throws, chat confirmation, real knockback, item consumed, no duplicate, mace retained, non-assassin has none |
+| **1.2.0 smash-only elimination** (4 clients) | `/tmp/bots/fix_combat.js` | **14 / 14 PASS** — flat hit refused and harmless, sub-1.5-block fall refused, real smash eliminates, spectator, second attack cannot eliminate again, sword/fist refused, non-assassin refused, environment cannot kill, mirror hit fails the round and eliminates nobody |
+| **1.2.0 full matches** (4 clients) | `/tmp/bots/fix_match.js` | **13 / 13 PASS** — two consecutive matches won with smashes only (3 rounds each), everyone else spectating, lobby return, clones gone, 6 rounds total, log clean |
+| **1.2.0 preservation** (4 clients) | `/tmp/bots/preserve.js` | **19 / 19 PASS** — setup builds 2127 blocks, clones mirror (0.00), boss bar packets, flight `item_display` lifecycle, `/swap` + double refusal, shrink 15→14, restore 2127 blocks, lobby return, `/mr fs` |
+| **1.2.0 death vectors** (4 clients) | `/tmp/bots/fix_death.js` | **7 / 7 PASS** — ring-shrink survivor, 45-block fall, `/kill` all leave a living player alive; a real smash still eliminates |
+| **1.2.0 skin plumbing** (4 clients) | `/tmp/bots/fix_skin.js` | **7 / 7 PASS** — synthetic `textures` property reaches the clone profile under a separate UUID on the wire; skinless players report `default` without error; mirror intact |
 
 Details and the per-group breakdown: [TESTING.md](TESTING.md).
 
@@ -177,6 +200,12 @@ Details and the per-group breakdown: [TESTING.md](TESTING.md).
 * **Visual inspection by a human.** The live clients are protocol clients: they prove packets,
   positions, rules and state, but nobody looked at the screen. Skin rendering, the mace flight
   animation, particles, titles, boss bar and sign text were not eyeballed.
+* **A real custom skin on a clone.** The test server is offline-mode, so no player has a `textures`
+  property; the custom-skin branch was exercised with a synthetic one. Skin *fidelity* needs a human
+  on an online-mode server.
+* **`minecraft:mace_smash` as a live damage type.** Paper 1.21.1 does not have it, so on the test
+  server the smash is decided by the attacker's server-tracked fall distance (vanilla's own rule).
+  The damage-type branch is unit-tested only; the plugin was not run against 1.21.2+.
 * Animation mirroring (not implemented, see limitations).
 * `kill -9` in the middle of a round (the journal recovery path exists and was exercised on a clean
   restart, not on a crash).
@@ -229,7 +258,16 @@ Nothing in this report claims those workloads pass.
     should not appear in the tab list; this has not been visually confirmed on a live client.
 13. **Scoreboard config key removed.** An earlier draft exposed `ui.scoreboard`; the feature was not
     implemented, so the key and its model field were deleted rather than advertising a no-op.
-14. **`/reload` is not recommended.** The plugin cleans up in `onDisable`, so a full restart or
+14. **Smash detection depends on the server's own fall tracking.** Because 1.21.1 has no dedicated
+    smash damage type, the plugin relies on the attacker's server-tracked fall distance exceeding
+    vanilla's 1.5-block threshold without elytra — the exact predicate vanilla uses. A client that
+    fakes movement can at most fake a *smash*, never a normal-hit elimination, and the hit is still
+    bounded by the assassin/phase/attempt/mace checks; terrain exploits are out of scope. On 1.21.2+
+    the `minecraft:mace_smash` damage type is preferred, which cannot be faked at all.
+15. **Clone skin fidelity is unverified.** The profile-copy path is proven (property copied, own
+    UUID, present on the wire), but the test server is offline-mode and has no skin textures, and no
+    human has looked at a rendered clone.
+16. **`/reload` is not recommended.** The plugin cleans up in `onDisable`, so a full restart or
     `/reload confirm` is safe, but Bukkit reloads of any plugin are inherently risky.
 
 ## 11. Design decisions worth recording
@@ -240,19 +278,32 @@ Nothing in this report claims those workloads pass.
   and `ItemFactory` + `PlayerStateManager` respectively, to avoid thin pass-through classes. The
   mapping is documented in [ARCHITECTURE.md](ARCHITECTURE.md#requested-class-names--actual-implementation).
 * **Pure core.** All rules, geometry and configuration live in `core/` without a single Bukkit
-  import, which is what makes 182 assertions runnable without a server.
+  import, which is what makes 209 assertions runnable without a server.
 * **Single resolution, single elimination path.** Duplicate damage events, timeouts racing hits and
   disconnects are the classic minigame bugs; they are structurally prevented rather than patched.
 * **Honest degradation.** Clones, the renderer and every reflective API are optional: the game
   remains playable if the visual layer is unavailable.
+* **Never cancel the assassin's interaction.** Paper answers a cancelled interaction with
+  `InteractionResult.FAIL`, and `FAIL` suppresses vanilla's `useOn → PASS → use()` fallback. That
+  fallback *is* the wind-charge throw (the throw arrives as a second `USE_ITEM` packet), so an
+  interactive protection listener must leave the interaction alone instead of denying it —
+  permission is enforced by validator, not by a veto on the event. Block protection for everyone
+  else is unchanged.
+* **Smash = server-side fall distance, not damage.** A smash and a normal hit share
+  `minecraft:player_attack` on 1.21.1, and damage magnitude is an enchantment/fall-height artefact
+  the client influences. The rule therefore reuses vanilla's own predicate on state the server
+  integrates itself (`fallDistance > 1.5 && !isFallFlying()`), and prefers the explicit
+  `mace_smash` damage type when a newer server provides it. The rule is a pure class
+  (`CombatRules`) so every branch is unit-tested without a server, and the refusal path cancels the
+  vanilla damage — a refused hit cannot hurt either.
 
 ## 12. Reproducing everything
 
 ```bash
 cd /home/user/MINECRAFT
-JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java ./build.sh
-JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java ./tools/run-tests.sh
-python3 tools/verify_jar.py dist/MaceRoulette-1.1.0.jar dev.maceroulette.MaceRoulettePlugin
+JAVA=/usr/local/lib/python3.11/dist-packages/jdk4py/java-runtime/bin/java ./build.sh
+JAVA=/usr/local/lib/python3.11/dist-packages/jdk4py/java-runtime/bin/java ./tools/run-tests.sh
+python3 tools/verify_jar.py dist/MaceRoulette-1.2.0.jar dev.maceroulette.MaceRoulettePlugin
 python3 tools/consistency_check.py
 ```
 

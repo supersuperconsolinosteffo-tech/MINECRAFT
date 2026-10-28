@@ -5,7 +5,6 @@ import dev.maceroulette.game.GameManager;
 import org.bukkit.Material;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Player;
-import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -31,8 +30,12 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.Vector;
+import dev.maceroulette.core.CombatRules;
 import dev.maceroulette.core.GameState;
 import dev.maceroulette.util.RayCast;
+import org.bukkit.damage.DamageSource;
+import org.bukkit.event.entity.ProjectileLaunchEvent;
+import org.bukkit.entity.WindCharge;
 import org.bukkit.event.player.PlayerAnimationEvent;
 import org.bukkit.event.player.PlayerAnimationType;
 
@@ -132,9 +135,11 @@ public final class MatchListener implements Listener {
             return;
         }
         if (!(event.getDamager() instanceof Player attacker)) {
+            // Projectiles and explosions never eliminate anybody; the damage guard in onDamage()
+            // keeps participants from dying to them.
             return;
         }
-        if (!game.isRunning() || !game.isParticipant(attacker)) {
+        if (!game.isInMatch() || !game.isParticipant(attacker)) {
             if (event.getEntity() instanceof Player victim && game.isParticipant(victim)
                     && !plugin.config().allowForeignDamage) {
                 event.setCancelled(true);
@@ -142,57 +147,121 @@ public final class MatchListener implements Listener {
             return;
         }
         if (!game.isLivingPlayer(attacker)) {
+            // Spectators and the eliminated cannot fight.
             event.setCancelled(true);
             return;
         }
         boolean victimIsLivingPlayer = event.getEntity() instanceof Player victim
                 && game.isLivingPlayer(victim) && !victim.equals(attacker);
-        if (game.state() != GameState.ATTACK || !game.isActiveAssassin(attacker)) {
-            event.setCancelled(true);
-            if (victimIsLivingPlayer) {
-                plugin.ui().send(attacker, "round.interference");
-                plugin.ui().sound(attacker, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.6f, 0.6f);
+        CombatRules.Verdict verdict = CombatRules.evaluate(new CombatRules.Attack(
+                game.isActiveAssassin(attacker),
+                game.state() == GameState.ATTACK,
+                game.attemptActive(),
+                plugin.items().isMace(attacker.getInventory().getItemInMainHand()),
+                victimIsLivingPlayer,
+                causeOf(event),
+                attacker.getFallDistance(),
+                attacker.isGliding(),
+                isMaceSmashDamage(event)));
+        switch (verdict) {
+            case VALID_SMASH -> {
+                // A mace smash is the round's single attack: resolve it before vanilla damage is
+                // applied, so exactly one elimination can ever come out of one smash.
+                event.setCancelled(true);
+                game.onMaceHit(attacker, (Player) event.getEntity());
             }
-            return;
-        }
-        ItemStack hand = attacker.getInventory().getItemInMainHand();
-        if (!plugin.items().isMace(hand)) {
-            event.setCancelled(true);
-            plugin.ui().send(attacker, "round.wrong-item");
-            return;
-        }
-        // A mace swing is the one attack of this round: resolve it before vanilla damage is applied
-        // so exactly one elimination can ever come out of it.
-        event.setCancelled(true);
-        if (victimIsLivingPlayer) {
-            game.onMaceHit(attacker, (Player) event.getEntity());
-        } else {
-            game.resolveRound(dev.maceroulette.game.RoundOutcome.HIT_CLONE, null, null);
+            case NORMAL_HIT -> {
+                // Deliberately harmless: only a smash ends a round, and a plain hit must not burn
+                // the assassin's single attempt either.
+                event.setCancelled(true);
+                plugin.ui().send(attacker, "round.needs-smash");
+                plugin.ui().sound(attacker, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.5f, 0.7f);
+            }
+            case NOT_ASSASSIN -> {
+                event.setCancelled(true);
+                if (victimIsLivingPlayer) {
+                    plugin.ui().send(attacker, "round.interference");
+                    plugin.ui().sound(attacker, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.6f, 0.6f);
+                }
+            }
+            case WRONG_ITEM -> {
+                event.setCancelled(true);
+                plugin.ui().send(attacker, "round.wrong-item");
+            }
+            default -> event.setCancelled(true);
         }
     }
 
+    /** Groups a Bukkit damage cause into what the smash rule cares about. */
+    private static CombatRules.Cause causeOf(EntityDamageEvent event) {
+        return switch (event.getCause()) {
+            case ENTITY_ATTACK -> CombatRules.Cause.MELEE;
+            case ENTITY_SWEEP_ATTACK -> CombatRules.Cause.SWEEP;
+            case PROJECTILE -> CombatRules.Cause.PROJECTILE;
+            case ENTITY_EXPLOSION, BLOCK_EXPLOSION -> CombatRules.Cause.EXPLOSION;
+            default -> CombatRules.Cause.ENVIRONMENTAL;
+        };
+    }
+
+    /**
+     * True when the running server itself tags this hit as {@code minecraft:mace_smash}.
+     *
+     * <p>Paper 1.21.1 has no such damage type (both a normal hit and a smash are
+     * {@code minecraft:player_attack}), so this is a bonus signal for newer builds: when it is
+     * present it is conclusive, when it is absent the fall-distance rule decides. The lookup is by
+     * key at runtime, so the plugin never links against a field that does not exist here.</p>
+     */
+    private static boolean isMaceSmashDamage(EntityDamageEvent event) {
+        try {
+            DamageSource source = event.getDamageSource();
+            if (source == null || source.getDamageType() == null) {
+                return false;
+            }
+            var key = source.getDamageType().getKey();
+            return key != null && "minecraft".equals(key.getNamespace())
+                    && "mace_smash".equals(key.getKey());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Damage protection for participants.
+     *
+     * <p>Participants are protected for the <b>whole</b> match, not only while the state machine
+     * says "in match": during {@code ROUND_RESOLVING}, {@code SHRINKING} and {@code ENDING} the
+     * arena keeps shrinking under the players' feet, and a fall that became lethal there used to
+     * kill a player and eliminate them without any mace smash (observed live: the arena shrank out
+     * from under a player who then died of fall damage).</p>
+     *
+     * <p>Nothing may kill a living participant: the only elimination is the scripted, verified mace
+     * smash, so vanilla damage is cancelled outright. The knockback of a wind charge or a smash
+     * explosion is applied by the game independently of the damage event.</p>
+     */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDamage(EntityDamageEvent event) {
         if (!(event.getEntity() instanceof Player player)) {
             return;
         }
         GameManager game = plugin.game();
-        if (!game.isRunning() || !game.isParticipant(player)) {
+        if (!game.isInMatch() || !game.isParticipant(player)) {
             return;
         }
-        EntityDamageEvent.DamageCause cause = event.getCause();
-        boolean allowed = cause == EntityDamageEvent.DamageCause.ENTITY_ATTACK
-                || cause == EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK
-                || cause == EntityDamageEvent.DamageCause.PROJECTILE
-                || cause == EntityDamageEvent.DamageCause.ENTITY_EXPLOSION
-                || cause == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION
-                || cause == EntityDamageEvent.DamageCause.THORNS;
-        if (!allowed) {
-            // Fall damage, void, fire, ... never decides a Mace Roulette round.
+        if (player.getGameMode() == org.bukkit.GameMode.SPECTATOR) {
             event.setCancelled(true);
             return;
         }
-        if (player.getHealth() - event.getFinalDamage() <= 1.0 && !(event instanceof EntityDamageByEntityEvent)) {
+        // Blast damage (the wind charge the assassin throws and the shock wave of the mace smash) is
+        // allowed, because the game applies the *knockback* inside the damage handling: cancelling
+        // the event silently removes the jump the wind charge is for. It is never allowed to kill.
+        EntityDamageEvent.DamageCause cause = event.getCause();
+        boolean blast = cause == EntityDamageEvent.DamageCause.ENTITY_EXPLOSION
+                || cause == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION;
+        // combat.allow-foreign-damage keeps its meaning: outsiders may hurt a participant (never
+        // kill one) when the server admin opted in.
+        boolean foreignHit = plugin.config().allowForeignDamage
+                && cause == EntityDamageEvent.DamageCause.ENTITY_ATTACK;
+        if (!(blast || foreignHit) || player.getHealth() - event.getFinalDamage() <= 1.0) {
             event.setCancelled(true);
         }
     }
@@ -202,9 +271,13 @@ public final class MatchListener implements Listener {
         Player player = event.getEntity();
         GameManager game = plugin.game();
         event.getDrops().removeIf(plugin.items()::isGameItem);
-        if (game.isRunning() && game.isParticipant(player)) {
-            event.setKeepInventory(false);
-            plugin.eliminations().handleNaturalDeath(player);
+        if (game.isInMatch() && game.isParticipant(player)) {
+            // Only a verified mace smash eliminates a living player. A death during a match can
+            // therefore only be something external (/kill, another plugin); the player is put back
+            // on their feet instead of being eliminated.
+            plugin.eliminations().handleUnexpectedDeath(player);
+            event.setKeepInventory(true);
+            event.getDrops().clear();
         }
     }
 
@@ -283,11 +356,25 @@ public final class MatchListener implements Listener {
         }
         if (item != null && plugin.items().isGameWindCharge(item)
                 && (event.getAction() == Action.RIGHT_CLICK_AIR || event.getAction() == Action.RIGHT_CLICK_BLOCK)) {
-            if (game.isActiveAssassin(player)) {
-                // Mobility only: using the wind charge never consumes the single mace attempt,
-                // the attack window and the mace hit/miss decide the round.
-                plugin.ui().send(player, "round.wind-charge");
+            // The wind charge is mobility only: it never consumes the mace attempt, but it must
+            // actually leave the player's hand.
+            //
+            // Vanilla's chain for a block click is: useOn() -> PASS (a wind charge has no block
+            // interaction) -> fall back to use() -> throw. Anything that turns the event into DENY
+            // produces InteractionResult.FAIL, which *suppresses* that fallback - the throw is then
+            // silently eaten. Cancelling the whole event (what the generic block protection below
+            // does for every participant) is exactly why the charge never worked while aiming at
+            // the arena floor, i.e. in almost every attempt.
+            //
+            // So for the assassin in the attack phase the event is left completely untouched and
+            // vanilla does the throwing. Everybody else keeps the normal protection.
+            boolean canThrow = game.isActiveAssassin(player) && game.state() == GameState.ATTACK
+                    && game.isLivingPlayer(player);
+            if (canThrow) {
+                return;
             }
+            event.setCancelled(true);
+            return;
         }
         if (event.getAction() == Action.PHYSICAL) {
             if (plugin.arena().isInsideArena(event.getClickedBlock() != null
@@ -303,6 +390,28 @@ public final class MatchListener implements Listener {
         if (event.getAction() == Action.LEFT_CLICK_BLOCK && plugin.arena().isInsideArenaColumns(player.getLocation())) {
             event.setCancelled(true);
         }
+    }
+
+    /**
+     * Confirms a wind charge actually left the hand. Feedback is sent only from a real launch, so a
+     * cancelled or refused use can never claim to have spent the charge, and the charge itself is
+     * consumed by vanilla exactly once (no duplication path: the item is dropped by use, cannot be
+     * picked up again and is purged when the round ends).
+     */
+    @EventHandler(ignoreCancelled = true)
+    public void onProjectileLaunch(ProjectileLaunchEvent event) {
+        if (!(event.getEntity() instanceof WindCharge)) {
+            return;
+        }
+        if (!(event.getEntity().getShooter() instanceof Player player)) {
+            return;
+        }
+        GameManager game = plugin.game();
+        if (!game.isInMatch() || !game.isActiveAssassin(player)) {
+            return;
+        }
+        plugin.ui().send(player, "round.wind-charge");
+        plugin.ui().sound(player, org.bukkit.Sound.ENTITY_BREEZE_WIND_BURST, 0.8f, 1.2f);
     }
 
     @EventHandler
@@ -339,8 +448,11 @@ public final class MatchListener implements Listener {
 
     @EventHandler
     public void onRespawn(PlayerRespawnEvent event) {
-        if (plugin.game().isRunning() && plugin.game().isParticipant(event.getPlayer())) {
-            org.bukkit.Location location = plugin.arena().spectatorLocation();
+        GameManager game = plugin.game();
+        if (game.isInMatch() && game.isParticipant(event.getPlayer())) {
+            org.bukkit.Location location = game.isLivingPlayer(event.getPlayer())
+                    ? plugin.arena().clampInsideArena(event.getPlayer().getLocation(), 1.2)
+                    : plugin.arena().spectatorLocation();
             if (location != null) {
                 event.setRespawnLocation(location);
             }

@@ -53,6 +53,8 @@ public final class Messages {
         DEFAULTS.put("round.wrong-item", "&cThe Mace is your only weapon this round.");
         DEFAULTS.put("round.drop-denied", "&cYou cannot drop the mace - the attempt is spent.");
         DEFAULTS.put("round.wind-charge", "&bWind charge spent. &7The mace is still yours.");
+        DEFAULTS.put("round.needs-smash", "&7A flat hit does nothing - &ejump and &f&lSMASH &eonto them.");
+        DEFAULTS.put("round.revived", "&7You were put back on your feet - &conly a mace smash eliminates&7.");
         DEFAULTS.put("swap.used", "&d&lSWAP! &7You exchanged places with your mirror image.");
         DEFAULTS.put("swap.already", "&cYou already used your swap this match.");
         DEFAULTS.put("swap.denied-state", "&cYou cannot swap right now.");

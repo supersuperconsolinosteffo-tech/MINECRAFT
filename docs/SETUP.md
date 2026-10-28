@@ -17,14 +17,14 @@ Folia is **not** supported: the game relies on the global scheduler (`folia-supp
 
 ## 2. Install
 
-1. Copy `dist/MaceRoulette-1.1.0.jar` into `plugins/`.
+1. Copy `dist/MaceRoulette-1.2.0.jar` into `plugins/`.
 2. Start the server. On first start the plugin writes:
    * `plugins/MaceRoulette/config.yml`
    * `plugins/MaceRoulette/messages.yml`
 3. Watch the console. You should see:
 
    ```text
-   [MaceRoulette] Starting Mace Roulette 1.1.0 (Paper 1.21.1+ / Java 21)
+   [MaceRoulette] Starting Mace Roulette 1.2.0 (Paper 1.21.1+ / Java 21)
    [MaceRoulette] Arena center: world 0.5/100.0/0.5 radius 15.0 (min 5.0)
    [MaceRoulette] Lobby: world 0.5/120.0/40.5 [not generated]
    [MaceRoulette] Clones: packets (fake players) [ready (...)]   <- or "mannequin (...)"

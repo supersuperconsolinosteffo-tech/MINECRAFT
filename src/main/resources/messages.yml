@@ -53,6 +53,8 @@ round.interference: "&cOnly the chosen player may fight this round."
 round.wrong-item: "&cThe Mace is your only weapon this round."
 round.drop-denied: "&cYou cannot drop the mace - the attempt is spent."
 round.wind-charge: "&bWind charge spent. &7The mace is still yours."
+round.needs-smash: "&7A flat hit does nothing - &ejump and &f&lSMASH &eonto them."
+round.revived: "&7You were put back on your feet - &conly a mace smash eliminates&7."
 
 # --- swap ---
 swap.used: "&d&lSWAP! &7You exchanged places with your mirror image."

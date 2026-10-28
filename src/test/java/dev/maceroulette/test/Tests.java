@@ -4,6 +4,7 @@ import dev.maceroulette.config.Messages;
 import dev.maceroulette.core.ArenaPlan;
 import dev.maceroulette.core.BlockPos;
 import dev.maceroulette.core.CircleGeometry;
+import dev.maceroulette.core.CombatRules;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.ConfigSource;
 import dev.maceroulette.core.GameState;
@@ -45,6 +46,7 @@ public final class Tests {
         stateMachineTests();
         matchSessionTests();
         startPolicyTests();
+        combatRulesTests();
         configTests();
         messageTests();
         swapReflectionTests();
@@ -92,6 +94,134 @@ public final class Tests {
             description = description + " (expected " + expected + ", got " + actual + ")";
         }
         check(description, ok);
+    }
+
+    // ------------------------------------------------------------------ combat rules
+
+    /** Convenience: an attack that would be a valid smash if the fall distance were high enough. */
+    private static CombatRules.Attack attack(float fallDistance, boolean gliding, boolean smashTag) {
+        return new CombatRules.Attack(true, true, true, true, true,
+                CombatRules.Cause.MELEE, fallDistance, gliding, smashTag);
+    }
+
+    private static CombatRules.Attack with(CombatRules.Attack base, Object... overrides) {
+        boolean assassin = base.assassin();
+        boolean phase = base.attackPhase();
+        boolean attempt = base.attemptActive();
+        boolean mace = base.holdsMace();
+        boolean target = base.targetIsLivingOpponent();
+        CombatRules.Cause cause = base.cause();
+        float fall = base.fallDistance();
+        boolean gliding = base.gliding();
+        boolean tag = base.smashDamageType();
+        for (int i = 0; i < overrides.length; i += 2) {
+            String key = (String) overrides[i];
+            Object value = overrides[i + 1];
+            switch (key) {
+                case "assassin" -> assassin = (Boolean) value;
+                case "phase" -> phase = (Boolean) value;
+                case "attempt" -> attempt = (Boolean) value;
+                case "mace" -> mace = (Boolean) value;
+                case "target" -> target = (Boolean) value;
+                case "cause" -> cause = (CombatRules.Cause) value;
+                case "fall" -> fall = ((Number) value).floatValue();
+                case "gliding" -> gliding = (Boolean) value;
+                case "tag" -> tag = (Boolean) value;
+                default -> throw new IllegalArgumentException(key);
+            }
+        }
+        return new CombatRules.Attack(assassin, phase, attempt, mace, target, cause, fall, gliding, tag);
+    }
+
+    private static void combatRulesTests() {
+        group("combat rules (only a mace smash eliminates)");
+
+        // --- the smash predicate: vanilla's own fall-distance rule
+        check("a flat hit (no fall) is not a smash",
+                !CombatRules.isSmash(0.0f, false, false));
+        check("a jump that never fell 1.5 blocks is not a smash",
+                !CombatRules.isSmash(1.2f, false, false));
+        check("exactly 1.5 blocks is not a smash (vanilla uses strictly greater)",
+                !CombatRules.isSmash(1.5f, false, false));
+        check("1.51 blocks of fall is a smash",
+                CombatRules.isSmash(1.51f, false, false));
+        check("a big fall is a smash", CombatRules.isSmash(12.0f, false, false));
+        check("elytra gliding is never a smash, however far the fall",
+                !CombatRules.isSmash(30.0f, true, false));
+        check("a server-tagged mace_smash counts even if the fall distance is gone",
+                CombatRules.isSmash(0.0f, false, true));
+
+        // --- verdicts on the damage event
+        checkEquals("normal mace hit on a living opponent -> NORMAL_HIT",
+                CombatRules.Verdict.NORMAL_HIT, CombatRules.evaluate(attack(0.0f, false, false)));
+        check("a normal hit never eliminates",
+                !CombatRules.eliminates(CombatRules.evaluate(attack(0.0f, false, false))));
+        check("an almost-fall (1.4 blocks) never eliminates",
+                !CombatRules.eliminates(CombatRules.evaluate(attack(1.4f, false, false))));
+        checkEquals("mace smash on a living opponent -> VALID_SMASH",
+                CombatRules.Verdict.VALID_SMASH, CombatRules.evaluate(attack(3.0f, false, false)));
+        check("a valid smash eliminates",
+                CombatRules.eliminates(CombatRules.evaluate(attack(3.0f, false, false))));
+        checkEquals("non-assassin swinging a mace -> NOT_ASSASSIN",
+                CombatRules.Verdict.NOT_ASSASSIN,
+                CombatRules.evaluate(with(attack(5.0f, false, false), "assassin", false)));
+        check("a non-assassin can never eliminate, even with a perfect smash",
+                !CombatRules.eliminates(CombatRules.evaluate(
+                        with(attack(5.0f, false, false), "assassin", false))));
+        checkEquals("hit outside the attack phase -> WRONG_PHASE",
+                CombatRules.Verdict.WRONG_PHASE,
+                CombatRules.evaluate(with(attack(5.0f, false, false), "phase", false)));
+        checkEquals("hit after the single attempt was spent -> WRONG_PHASE",
+                CombatRules.Verdict.WRONG_PHASE,
+                CombatRules.evaluate(with(attack(5.0f, false, false), "attempt", false)));
+        checkEquals("hit without a mace -> WRONG_ITEM",
+                CombatRules.Verdict.WRONG_ITEM,
+                CombatRules.evaluate(with(attack(5.0f, false, false), "mace", false)));
+        checkEquals("hit on a spectator/self/entity -> WRONG_TARGET",
+                CombatRules.Verdict.WRONG_TARGET,
+                CombatRules.evaluate(with(attack(5.0f, false, false), "target", false)));
+        for (CombatRules.Cause cause : new CombatRules.Cause[]{
+                CombatRules.Cause.PROJECTILE, CombatRules.Cause.EXPLOSION,
+                CombatRules.Cause.ENVIRONMENTAL, CombatRules.Cause.SWEEP}) {
+            checkEquals(cause + " damage is never a melee smash",
+                    CombatRules.Verdict.NOT_MELEE,
+                    CombatRules.evaluate(with(attack(9.0f, false, false), "cause", cause)));
+            check(cause + " damage never eliminates",
+                    !CombatRules.eliminates(CombatRules.evaluate(
+                            with(attack(9.0f, false, false), "cause", cause))));
+        }
+
+        // --- exhaustive-ish sweep: no combination of fall height and a broken precondition may
+        //     produce an elimination.
+        int wouldEliminate = 0;
+        int checked = 0;
+        for (float fall = 0.0f; fall <= 20.0f; fall += 0.25f) {
+            for (CombatRules.Cause cause : CombatRules.Cause.values()) {
+                for (boolean assassin : new boolean[]{true, false}) {
+                    for (boolean mace : new boolean[]{true, false}) {
+                        for (boolean phase : new boolean[]{true, false}) {
+                            for (boolean target : new boolean[]{true, false}) {
+                                checked++;
+                                CombatRules.Attack a = new CombatRules.Attack(assassin, phase, true,
+                                        mace, target, cause, fall, false, false);
+                                if (CombatRules.eliminates(CombatRules.evaluate(a))) {
+                                    wouldEliminate++;
+                                    boolean legitimate = assassin && mace && phase && target
+                                            && cause == CombatRules.Cause.MELEE
+                                            && fall > CombatRules.SMASH_MIN_FALL_DISTANCE;
+                                    if (!legitimate) {
+                                        check("illegitimate elimination at fall=" + fall
+                                                + " cause=" + cause, false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        check("swept " + checked + " attack combinations without an illegitimate elimination",
+                wouldEliminate > 0);
     }
 
     // ------------------------------------------------------------------ geometry

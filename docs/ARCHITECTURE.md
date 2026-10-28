@@ -11,6 +11,7 @@ dev.maceroulette
 │   ├── StateMachine            validated transition table + history + rejection log
 │   ├── MatchSession            who is in, alive, eliminated, disconnected, swap used, assassin
 │   ├── StartPolicy             pure "may this match start?" rules (normal start vs /forcestart)
+│   ├── CombatRules             pure "is this damage a legitimate mace smash?" rules
 │   ├── CircleGeometry          mirror, mirrorYaw, mirrorPitch, inside, clampInside, distance, spawnLayout
 │   ├── ArenaPlan               buildPlatform, shrinkRemoval, rimRing, managedVolume (pure block plans)
 │   ├── Vec2 / BlockPos / SpawnPoint / PlannedBlock / BlockRole
@@ -82,6 +83,10 @@ Mapping to the requested phase list:
 
 ## Round flow
 
+0. `MatchListener.onDamageByEntity` converts the damage event into a `CombatRules.Attack` (assassin,
+   phase, attempt, item, target, damage cause, server-side fall distance, `mace_smash` damage type)
+   and lets `CombatRules.evaluate` decide. Only `VALID_SMASH` may eliminate; a `NORMAL_HIT` is
+   cancelled and costs nothing, every other verdict is refused with the matching message.
 1. `GameManager.deliverItems` puts the tagged mace in slot 0 and the wind charge in slot 1 and
    starts the attack timeout task.
 2. Two independent, complementary detectors decide what the mace hit:
@@ -165,6 +170,7 @@ thin wrappers:
 |---|---|
 | `RoundManager` | `GameManager` (round phases, assassin selection, mace travel, timeout, shrink, win) |
 | start rules | `StartPolicy` (pure) driven by `GameManager.start` / `GameManager.forceStart` |
+| smash validation | `CombatRules` (pure) driven by `MatchListener.onDamageByEntity` |
 | `PlayerManager` | `PlayerStateManager` (snapshot/restore) + `MatchSession` (participation/alive) + `EliminationManager` (removal path) |
 | `CombatManager` | `MatchListener` (validation/cancellation) + `GameManager.onMaceHit/onCloneHit` + `EliminationManager` |
 | `InventoryManager` | `ItemFactory` (creation, tagging, purge, duplication guard) + `PlayerStateManager` (save/restore) |

@@ -22,12 +22,12 @@ WAITING → COUNTDOWN → STARTING (teleport + arena + clones) → ROUND_INTRO
 | **Hard dependencies** | none (Adventure ships with Paper) |
 | **Folia** | not supported (`folia-supported: false`) |
 | **Players** | 4–8 (default min 4, max 8), each with exactly one clone |
-| **Deliverable** | `dist/MaceRoulette-1.1.0.jar` (49 classes, 139,033 bytes, 39 source files) |
+| **Deliverable** | `dist/MaceRoulette-1.2.0.jar` (53 classes, 147,710 bytes) |
 | **Package** | `dev.maceroulette` |
 
 ## Install
 
-1. Copy `dist/MaceRoulette-1.1.0.jar` into your server's `plugins/` folder.
+1. Copy `dist/MaceRoulette-1.2.0.jar` into your server's `plugins/` folder.
 2. Restart the server (or `/reload confirm` on a test server).
 3. Put yourself where the lobby should be and run `/maceroulette setlobby`, then stand where the
    arena centre should be and run `/maceroulette setcenter`.
@@ -111,19 +111,19 @@ Full reference: **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)**.
 
 ## Build from source
 
-The compiled plugin is committed at `dist/MaceRoulette-1.1.0.jar`. To rebuild:
+The compiled plugin is committed at `dist/MaceRoulette-1.2.0.jar`. To rebuild:
 
 ```bash
 JAVA=/path/to/java21/bin/java ./build.sh          # compiles src/main/java + packages dist/*.jar
-JAVA=/path/to/java21/bin/java ./tools/run-tests.sh # 182 headless assertions, no server needed
-python3 tools/verify_jar.py dist/MaceRoulette-1.1.0.jar dev.maceroulette.MaceRoulettePlugin
+JAVA=/path/to/java21/bin/java ./tools/run-tests.sh # 209 headless assertions, no server needed
+python3 tools/verify_jar.py dist/MaceRoulette-1.2.0.jar dev.maceroulette.MaceRoulettePlugin
 python3 tools/consistency_check.py                 # config/messages/permissions cross-check
 ```
 
 The build script uses the Eclipse compiler (`libs/ecj.jar`) with `-source 21 -target 21`, so a full
 JDK is not required — a Java 21 runtime is enough. Packaging is **reproducible**: rebuilding the
 same sources produces a byte-identical jar (SHA-256
-`3626c9ea547e12b6a5c608507fdd0d3048b9bfad5a23c3d2f12c73274c99b72c`), so you can verify what you
+`f1ff1df65e9fd2695a51a2444bd47053c836db6a6d392236ff0dc5e91cf31cae`), so you can verify what you
 downloaded. `libs/*.jar` are compile-time only and are
 **not** shaded into the plugin jar.
 
@@ -131,11 +131,11 @@ downloaded. `libs/*.jar` are compile-time only and are
 
 Run and passing in this repository:
 
-* **182/182 assertions** in `src/test/java/dev/maceroulette/test/Tests.java` — geometry,
+* **209/209 assertions** in `src/test/java/dev/maceroulette/test/Tests.java` — geometry,
   reflection maths, exact-circle 4–8 player spawn layout, swing ray-cast, arena plan, state machine,
-  match rules, start policy (`start` vs `forcestart`), config validation, message placeholders,
-  swap integrity and 200 simulated matches.
-* jar verification: 49 classes, all class file major 65 (Java 21), no shaded server/library
+  match rules, start policy (`start` vs `forcestart`), combat rules (only a real mace smash
+  eliminates), config validation, message placeholders, swap integrity and 200 simulated matches.
+* jar verification: 53 classes, all class file major 65 (Java 21), no shaded server/library
   classes, every internal reference resolvable, `plugin.yml`/`config.yml`/`messages.yml` present.
   The jar is byte-for-byte reproducible (two builds → identical SHA-256).
 * resource consistency: every config key read by the code exists in `config.yml`, every message
@@ -144,6 +144,12 @@ Run and passing in this repository:
   All four of those checks were themselves negative-tested (each injected fault was caught).
 
 **Live server run — Paper 1.21.1-128, 4–8 real protocol clients:**
+
+* **73/73** checks on the shipped **1.2.0** jar across six suites that specifically cover the three
+  fixes: wind charge actually thrown by the vanilla item path (13/13), only a real smash eliminates
+  and every other damage source is refused (14/14), two consecutive matches won by smashes alone
+  (13/13), no regression in arena/clone/boss-bar/flight-animation/`/swap`/shrink/restore/lobby/
+  `forcestart` (19/19), death vectors cannot end a round (7/7), clone skin-property plumbing (7/7).
 
 * **23/23** gameplay checks (match start, `Q = 2C − P` mirroring while moving, assassin draw,
   exactly one mace + one wind charge, non-assassin refusal, `/swap` and double-use refusal, mace
@@ -162,7 +168,10 @@ Run and passing in this repository:
 
 **Not verified:** the *rendered* visuals were not inspected by a human — the live clients are
 protocol clients, so skins, the mace flight animation, particles, titles, boss bar and sign text
-were exercised over the network but not reviewed on screen. See
+were exercised over the network but not reviewed on screen. Clone **skin fidelity** in particular
+needs a human with a Minecraft client on an online-mode server: the test server is offline-mode and
+has no skin textures at all, so only the plumbing (profile property copied onto the clone's own
+profile under its own UUID) is proven. See
 [docs/TESTING.md](docs/TESTING.md) for the exact test logs and the honest list of untested paths.
 
 ## Documentation
@@ -172,3 +181,4 @@ were exercised over the network but not reviewed on screen. See
 * [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — modules, state machine, safety and cleanup design
 * [docs/TESTING.md](docs/TESTING.md) — what was executed, what passed, what is untested
 * [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) — the complete project report
+* [CHANGELOG.md](CHANGELOG.md) — what changed in each version
