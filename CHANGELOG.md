@@ -34,6 +34,16 @@ Three live-behaviour defects found while playing on a real Paper 1.21.1-128 serv
   untouched. **Skin fidelity needs a human on an online-mode server**: the test server is
   offline-mode and has no skin textures at all.
 
+### Fixed after the first "green" run — event priority
+
+* **The smash rule could stop working after a server restart.** `onDamageByEntity` (decides the
+  smash) and `onDamage` (protects participants by cancelling melee damage) were both at
+  `EventPriority.HIGH`. Bukkit does not define the order of two handlers at the same priority — it
+  follows the JVM's method-scan order — and it differed between two server starts: the same jar
+  scored 14/14 in one process and 11/14 in the next, with every smash silently cancelled. The
+  protection handler now runs at `HIGHEST`, so "decide first, protect second" is explicit and
+  deterministic. Proven by running the combat suite in **three separate server JVMs** (14/14 each).
+
 ### Hardened (no behaviour change intended)
 
 * Environmental damage is cancelled for the whole match, including the inter-round shrink; falling
@@ -46,14 +56,17 @@ Three live-behaviour defects found while playing on a real Paper 1.21.1-128 serv
 ### Tests and docs
 
 * Headless suite: **209 assertions, 0 failures** (new `combat rules` group: 27 assertions).
-* Live re-run on the shipped jar: **73/73** checks across six suites (wind charge, smash-only
-  elimination, consecutive full matches, collateral-regression preservation, death vectors, skin
-  plumbing) on Paper 1.21.1-128 with 4 protocol clients.
+* Live re-run on the shipped jar: **101/101** checks across six suites and **three separate server
+  processes** (wind charge 13, smash-only elimination 14 ×3 JVMs, consecutive full matches 13,
+  collateral-regression preservation 19, death vectors 7, skin plumbing 7) on Paper 1.21.1-128 with
+  4 protocol clients each.
 * `docs/TESTING.md`: new §5.6 with the per-suite evidence, §6.9–§6.11 with the root cause of each
   fix, and an expanded "not covered" list. `docs/ARCHITECTURE.md`, `docs/CONFIGURATION.md`,
   `docs/FINAL_REPORT.md`, `README.md` and `docs/SETUP.md` updated to match.
-* Reproducible build: `MaceRoulette-1.2.0.jar`, 53 classes, 147,710 bytes,
-  SHA-256 `f1ff1df65e9fd2695a51a2444bd47053c836db6a6d392236ff0dc5e91cf31cae`.
+* Regression suites are now **in the repository** under `tools/live/` (with the throw-away
+  diagnostic plugin used for server-side evidence), so the live evidence can be reproduced.
+* Reproducible build: `MaceRoulette-1.2.0.jar`, 53 classes, 147,722 bytes,
+  SHA-256 `a0486341fbe1277e4911498bb37043b5288bc02281376bc6551785b31678b44c`.
 
 ## 1.1.0
 

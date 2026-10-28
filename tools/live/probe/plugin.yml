@@ -1,0 +1,8 @@
+name: Probe
+version: 1.0
+main: dev.probe.Probe
+api-version: '1.21'
+commands:
+  addskin:
+    description: inject a synthetic textures property
+    usage: /addskin <player> [base64]

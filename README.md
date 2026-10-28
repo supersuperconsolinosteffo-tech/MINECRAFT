@@ -22,7 +22,7 @@ WAITING → COUNTDOWN → STARTING (teleport + arena + clones) → ROUND_INTRO
 | **Hard dependencies** | none (Adventure ships with Paper) |
 | **Folia** | not supported (`folia-supported: false`) |
 | **Players** | 4–8 (default min 4, max 8), each with exactly one clone |
-| **Deliverable** | `dist/MaceRoulette-1.2.0.jar` (53 classes, 147,710 bytes) |
+| **Deliverable** | `dist/MaceRoulette-1.2.0.jar` (53 classes, 147,722 bytes) |
 | **Package** | `dev.maceroulette` |
 
 ## Install
@@ -123,7 +123,7 @@ python3 tools/consistency_check.py                 # config/messages/permissions
 The build script uses the Eclipse compiler (`libs/ecj.jar`) with `-source 21 -target 21`, so a full
 JDK is not required — a Java 21 runtime is enough. Packaging is **reproducible**: rebuilding the
 same sources produces a byte-identical jar (SHA-256
-`f1ff1df65e9fd2695a51a2444bd47053c836db6a6d392236ff0dc5e91cf31cae`), so you can verify what you
+`a0486341fbe1277e4911498bb37043b5288bc02281376bc6551785b31678b44c`), so you can verify what you
 downloaded. `libs/*.jar` are compile-time only and are
 **not** shaded into the plugin jar.
 
@@ -145,11 +145,13 @@ Run and passing in this repository:
 
 **Live server run — Paper 1.21.1-128, 4–8 real protocol clients:**
 
-* **73/73** checks on the shipped **1.2.0** jar across six suites that specifically cover the three
-  fixes: wind charge actually thrown by the vanilla item path (13/13), only a real smash eliminates
-  and every other damage source is refused (14/14), two consecutive matches won by smashes alone
+* **101/101** checks on the shipped **1.2.0** jar across six suites and **three separate server
+  processes** that cover the fixes: wind charge actually thrown by the vanilla item path (13/13),
+  only a real smash eliminates and every other damage source is refused (14/14, repeated in three
+  JVMs because the first version was order-dependent), two consecutive matches won by smashes alone
   (13/13), no regression in arena/clone/boss-bar/flight-animation/`/swap`/shrink/restore/lobby/
   `forcestart` (19/19), death vectors cannot end a round (7/7), clone skin-property plumbing (7/7).
+  The suites live in [`tools/live/`](tools/live/) and can be re-run against your own server.
 
 * **23/23** gameplay checks (match start, `Q = 2C − P` mirroring while moving, assassin draw,
   exactly one mace + one wind charge, non-assassin refusal, `/swap` and double-use refusal, mace

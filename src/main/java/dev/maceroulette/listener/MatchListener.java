@@ -237,8 +237,17 @@ public final class MatchListener implements Listener {
      * <p>Nothing may kill a living participant: the only elimination is the scripted, verified mace
      * smash, so vanilla damage is cancelled outright. The knockback of a wind charge or a smash
      * explosion is applied by the game independently of the damage event.</p>
+     *
+     * <p><b>Priority matters.</b> This must run <em>after</em> {@link #onDamageByEntity}, which
+     * decides whether a melee hit is a legal smash. Two handlers of the same priority run in an
+     * order Bukkit does not define (it depends on the JVM's method-scan order), and this handler
+     * cancels melee damage — so with both at {@code HIGH} a server restart could silently turn
+     * every smash into "cancelled, no elimination" (observed exactly once, between two JVM
+     * sessions of the same jar). {@code HIGHEST} makes the order explicit; because the smash
+     * handler cancels what it resolves, this handler is simply skipped for a resolved hit
+     * ({@code ignoreCancelled = true}) and only ever sees the damage nobody claimed.</p>
      */
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDamage(EntityDamageEvent event) {
         if (!(event.getEntity() instanceof Player player)) {
             return;

@@ -7,8 +7,8 @@ ships its own configuration and message catalogue, generates and restores its ow
 and implements the full round loop: mirrored clones, one assassin per round, a flying mace, exactly
 one attack, shrinking arena, single winner and full cleanup.
 
-* **Deliverable:** `dist/MaceRoulette-1.2.0.jar` — 53 classes, 147,710 bytes,
-  SHA-256 `f1ff1df65e9fd2695a51a2444bd47053c836db6a6d392236ff0dc5e91cf31cae`.
+* **Deliverable:** `dist/MaceRoulette-1.2.0.jar` — 53 classes, 147,722 bytes,
+  SHA-256 `a0486341fbe1277e4911498bb37043b5288bc02281376bc6551785b31678b44c`.
   Version 1.1.0 added the admin `/maceroulette forcestart` command; **1.2.0 fixes the wind charge**
   (it could not be thrown at all), **restricts eliminations to genuine mace smashes** and reworks the
   clone skin-profile copy — see [CHANGELOG.md](../CHANGELOG.md).
@@ -17,9 +17,9 @@ one attack, shrinking arena, single winner and full cleanup.
 * **Tests:** **209 headless assertions** (0 failures) **plus** the live suites on a real Paper
   1.21.1-128 server with 2–8 real protocol clients: the 1.0.0/1.1.0 runs (gameplay, full match to
   victory, limits/edge cases, `/forcestart`, regression) and **73 checks re-run on the shipped
-  1.2.0 jar** (wind charge 13, smash-only elimination 14, two consecutive matches 13,
-  collateral-regression preservation 19, death vectors 7, skin plumbing 7) — all passing. Details:
-  [TESTING.md](TESTING.md).
+  1.2.0 jar** (wind charge 13, smash-only elimination 14 in **three separate server JVMs**, two
+  consecutive matches 13, collateral-regression preservation 19, death vectors 7, skin plumbing 7) —
+  101 checks, all passing. Details: [TESTING.md](TESTING.md).
 
 ## 2. Target platform and versions
 
@@ -177,7 +177,7 @@ Install: copy the jar into `plugins/`, restart, then `/maceroulette setlobby`,
 | Check | Command | Result |
 |---|---|---|
 | Compilation | `JAVA=… ./build.sh` | 53 classes compiled, 0 errors |
-| Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 53, class file version: 65, size: 147710 bytes` → `jar verification: OK` |
+| Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 53, class file version: 65, size: 147722 bytes` → `jar verification: OK` |
 | Unit/integration (headless) | `JAVA=… ./tools/run-tests.sh` | `passed: 209   failed: 0` (12 groups incl. the start-policy grid, combat rules, 200 simulated matches) |
 | Code ↔ resources consistency | `python3 tools/consistency_check.py` | 49/49 config leaves read, 106/106 message keys, 8 permissions declared, 8 checks → `consistency check: OK`; each check negative-tested |
 | **Live gameplay suite** (4 clients) | `/tmp/bots/final.js` | **23 / 23 PASS** — match start, mirror maths, assassin draw, 1 mace + 1 wind charge, non-assassin refusal, `/swap` + double-use refusal, mace kill → spectator, **clone hit → failed round, no elimination**, lobby return, cleanup, arena restore, second match |
@@ -186,12 +186,12 @@ Install: copy the jar into `plugins/`, restart, then `/maceroulette setlobby`,
 | **Live spawn geometry** | `/tmp/bots/ring.js` | 8 spawns at radius 13.00 (13.00..13.00), angles exactly 0/45/90/…/315° |
 | **Live `/forcestart`** (2–9 clients) | `/tmp/bots/force.js` + `maxforce.js` + `queuekeep.js` | **13 / 13 PASS** — non-op denied, `start` still honours the minimum, 2-player forced match played to a winner, forced start announced + acknowledged, refusals at 0 and 1 player, queue intact after a refusal, full-queue `/mr fs` starts all 8 within 6.0 s during the countdown |
 | **Live regression on the 1.1.0 jar** (4 clients) | `/tmp/bots/regress.js` | **12 / 12 PASS** — start, `Q = 2C − P`, assassin, 1 mace + 1 wind charge, `/swap` + double-use refusal, clone hit fails the round, lobby return, clones gone, arena restored (2127 blocks), second match |
-| **1.2.0 wind charge suite** (4 clients) | `/tmp/bots/fix_wind.js` | **13 / 13 PASS** on the shipped 1.2.0 jar — block click no longer denied, follow-up `use_item` throws, chat confirmation, real knockback, item consumed, no duplicate, mace retained, non-assassin has none |
-| **1.2.0 smash-only elimination** (4 clients) | `/tmp/bots/fix_combat.js` | **14 / 14 PASS** — flat hit refused and harmless, sub-1.5-block fall refused, real smash eliminates, spectator, second attack cannot eliminate again, sword/fist refused, non-assassin refused, environment cannot kill, mirror hit fails the round and eliminates nobody |
-| **1.2.0 full matches** (4 clients) | `/tmp/bots/fix_match.js` | **13 / 13 PASS** — two consecutive matches won with smashes only (3 rounds each), everyone else spectating, lobby return, clones gone, 6 rounds total, log clean |
-| **1.2.0 preservation** (4 clients) | `/tmp/bots/preserve.js` | **19 / 19 PASS** — setup builds 2127 blocks, clones mirror (0.00), boss bar packets, flight `item_display` lifecycle, `/swap` + double refusal, shrink 15→14, restore 2127 blocks, lobby return, `/mr fs` |
-| **1.2.0 death vectors** (4 clients) | `/tmp/bots/fix_death.js` | **7 / 7 PASS** — ring-shrink survivor, 45-block fall, `/kill` all leave a living player alive; a real smash still eliminates |
-| **1.2.0 skin plumbing** (4 clients) | `/tmp/bots/fix_skin.js` | **7 / 7 PASS** — synthetic `textures` property reaches the clone profile under a separate UUID on the wire; skinless players report `default` without error; mirror intact |
+| **1.2.0 wind charge suite** (4 clients) | `tools/live/fix_wind.js` | **13 / 13 PASS** on the shipped 1.2.0 jar — block click no longer denied, follow-up `use_item` throws, chat confirmation, real knockback, item consumed, no duplicate, mace retained, non-assassin has none |
+| **1.2.0 smash-only elimination** (4 clients × 3 server JVMs) | `tools/live/fix_combat.js` | **14 / 14 × 3 PASS** — flat hit refused and harmless, sub-1.5-block fall refused, real smash eliminates, spectator, second attack cannot eliminate again, sword/fist refused, non-assassin refused, environment cannot kill, mirror hit fails the round and eliminates nobody |
+| **1.2.0 full matches** (4 clients) | `tools/live/fix_match.js` | **13 / 13 PASS** — two consecutive matches won with smashes only (3 rounds each), everyone else spectating, lobby return, clones gone, 6 rounds total, log clean |
+| **1.2.0 preservation** (4 clients) | `tools/live/preserve.js` | **19 / 19 PASS** — setup builds 2127 blocks, clones mirror (0.00), boss bar packets, flight `item_display` lifecycle, `/swap` + double refusal, shrink 15→14, restore 2127 blocks, lobby return, `/mr fs` |
+| **1.2.0 death vectors** (4 clients) | `tools/live/fix_death.js` | **7 / 7 PASS** — ring-shrink survivor, 45-block fall, `/kill` all leave a living player alive; a real smash still eliminates |
+| **1.2.0 skin plumbing** (4 clients) | `tools/live/fix_skin.js` | **7 / 7 PASS** — synthetic `textures` property reaches the clone profile under a separate UUID on the wire; skinless players report `default` without error; mirror intact |
 
 Details and the per-group breakdown: [TESTING.md](TESTING.md).
 
@@ -289,6 +289,12 @@ Nothing in this report claims those workloads pass.
   interactive protection listener must leave the interaction alone instead of denying it —
   permission is enforced by validator, not by a veto on the event. Block protection for everyone
   else is unchanged.
+* **Event priorities are part of the design, not an accident.** Two handlers for the same event at
+  the same priority run in an order Bukkit does not define (it follows the JVM's method-scan order),
+  so "decide the hit, then protect the player" is expressed as `HIGH` → `HIGHEST` rather than
+  relying on registration order. This was not theoretical: the same jar passed 14/14 in one server
+  process and failed 11/14 in the next. Any future damage handler must sit below the decision
+  handler and be `ignoreCancelled`.
 * **Smash = server-side fall distance, not damage.** A smash and a normal hit share
   `minecraft:player_attack` on 1.21.1, and damage magnitude is an enchantment/fall-height artefact
   the client influences. The rule therefore reuses vanilla's own predicate on state the server
