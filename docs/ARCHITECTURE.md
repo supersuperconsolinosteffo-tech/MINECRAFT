@@ -87,6 +87,9 @@ Mapping to the requested phase list:
    phase, attempt, item, target, damage cause, server-side fall distance, `mace_smash` damage type)
    and lets `CombatRules.evaluate` decide. Only `VALID_SMASH` may eliminate; a `NORMAL_HIT` is
    cancelled and costs nothing, every other verdict is refused with the matching message.
+0b. The only elimination path is `resolveRound(HIT_REAL_PLAYER)`, reachable from `VALID_SMASH`
+   only. `onDeath` never eliminates (it revives); falling below the void threshold removes only the
+   player who fell (an arena rule, not a damage rule).
 1. `GameManager.deliverItems` puts the tagged mace in slot 0 and the wind charge in slot 1 and
    starts the attack timeout task.
 2. Two independent, complementary detectors decide what the mace hit:

@@ -16,6 +16,7 @@ They are *not* part of the plugin build and are never shipped in the jar.
 | `fix_match.js` | 4 | 13 | Two consecutive matches won with smashes only, everyone else spectating, lobby return, clones gone, clean log |
 | `preserve.js` | 4 | 19 | No collateral regression: `/mr setup`, mirror maths, boss bar, flight `item_display` lifecycle, `/swap`, shrink, restore, lobby return, `/mr fs` |
 | `fix_death.js` | 4 | 7 | Death vectors (ring shrink under your feet, 45-block fall, `/kill`) cannot eliminate; a real smash still can |
+| `fix_blast.js` | 4 | 7 | A mace smash is an explosion: a bystander standing next to the target is not eliminated, not damaged, and exactly one elimination is announced |
 | `fix_skin.js` | 4 | 7 | Skin-property plumbing (needs the probe plugin's `/addskin`, see below) |
 | `vanilla.js` | 1 | — | Control experiment: proves a block click alone launches 0 wind charges and the follow-up `use_item` launches 1 (i.e. the throw is vanilla's own fallback path) |
 

@@ -11,7 +11,8 @@
     "preserve": "node preserve.js",
     "death": "node fix_death.js",
     "skin": "node fix_skin.js",
-    "control": "node vanilla.js"
+    "control": "node vanilla.js",
+    "blast": "node fix_blast.js"
   },
   "dependencies": {
     "mineflayer": "^4.39.0"

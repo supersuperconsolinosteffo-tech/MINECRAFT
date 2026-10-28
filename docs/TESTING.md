@@ -234,7 +234,7 @@ drawn → exactly one mace + one wind charge → `/swap` works once → second `
 clone fails the round with no elimination → everyone back at lobby y = 120 → clones gone → arena
 restored (`2127` blocks) → second match starts without a restart. **12/12 PASS.**
 
-### 5.6 Re-run on the shipped 1.2.0 jar — 101/101 PASS across six suites and **three server JVMs**
+### 5.6 Re-run on the shipped 1.2.0 jar — 108/108 PASS across seven suites and **three server JVMs**
 
 The fixes in §6.9–§6.12 were verified on the **same jar that ships in `dist/`**
 (SHA-256 `a0486341…8b44c`), with `messages.yml` deleted first so the new default keys were
@@ -251,9 +251,10 @@ Running the suite in three separate JVM sessions is what proves that bug is gone
 | `fix_match.js` | #1 | 4 | **13/13** | Two consecutive matches played to a winner using smashes only (3 rounds each, winners Carol then Dave), every other player spectating, everyone back at lobby y = 120, clones gone, 6 rounds total, no exceptions or `SEVERE` entries |
 | `preserve.js` | #2 | 4 | **19/19** | No collateral regression: `/mr setup` builds lobby + arena (2127 blocks, radius 15); clones mirror while players move (error 0.00); boss-bar packets still arrive; the decorative `item_display` mace exists during flight and is gone after delivery; `/swap` works once, lands the player on the mirror spot, keeps the mirror and refuses a second use; the arena shrinks 15 → 14; `/mr stop` restores 2127 blocks and leaves no clone or display behind; players return to the lobby; `/mr fs` still starts a 2-player match; no exceptions |
 | `fix_death.js` | #2 | 4 | **7/7** | Death vectors cannot end a round: a player standing on the ring being shrunk survives (y 101 → 101, not eliminated); a 45-block fall cannot kill or eliminate; `/kill` cannot eliminate; a real smash afterwards still eliminates |
+| `fix_blast.js` | #3 | 4 | **7/7** | A mace smash is an explosion, so the suite parks a bystander 1.2 blocks from the target: the target is eliminated, the bystander stays in survival with full health, and exactly one elimination is announced (2 broadcasts × 4 clients) |
 | `fix_skin.js` | #3 | 4 | **7/7** | The skin path (§6.11): with a synthetic `textures` property injected into a player's profile, the plugin reports `skin for Alice: custom (1 profile property, textures=yes)`; players without one are reported as `default` (not an error); the clone is announced under its own UUID (`real=10920508…` vs `clone=f31b…`); 4 player-info entries carry the property; a skinless player's entry carries none; the clone is still at `Q = 2C − P` |
 
-Total: **101 live checks, 0 failures**, spread over **three fresh server processes** (so three
+Total: **108 live checks, 0 failures**, spread over **three fresh server processes** (so three
 different JVM method orders) against `dist/MaceRoulette-1.2.0.jar`. The only exceptions in
 `logs/latest.log` are the sandbox's own `api.minecraftservices.com` handshake failures (no internet
 in the test environment); there is no `[MaceRoulette]` `WARN`, `ERROR` or exception line in the run.

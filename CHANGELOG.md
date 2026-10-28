@@ -56,10 +56,10 @@ Three live-behaviour defects found while playing on a real Paper 1.21.1-128 serv
 ### Tests and docs
 
 * Headless suite: **209 assertions, 0 failures** (new `combat rules` group: 27 assertions).
-* Live re-run on the shipped jar: **101/101** checks across six suites and **three separate server
-  processes** (wind charge 13, smash-only elimination 14 ×3 JVMs, consecutive full matches 13,
-  collateral-regression preservation 19, death vectors 7, skin plumbing 7) on Paper 1.21.1-128 with
-  4 protocol clients each.
+* Live re-run on the shipped jar: **108/108** checks across seven suites and **three separate
+  server processes** (wind charge 13, smash-only elimination 14 ×3 JVMs, consecutive full matches 13,
+  collateral-regression preservation 19, death vectors 7, smash-explosion bystander 7, skin plumbing
+  7) on Paper 1.21.1-128 with 4 protocol clients each.
 * `docs/TESTING.md`: new §5.6 with the per-suite evidence, §6.9–§6.11 with the root cause of each
   fix, and an expanded "not covered" list. `docs/ARCHITECTURE.md`, `docs/CONFIGURATION.md`,
   `docs/FINAL_REPORT.md`, `README.md` and `docs/SETUP.md` updated to match.

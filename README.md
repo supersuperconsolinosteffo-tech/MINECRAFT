@@ -145,12 +145,13 @@ Run and passing in this repository:
 
 **Live server run — Paper 1.21.1-128, 4–8 real protocol clients:**
 
-* **101/101** checks on the shipped **1.2.0** jar across six suites and **three separate server
+* **108/108** checks on the shipped **1.2.0** jar across seven suites and **three separate server
   processes** that cover the fixes: wind charge actually thrown by the vanilla item path (13/13),
   only a real smash eliminates and every other damage source is refused (14/14, repeated in three
   JVMs because the first version was order-dependent), two consecutive matches won by smashes alone
   (13/13), no regression in arena/clone/boss-bar/flight-animation/`/swap`/shrink/restore/lobby/
-  `forcestart` (19/19), death vectors cannot end a round (7/7), clone skin-property plumbing (7/7).
+  `forcestart` (19/19), death vectors cannot end a round (7/7), the smash explosion cannot eliminate a bystander (7/7),
+  clone skin-property plumbing (7/7).
   The suites live in [`tools/live/`](tools/live/) and can be re-run against your own server.
 
 * **23/23** gameplay checks (match start, `Q = 2C − P` mirroring while moving, assassin draw,

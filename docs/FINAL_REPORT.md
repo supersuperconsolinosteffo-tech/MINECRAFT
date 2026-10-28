@@ -18,8 +18,8 @@ one attack, shrinking arena, single winner and full cleanup.
   1.21.1-128 server with 2–8 real protocol clients: the 1.0.0/1.1.0 runs (gameplay, full match to
   victory, limits/edge cases, `/forcestart`, regression) and **73 checks re-run on the shipped
   1.2.0 jar** (wind charge 13, smash-only elimination 14 in **three separate server JVMs**, two
-  consecutive matches 13, collateral-regression preservation 19, death vectors 7, skin plumbing 7) —
-  101 checks, all passing. Details: [TESTING.md](TESTING.md).
+  consecutive matches 13, collateral-regression preservation 19, death vectors 7, bystander/blast 7,
+  skin plumbing 7) — 108 checks, all passing. Details: [TESTING.md](TESTING.md).
 
 ## 2. Target platform and versions
 
@@ -118,6 +118,16 @@ fails soft.
   `useOn` → `PASS` → `use()` fallback chain. That chain is exactly what throws a wind charge when
   the player clicks a block with it (the throw arrives as a second `USE_ITEM` packet), so cancelling
   the click silently ate the charge. See [§11](#11-design-decisions-worth-recording).
+* **Elimination paths (what can actually remove a living player).** Only
+  `GameManager.resolveRound(HIT_REAL_PLAYER)` eliminates a player, and that path is reachable only
+  from a `VALID_SMASH`. The other ways out of a match are voluntary (`/mr leave`), a disconnect, and
+  falling below the arena's void threshold after jumping or being knocked off the platform. That last
+  one is an arena rule (the player left the play area), not a damage rule, and it only ever removes
+  the player who fell — never the player they were fighting. A death from anything else (`/kill`,
+  another plugin, a bug) is reverted by `onDeath` and the player is revived with a message
+  (`round.revived`); it never eliminates anybody. Environmental damage inside the arena (fall, fire,
+  void while still inside it, drowning) is cancelled outright, and every allowed damage cause
+  (blast, foreign hit) is clamped so it can never drop a participant to zero.
 * **Attempt accounting (exactly when the one attempt is consumed)**: the attempt is spent only by
   `VALID_SMASH` (a legal mace smash on a living opponent) or by a hit on a mirror image
   (`HIT_CLONE`), plus the `attack-seconds` timeout, which ends the round without a winner. Nothing
@@ -191,6 +201,7 @@ Install: copy the jar into `plugins/`, restart, then `/maceroulette setlobby`,
 | **1.2.0 full matches** (4 clients) | `tools/live/fix_match.js` | **13 / 13 PASS** — two consecutive matches won with smashes only (3 rounds each), everyone else spectating, lobby return, clones gone, 6 rounds total, log clean |
 | **1.2.0 preservation** (4 clients) | `tools/live/preserve.js` | **19 / 19 PASS** — setup builds 2127 blocks, clones mirror (0.00), boss bar packets, flight `item_display` lifecycle, `/swap` + double refusal, shrink 15→14, restore 2127 blocks, lobby return, `/mr fs` |
 | **1.2.0 death vectors** (4 clients) | `tools/live/fix_death.js` | **7 / 7 PASS** — ring-shrink survivor, 45-block fall, `/kill` all leave a living player alive; a real smash still eliminates |
+| **1.2.0 smash explosion** (4 clients) | `tools/live/fix_blast.js` | **7 / 7 PASS** — a bystander next to the smashed target is not eliminated, keeps full health and stays in the round; exactly one elimination is announced |
 | **1.2.0 skin plumbing** (4 clients) | `tools/live/fix_skin.js` | **7 / 7 PASS** — synthetic `textures` property reaches the clone profile under a separate UUID on the wire; skinless players report `default` without error; mirror intact |
 
 Details and the per-group breakdown: [TESTING.md](TESTING.md).
