@@ -17,6 +17,7 @@ __pycache__/
 *.pyc
 
 # live test artifacts
+tools/live/node_modules
 tools/live/node_modules/
 tools/live/probe/out/
 tools/live/probe/probe.jar
