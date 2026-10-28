@@ -32,6 +32,7 @@ match.start: "&b&lMACE ROULETTE &8- &f{players} players&7. One mace. One chance.
 match.end: "&7Returning to the lobby..."
 match.cancelled: "&cThe match was cancelled."
 match.aborted: "&cThe match ended unexpectedly and was cleaned up."
+match.forced-start: "&eForced start: &f{current} &eplayer(s) &7(the usual minimum is {min})&e."
 
 # --- round ---
 round.title: "&b&lROUND {round}"
@@ -91,7 +92,11 @@ error.no-world: "&cWorld &f{world} &cis not loaded."
 # --- admin ---
 admin.no-permission: "&cYou do not have permission to do that."
 admin.players-not-enough: "&cAt least &f{min} &cplayers are required to start (now: &f{current}&c)."
-admin.started: "&aMatch forced to start."
+admin.started: "&aMatch started."
+admin.force-started: "&aMatch force-started with &f{current}&a player(s) &7(match.min-players is {min})&a."
+admin.force-needs-two: "&cA match needs at least &f{min} &cplayers - there is nobody to eliminate otherwise."
+admin.no-players: "&cNobody is queued. Players must &f/maceroulette join&c first."
+admin.too-many-players: "&cToo many players queued (&f{current}&c, maximum &f{max}&c)."
 admin.stopped: "&cMatch stopped and cleaned up."
 admin.reload-ok: "&aConfiguration and messages reloaded."
 admin.setlobby: "&aLobby location set to your position."
@@ -103,7 +108,7 @@ admin.lobby-disabled: "&eLobby generation is disabled (lobby.build: false in con
 admin.setup: "&aSetup complete: arena and lobby generated."
 admin.setup-busy: "&cCannot do that while a match is running."
 admin.no-arena: "&cArena is not built yet - run &f/maceroulette setup&c."
-admin.usage: "&7Usage: &f/maceroulette &7<join|leave|start|stop|reload|setcenter|setlobby|setup|buildarena|resetarena|buildlobby|info>"
+admin.usage: "&7Usage: &f/maceroulette &7<join|leave|start|forcestart|stop|reload|setcenter|setlobby|setup|buildarena|resetarena|buildlobby|info>"
 admin.unknown-subcommand: "&cUnknown subcommand &f{arg}&c."
 
 # --- info ---

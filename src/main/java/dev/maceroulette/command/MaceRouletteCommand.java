@@ -18,8 +18,8 @@ import org.bukkit.entity.Player;
 public final class MaceRouletteCommand implements CommandExecutor, TabCompleter {
 
     private static final List<String> PLAYER_SUBCOMMANDS = List.of("help", "join", "leave", "info");
-    private static final List<String> ADMIN_SUBCOMMANDS = List.of("start", "stop", "reload", "setcenter",
-            "setlobby", "setup", "buildarena", "resetarena", "buildlobby", "removelobby");
+    private static final List<String> ADMIN_SUBCOMMANDS = List.of("start", "forcestart", "stop", "reload",
+            "setcenter", "setlobby", "setup", "buildarena", "resetarena", "buildlobby", "removelobby");
 
     private final MaceRoulettePlugin plugin;
 
@@ -39,6 +39,7 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             case "leave" -> leave(sender);
             case "swap" -> swap(sender);
             case "start" -> start(sender);
+            case "forcestart", "fs" -> forceStart(sender);
             case "stop" -> stop(sender);
             case "reload" -> reload(sender);
             case "setcenter" -> setCenter(sender);
@@ -99,6 +100,23 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
         }
         if (plugin.game().start(sender)) {
             sender.sendMessage(plugin.messages().prefixed("admin.started"));
+        }
+    }
+
+    /**
+     * {@code /maceroulette forcestart} - starts the match with fewer players than
+     * {@code match.min-players} requires. Still needs two players and never exceeds the maximum;
+     * the game itself refuses the start and explains why.
+     */
+    private void forceStart(CommandSender sender) {
+        if (!requireAdmin(sender, "forcestart")) {
+            return;
+        }
+        int queueSizeWhenStarted = plugin.game().queue().size();
+        if (plugin.game().forceStart(sender)) {
+            sender.sendMessage(plugin.messages().prefixed("admin.force-started",
+                    "current", String.valueOf(queueSizeWhenStarted),
+                    "min", String.valueOf(plugin.config().minPlayers)));
         }
     }
 

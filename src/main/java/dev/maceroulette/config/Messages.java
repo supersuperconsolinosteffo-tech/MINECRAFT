@@ -77,11 +77,16 @@ public final class Messages {
         DEFAULTS.put("match.end", "&7Returning to the lobby...");
         DEFAULTS.put("match.cancelled", "&cThe match was cancelled.");
         DEFAULTS.put("match.aborted", "&cThe match ended unexpectedly and was cleaned up.");
+        DEFAULTS.put("match.forced-start", "&eForced start: &f{current} &eplayer(s) &7(the usual minimum is {min})&e.");
         DEFAULTS.put("error.generic", "&cSomething went wrong - see the server console.");
         DEFAULTS.put("error.no-world", "&cWorld &f{world} &cis not loaded.");
         DEFAULTS.put("admin.no-permission", "&cYou do not have permission to do that.");
         DEFAULTS.put("admin.players-not-enough", "&cAt least &f{min} &cplayers are required to start (now: &f{current}&c).");
-        DEFAULTS.put("admin.started", "&aMatch forced to start.");
+        DEFAULTS.put("admin.started", "&aMatch started.");
+        DEFAULTS.put("admin.force-started", "&aMatch force-started with &f{current}&a player(s) &7(match.min-players is {min})&a.");
+        DEFAULTS.put("admin.force-needs-two", "&cA match needs at least &f{min} &cplayers - there is nobody to eliminate otherwise.");
+        DEFAULTS.put("admin.no-players", "&cNobody is queued. Players must &f/maceroulette join&c first.");
+        DEFAULTS.put("admin.too-many-players", "&cToo many players queued (&f{current}&c, maximum &f{max}&c).");
         DEFAULTS.put("admin.stopped", "&cMatch stopped and cleaned up.");
         DEFAULTS.put("admin.reload-ok", "&aConfiguration and messages reloaded.");
         DEFAULTS.put("admin.setlobby", "&aLobby location set to your position.");
@@ -118,7 +123,7 @@ public final class Messages {
         DEFAULTS.put("sign.swap-3", "&7per match.");
         DEFAULTS.put("sign.clone-1", "&7Mirrors follow");
         DEFAULTS.put("sign.clone-2", "&7their player.");
-        DEFAULTS.put("admin.usage", "&7Usage: &f/maceroulette &7<join|leave|start|stop|reload|setcenter|setlobby|setup|buildarena|resetarena|buildlobby|info>");
+        DEFAULTS.put("admin.usage", "&7Usage: &f/maceroulette &7<join|leave|start|forcestart|stop|reload|setcenter|setlobby|setup|buildarena|resetarena|buildlobby|info>");
         DEFAULTS.put("admin.unknown-subcommand", "&cUnknown subcommand &f{arg}&c.");
     }
 

@@ -81,6 +81,15 @@ def main():
         problems.append('message keys used in code but missing from messages.yml: '
                         + ', '.join(missing_messages))
 
+    # the reverse direction: a key shipped in messages.yml that Messages.DEFAULTS does not know is
+    # silently ignored at runtime, so an admin editing it would see no effect
+    defaults = set(re.findall(r'DEFAULTS\.put\("([^"]+)"', read(
+        os.path.join(SRC, 'dev', 'maceroulette', 'config', 'Messages.java'))))
+    unknown_messages = sorted(k for k in messages_yaml if k not in defaults)
+    if unknown_messages:
+        problems.append('message keys in messages.yml that Messages.DEFAULTS does not register '
+                        '(editing them would have no effect): ' + ', '.join(unknown_messages))
+
     # permission nodes
     used_permissions = set()
     for path in jave_files():
@@ -93,6 +102,12 @@ def main():
     if missing_permissions:
         problems.append('permissions used in code but not declared in plugin.yml: '
                         + ', '.join(missing_permissions))
+
+    children = set(re.findall(r'^      (maceroulette\.[a-z.]+):', plugin_yaml, re.MULTILINE))
+    undeclared_children = sorted(c for c in children if c not in declared_permissions)
+    if undeclared_children:
+        problems.append('permission children of maceroulette.admin that are not declared: '
+                        + ', '.join(undeclared_children))
 
     # commands
     declared_commands = set(re.findall(r'^  ([a-z]+):\n    description:', plugin_yaml, re.MULTILINE))

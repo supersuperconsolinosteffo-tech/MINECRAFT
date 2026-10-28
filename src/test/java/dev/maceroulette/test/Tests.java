@@ -10,6 +10,7 @@ import dev.maceroulette.core.GameState;
 import dev.maceroulette.core.MatchSession;
 import dev.maceroulette.core.PlannedBlock;
 import dev.maceroulette.core.SpawnPoint;
+import dev.maceroulette.core.StartPolicy;
 import dev.maceroulette.core.StateMachine;
 import dev.maceroulette.core.Vec2;
 import dev.maceroulette.util.RayCast;
@@ -43,6 +44,7 @@ public final class Tests {
         arenaPlanTests();
         stateMachineTests();
         matchSessionTests();
+        startPolicyTests();
         configTests();
         messageTests();
         swapReflectionTests();
@@ -603,6 +605,54 @@ public final class Tests {
         check("the assassin was always a living participant", assassinAlwaysLiving);
         check("matches terminate in a bounded number of rounds", maxRoundsBounded);
         check("round counter advances (" + maxRoundsSeen + " rounds seen)", maxRoundsSeen > 0);
+    }
+
+    // ------------------------------------------------------------------ start policy
+
+    private static void startPolicyTests() {
+        group("start policy (normal start vs /forcestart)");
+
+        checkEquals("4 queued with min 4 starts", StartPolicy.Decision.START,
+                StartPolicy.evaluate(4, 4, 8, false));
+        checkEquals("6 queued with min 4 starts", StartPolicy.Decision.START,
+                StartPolicy.evaluate(6, 4, 8, false));
+        checkEquals("8 queued with min 4 starts (maximum)", StartPolicy.Decision.START,
+                StartPolicy.evaluate(8, 4, 8, false));
+
+        checkEquals("a normal start refuses 3 queued with min 4", StartPolicy.Decision.BELOW_MINIMUM,
+                StartPolicy.evaluate(3, 4, 8, false));
+        checkEquals("a normal start refuses a single player", StartPolicy.Decision.BELOW_MINIMUM,
+                StartPolicy.evaluate(1, 4, 8, false));
+        checkEquals("a normal start refuses an empty queue", StartPolicy.Decision.NO_PLAYERS,
+                StartPolicy.evaluate(0, 4, 8, false));
+
+        checkEquals("forcestart accepts 3 queued with min 4", StartPolicy.Decision.START,
+                StartPolicy.evaluate(3, 4, 8, true));
+        checkEquals("forcestart accepts exactly 2 players (one assassin, one target)",
+                StartPolicy.Decision.START, StartPolicy.evaluate(2, 4, 8, true));
+        checkEquals("forcestart refuses a single player", StartPolicy.Decision.NEEDS_TWO,
+                StartPolicy.evaluate(1, 4, 8, true));
+        checkEquals("forcestart never starts an empty match", StartPolicy.Decision.NO_PLAYERS,
+                StartPolicy.evaluate(0, 8, 8, true));
+        checkEquals("forcestart still respects the maximum", StartPolicy.Decision.TOO_MANY,
+                StartPolicy.evaluate(9, 4, 8, true));
+        checkEquals("a 9th player beyond a 6 player maximum is refused", StartPolicy.Decision.TOO_MANY,
+                StartPolicy.evaluate(7, 2, 6, true));
+
+        // The absolute floor never gets bypassed, whatever the configured minimum says.
+        boolean floorHolds = true;
+        for (int min = 2; min <= 8; min++) {
+            if (StartPolicy.evaluate(1, min, 8, true) == StartPolicy.Decision.START) {
+                floorHolds = false;
+            }
+        }
+        check("forcestart can never start a 1-player match (min 2..8)", floorHolds);
+
+        checkEquals("a forced start below the minimum is flagged as such",
+                true, StartPolicy.isBelowConfiguredMinimum(2, 4));
+        checkEquals("a full start is not flagged as forced",
+                false, StartPolicy.isBelowConfiguredMinimum(4, 4));
+        checkEquals("the absolute minimum is two players", 2, StartPolicy.ABSOLUTE_MINIMUM);
     }
 
     // ------------------------------------------------------------------ attack raycast

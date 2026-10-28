@@ -53,6 +53,14 @@ public final class UIManager {
         plugin.getServer().getConsoleSender().sendMessage(message);
     }
 
+    /** Sends an already rendered component to every player and the console. */
+    public void broadcastRaw(net.kyori.adventure.text.Component message) {
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            player.sendMessage(message);
+        }
+        plugin.getServer().getConsoleSender().sendMessage(message);
+    }
+
     public void send(Player player, String key, String... placeholders) {
         player.sendMessage(messages.prefixed(key, placeholders));
     }

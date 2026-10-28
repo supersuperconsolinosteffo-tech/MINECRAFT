@@ -17,14 +17,14 @@ Folia is **not** supported: the game relies on the global scheduler (`folia-supp
 
 ## 2. Install
 
-1. Copy `dist/MaceRoulette-1.0.0.jar` into `plugins/`.
+1. Copy `dist/MaceRoulette-1.1.0.jar` into `plugins/`.
 2. Start the server. On first start the plugin writes:
    * `plugins/MaceRoulette/config.yml`
    * `plugins/MaceRoulette/messages.yml`
 3. Watch the console. You should see:
 
    ```text
-   [MaceRoulette] Starting Mace Roulette 1.0.0 (Paper 1.21.1+ / Java 21)
+   [MaceRoulette] Starting Mace Roulette 1.1.0 (Paper 1.21.1+ / Java 21)
    [MaceRoulette] Arena center: world 0.5/100.0/0.5 radius 15.0 (min 5.0)
    [MaceRoulette] Lobby: world 0.5/120.0/40.5 [not generated]
    [MaceRoulette] Clones: packets (fake players) [ready (...)]   <- or "mannequin (...)"
@@ -103,6 +103,7 @@ You can also run the parts separately:
 |---|---|
 | `/maceroulette buildlobby` | generate the lobby plaza only (honours `lobby.build`) |
 | `/maceroulette buildarena` | generate/refresh the arena preview |
+| `/maceroulette forcestart` (`fs`) | start now even below `match.min-players` (minimum 2) |
 | `/maceroulette resetarena` | restore every block the arena changed |
 | `/maceroulette removelobby` | restore every block the lobby changed |
 
@@ -148,12 +149,22 @@ op-only. With LuckPerms:
 
 A node list is in the [README](../README.md#permissions).
 
+### Starting with fewer players
+
+`/maceroulette forcestart` (alias `/mr fs`, permission `maceroulette.admin.forcestart`, implied by
+`maceroulette.admin`) starts the match immediately with whatever is queued, ignoring
+`match.min-players` and skipping a running countdown. It refuses fewer than 2 players and more than
+`match.max-players`, and a refusal leaves the queue untouched so you can add players and retry.
+Players see `Forced start: N player(s) (the usual minimum is M).` before the match banner.
+
 ## 7. First match
 
 1. Four players each run `/maceroulette join` (or right-click the compass in the lobby).
 2. A 30-second countdown starts automatically (`match.auto-start: true`,
-   `match.start-countdown-seconds: 30`). An admin can skip the wait:
-   `/maceroulette start`.
+   `match.start-countdown-seconds: 30`). An admin can skip the wait with
+   `/maceroulette start` (still needs `match.min-players` players), or start a smaller match with
+   `/maceroulette forcestart` — the floor is always 2 players, because a single player has nobody
+   to eliminate.
 3. The arena is built, players are teleported to the spawn ring, one clone appears per player and
    the round banner shows the current radius.
 4. The mace chooses an assassin, flies to them and hands over one Mace + one Wind Charge.
@@ -184,4 +195,4 @@ Every player can use `/swap` once per match to trade places with their own mirro
 | `Clones: mannequin (...)` instead of packets | The server does not expose the expected `net.minecraft.*` classes (a very new/old or heavily remapped build). The game still works; the fallback renders the player's skin on a mannequin. |
 | Sign text is empty | The server's sign API differs (1.20+ Adventure-only signs). Signs are cosmetic; the game does not depend on them. |
 | `/swap` says "You cannot swap right now" | Swaps are only allowed while the round is live (intro, announcement, mace travel, attack). |
-| Match does not start | At least `match.min-players` players must be queued; if `match.auto-start` is `false`, use `/maceroulette start`. |
+| Match does not start | At least `match.min-players` players must be queued; if `match.auto-start` is `false`, use `/maceroulette start`, or `/maceroulette forcestart` to run with 2–3 players. |

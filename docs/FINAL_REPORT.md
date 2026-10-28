@@ -7,14 +7,16 @@ ships its own configuration and message catalogue, generates and restores its ow
 and implements the full round loop: mirrored clones, one assassin per round, a flying mace, exactly
 one attack, shrinking arena, single winner and full cleanup.
 
-* **Deliverable:** `dist/MaceRoulette-1.0.0.jar` — 47 classes, 135,835 bytes, 51 jar entries
-  (47 classes + `plugin.yml`, `config.yml`, `messages.yml`, `META-INF/MANIFEST.MF`),
-  SHA-256 `497c3d08664975aeebf02a5ab422d8079f8bfc30b50ad9cb81152a670b21e907`.
-* **Source:** `src/main/java/dev/maceroulette/` (~5,600 lines), split into 8 packages (see
+* **Deliverable:** `dist/MaceRoulette-1.1.0.jar` — 49 classes, 139,033 bytes, 53 jar entries
+  (49 classes + `plugin.yml`, `config.yml`, `messages.yml`, `META-INF/MANIFEST.MF`),
+  SHA-256 `3626c9ea547e12b6a5c608507fdd0d3048b9bfad5a23c3d2f12c73274c99b72c`.
+  Version 1.1.0 adds the admin `/maceroulette forcestart` command; everything else is 1.0.0.
+* **Source:** `src/main/java/dev/maceroulette/` (~5,700 lines), split into 8 packages (see
   [ARCHITECTURE.md](ARCHITECTURE.md)).
-* **Tests:** **166 headless assertions** (0 failures) **plus 44 live checks on a real Paper
-  1.21.1-128 server** with 4–8 real protocol clients: a 23-check gameplay suite, a 13-check
-  full-match-to-victory run and an 8-check limits/edge-case suite — all passing. Details:
+* **Tests:** **182 headless assertions** (0 failures) **plus 58 live checks on a real Paper
+  1.21.1-128 server** with 2–8 real protocol clients: a 23-check gameplay suite, a 13-check
+  full-match-to-victory run, an 8-check limits/edge-case suite, a 13-check `/forcestart` suite and
+  a 12-check regression run of the whole loop on the shipped jar — all passing. Details:
   [TESTING.md](TESTING.md).
 
 ## 2. Target platform and versions
@@ -56,7 +58,8 @@ fails soft.
 | Single winner | implemented & unit-tested (200 simulated matches) | `MatchSession.winner()` requires exactly one living player |
 | Spectators cannot interfere | implemented | eliminated players → `GameMode.SPECTATOR` above the arena, all their damage cancelled, no mace, no clone |
 | Commands `/maceroulette`, `join`, `leave`, `start`, `stop`, `reload`, `setlobby`, `setcenter`, `info`, `/swap` | implemented | `MaceRouletteCommand`, `SwapCommand`, `plugin.yml` |
-| Permissions for admin | implemented | `maceroulette.admin` + `start/stop/reload/setup` children |
+| Admin-only `forcestart`: start below the minimum, never below 2 | implemented & live-tested (13/13) | `StartPolicy` (pure rules) + `GameManager.forceStart`; refusals `NO_PLAYERS` / `NEEDS_TWO` / `TOO_MANY` keep the queue intact |
+| Permissions for admin | implemented | `maceroulette.admin` + `start/forcestart/stop/reload/setup` children |
 | Full configuration with validation and safe defaults | implemented & unit-tested | `ConfigModel` (50 keys read), 18 validation assertions, invalid values warn + fall back |
 | Modular architecture | implemented | 8 packages, 37 classes; mapping of the requested class names in [ARCHITECTURE.md](ARCHITECTURE.md#requested-class-names--actual-implementation) |
 | No leaks / orphan tasks / entities; survives disconnect and disable; new match without restart | designed & wired | tracked tasks, single cleanup path, `BlockJournal` crash recovery, `GameManager.shutdown()` in `onDisable` |
@@ -111,14 +114,21 @@ fails soft.
 ## 6. Commands and permissions
 
 See [README.md § Commands](../README.md#commands) for the table. Summary: `/maceroulette`
-(aliases `/mr`, `/mace`) with `join`, `leave`, `swap`, `info`, `help`, `start`, `stop`, `reload`,
-`setcenter`, `setlobby`, `setup`, `buildarena`, `resetarena`, `buildlobby`, `removelobby`, plus the
-standalone `/swap`. Permissions: `maceroulette.play` and `maceroulette.swap` (default true),
-`maceroulette.admin` (op) with children `maceroulette.admin.start|stop|reload|setup`.
+(aliases `/mr`, `/mace`) with `join`, `leave`, `swap`, `info`, `help`, `start`, `forcestart`, `stop`,
+`reload`, `setcenter`, `setlobby`, `setup`, `buildarena`, `resetarena`, `buildlobby`,
+`removelobby`, plus the standalone `/swap`. Permissions: `maceroulette.play` and
+`maceroulette.swap` (default true), `maceroulette.admin` (op) with children
+`maceroulette.admin.start|forcestart|stop|reload|setup`.
+
+`/maceroulette forcestart` (`/mr fs`) starts the match immediately regardless of
+`match.min-players`, skipping a running countdown. It is refused with zero queued players, with a
+single player (nobody to eliminate), and above `match.max-players`; a refusal never disturbs the
+queue. The rules live in the pure class `StartPolicy`, which the headless suite covers for every
+combination of queue size, minimum, maximum and `forced`.
 
 ## 7. Configuration
 
-49 config keys (all read and validated by `ConfigModel`), 99 message keys. Full reference:
+49 config keys (all read and validated by `ConfigModel`), 104 message keys. Full reference:
 [CONFIGURATION.md](CONFIGURATION.md). Highlights: `match.*` (players, countdown, auto-start),
 `arena.*` (world, centre, radius, shrink, min radius, spawn inset, floor thickness, rings,
 clear height, protection, 7 materials), `lobby.*` (position, yaw/pitch, build, compass),
@@ -137,7 +147,7 @@ JAVA=/path/to/java21/bin/java ./build.sh
 # outputs
 build/classes/...                  compiled classes
 build/compile.log                  full compiler log (fails the build on "ERROR in")
-dist/MaceRoulette-1.0.0.jar        the plugin
+dist/MaceRoulette-1.1.0.jar        the plugin
 ```
 
 Install: copy the jar into `plugins/`, restart, then `/maceroulette setlobby`,
@@ -149,14 +159,16 @@ Install: copy the jar into `plugins/`, restart, then `/maceroulette setlobby`,
 
 | Check | Command | Result |
 |---|---|---|
-| Compilation | `JAVA=… ./build.sh` | 47 classes compiled, 0 errors |
-| Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 47, class file version: 65, size: 135835 bytes` → `jar verification: OK` |
-| Unit/integration (headless) | `JAVA=… ./tools/run-tests.sh` | `passed: 166   failed: 0` (10 groups, 200 simulated matches) |
-| Code ↔ resources consistency | `python3 tools/consistency_check.py` | 49/49 config leaves read, 99/99 message keys, all permissions declared → `consistency check: OK` |
+| Compilation | `JAVA=… ./build.sh` | 49 classes compiled, 0 errors |
+| Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 49, class file version: 65, size: 139033 bytes` → `jar verification: OK` |
+| Unit/integration (headless) | `JAVA=… ./tools/run-tests.sh` | `passed: 182   failed: 0` (11 groups incl. the start-policy grid, 200 simulated matches) |
+| Code ↔ resources consistency | `python3 tools/consistency_check.py` | 49/49 config leaves read, 104/104 message keys, 8 permissions declared, 8 checks → `consistency check: OK`; each check negative-tested |
 | **Live gameplay suite** (4 clients) | `/tmp/bots/final.js` | **23 / 23 PASS** — match start, mirror maths, assassin draw, 1 mace + 1 wind charge, non-assassin refusal, `/swap` + double-use refusal, mace kill → spectator, **clone hit → failed round, no elimination**, lobby return, cleanup, arena restore, second match |
 | **Live full match** (6 clients) | `/tmp/bots/winrun.js` | **13 / 13 PASS** — 5 eliminations across 5 rounds, single winner, others spectating, everyone back in the lobby, clones gone, immediately re-joinable |
 | **Live limits/edge** (8 clients) | `/tmp/bots/edge.js` | **8 / 8 PASS** — 3-player start refused, 4-player auto-start, 8-player match, one-circle spawn ring, even angles, 8 clones, mid-match disconnect handled, world survives |
 | **Live spawn geometry** | `/tmp/bots/ring.js` | 8 spawns at radius 13.00 (13.00..13.00), angles exactly 0/45/90/…/315° |
+| **Live `/forcestart`** (2–9 clients) | `/tmp/bots/force.js` + `maxforce.js` + `queuekeep.js` | **13 / 13 PASS** — non-op denied, `start` still honours the minimum, 2-player forced match played to a winner, forced start announced + acknowledged, refusals at 0 and 1 player, queue intact after a refusal, full-queue `/mr fs` starts all 8 within 6.0 s during the countdown |
+| **Live regression on the shipped jar** (4 clients) | `/tmp/bots/regress.js` | **12 / 12 PASS** — start, `Q = 2C − P`, assassin, 1 mace + 1 wind charge, `/swap` + double-use refusal, clone hit fails the round, lobby return, clones gone, arena restored (2127 blocks), second match |
 
 Details and the per-group breakdown: [TESTING.md](TESTING.md).
 
@@ -228,7 +240,7 @@ Nothing in this report claims those workloads pass.
   and `ItemFactory` + `PlayerStateManager` respectively, to avoid thin pass-through classes. The
   mapping is documented in [ARCHITECTURE.md](ARCHITECTURE.md#requested-class-names--actual-implementation).
 * **Pure core.** All rules, geometry and configuration live in `core/` without a single Bukkit
-  import, which is what makes 166 assertions runnable without a server.
+  import, which is what makes 182 assertions runnable without a server.
 * **Single resolution, single elimination path.** Duplicate damage events, timeouts racing hits and
   disconnects are the classic minigame bugs; they are structurally prevented rather than patched.
 * **Honest degradation.** Clones, the renderer and every reflective API are optional: the game
@@ -240,7 +252,7 @@ Nothing in this report claims those workloads pass.
 cd /home/user/MINECRAFT
 JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java ./build.sh
 JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java ./tools/run-tests.sh
-python3 tools/verify_jar.py dist/MaceRoulette-1.0.0.jar dev.maceroulette.MaceRoulettePlugin
+python3 tools/verify_jar.py dist/MaceRoulette-1.1.0.jar dev.maceroulette.MaceRoulettePlugin
 python3 tools/consistency_check.py
 ```
 

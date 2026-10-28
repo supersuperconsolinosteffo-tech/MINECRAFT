@@ -43,7 +43,8 @@ public final class MaceRoulettePlugin extends JavaPlugin {
 
     @Override
     public void onEnable() {
-        getLogger().info("Starting Mace Roulette 1.0.0 (Paper 1.21.1+ / Java 21)");
+        getLogger().info("Starting Mace Roulette " + getPluginMeta().getVersion()
+                + " (Paper 1.21.1+ / Java 21)");
 
         saveDefaultConfig();
         messages = new Messages(this);

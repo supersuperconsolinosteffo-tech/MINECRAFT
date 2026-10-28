@@ -10,6 +10,7 @@ dev.maceroulette
 │   ├── GameState               enum with inMatch / swapAllowed / stableArena / combatLocked flags
 │   ├── StateMachine            validated transition table + history + rejection log
 │   ├── MatchSession            who is in, alive, eliminated, disconnected, swap used, assassin
+│   ├── StartPolicy             pure "may this match start?" rules (normal start vs /forcestart)
 │   ├── CircleGeometry          mirror, mirrorYaw, mirrorPitch, inside, clampInside, distance, spawnLayout
 │   ├── ArenaPlan               buildPlatform, shrinkRemoval, rimRing, managedVolume (pure block plans)
 │   ├── Vec2 / BlockPos / SpawnPoint / PlannedBlock / BlockRole
@@ -163,6 +164,7 @@ thin wrappers:
 | Requested | Implemented in |
 |---|---|
 | `RoundManager` | `GameManager` (round phases, assassin selection, mace travel, timeout, shrink, win) |
+| start rules | `StartPolicy` (pure) driven by `GameManager.start` / `GameManager.forceStart` |
 | `PlayerManager` | `PlayerStateManager` (snapshot/restore) + `MatchSession` (participation/alive) + `EliminationManager` (removal path) |
 | `CombatManager` | `MatchListener` (validation/cancellation) + `GameManager.onMaceHit/onCloneHit` + `EliminationManager` |
 | `InventoryManager` | `ItemFactory` (creation, tagging, purge, duplication guard) + `PlayerStateManager` (save/restore) |

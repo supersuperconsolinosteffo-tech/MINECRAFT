@@ -22,19 +22,20 @@ WAITING → COUNTDOWN → STARTING (teleport + arena + clones) → ROUND_INTRO
 | **Hard dependencies** | none (Adventure ships with Paper) |
 | **Folia** | not supported (`folia-supported: false`) |
 | **Players** | 4–8 (default min 4, max 8), each with exactly one clone |
-| **Deliverable** | `dist/MaceRoulette-1.0.0.jar` (47 classes, 135,835 bytes, 38 source files) |
+| **Deliverable** | `dist/MaceRoulette-1.1.0.jar` (49 classes, 139,033 bytes, 39 source files) |
 | **Package** | `dev.maceroulette` |
 
 ## Install
 
-1. Copy `dist/MaceRoulette-1.0.0.jar` into your server's `plugins/` folder.
+1. Copy `dist/MaceRoulette-1.1.0.jar` into your server's `plugins/` folder.
 2. Restart the server (or `/reload confirm` on a test server).
 3. Put yourself where the lobby should be and run `/maceroulette setlobby`, then stand where the
    arena centre should be and run `/maceroulette setcenter`.
 4. Run `/maceroulette setup` — this generates the lobby plaza (floor, pillars, lanterns, four
    instruction signs) and a preview of the arena, and moves the world spawn into the lobby.
 5. Players run `/maceroulette join` (or right-click the lobby compass). With 4 players the
-   countdown starts automatically; an admin can force it with `/maceroulette start`.
+   countdown starts automatically; an admin can force it with `/maceroulette start`, or skip the
+   minimum entirely with `/maceroulette forcestart`.
 
 Full step-by-step instructions, world requirements and troubleshooting:
 **[docs/SETUP.md](docs/SETUP.md)**.
@@ -48,7 +49,8 @@ Full step-by-step instructions, world requirements and troubleshooting:
 | `/maceroulette info` | everyone | state, queue, alive count, round, radius, clone renderer, coordinates |
 | `/maceroulette help` | everyone | usage |
 | `/swap` | players in a match | exchange places with your clone, **once per match** |
-| `/maceroulette start` | admin | force-start immediately |
+| `/maceroulette start` | admin | start now (still needs `match.min-players` players), skipping the countdown |
+| `/maceroulette forcestart` (`fs`) | admin | start now **even below `match.min-players`** — never fewer than 2 |
 | `/maceroulette stop` | admin | abort the match and restore everything |
 | `/maceroulette reload` | admin | reload `config.yml` + `messages.yml` |
 | `/maceroulette setcenter` | admin | arena centre = your block position (floor = the block you stand on) |
@@ -59,7 +61,7 @@ Full step-by-step instructions, world requirements and troubleshooting:
 | `/maceroulette buildlobby` | admin | generate the lobby plaza |
 | `/maceroulette removelobby` | admin | restore every block the lobby touched |
 
-Aliases: `/maceroulette`, `/mr`, `/mace`.
+Aliases: `/maceroulette`, `/mr`, `/mace`; the only sub-command alias is `fs` = `forcestart`.
 
 ### Permissions
 
@@ -69,6 +71,7 @@ Aliases: `/maceroulette`, `/mr`, `/mace`.
 | `maceroulette.swap` | true | use `/swap` |
 | `maceroulette.admin` | op | all admin sub-commands (children below) |
 | `maceroulette.admin.start` | op | `/maceroulette start` |
+| `maceroulette.admin.forcestart` | op | `/maceroulette forcestart` — bypasses `match.min-players` |
 | `maceroulette.admin.stop` | op | `/maceroulette stop` |
 | `maceroulette.admin.reload` | op | `/maceroulette reload` |
 | `maceroulette.admin.setup` | op | `/maceroulette setcenter`, `setlobby`, `setup`, `buildarena`, `resetarena`, `buildlobby`, `removelobby` |
@@ -108,19 +111,19 @@ Full reference: **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)**.
 
 ## Build from source
 
-The compiled plugin is committed at `dist/MaceRoulette-1.0.0.jar`. To rebuild:
+The compiled plugin is committed at `dist/MaceRoulette-1.1.0.jar`. To rebuild:
 
 ```bash
 JAVA=/path/to/java21/bin/java ./build.sh          # compiles src/main/java + packages dist/*.jar
-JAVA=/path/to/java21/bin/java ./tools/run-tests.sh # 166 headless assertions, no server needed
-python3 tools/verify_jar.py                        # jar structure/linkage checks
+JAVA=/path/to/java21/bin/java ./tools/run-tests.sh # 182 headless assertions, no server needed
+python3 tools/verify_jar.py dist/MaceRoulette-1.1.0.jar dev.maceroulette.MaceRoulettePlugin
 python3 tools/consistency_check.py                 # config/messages/permissions cross-check
 ```
 
 The build script uses the Eclipse compiler (`libs/ecj.jar`) with `-source 21 -target 21`, so a full
 JDK is not required — a Java 21 runtime is enough. Packaging is **reproducible**: rebuilding the
 same sources produces a byte-identical jar (SHA-256
-`497c3d08664975aeebf02a5ab422d8079f8bfc30b50ad9cb81152a670b21e907`), so you can verify what you
+`3626c9ea547e12b6a5c608507fdd0d3048b9bfad5a23c3d2f12c73274c99b72c`), so you can verify what you
 downloaded. `libs/*.jar` are compile-time only and are
 **not** shaded into the plugin jar.
 
@@ -128,13 +131,17 @@ downloaded. `libs/*.jar` are compile-time only and are
 
 Run and passing in this repository:
 
-* **166/166 assertions** in `src/test/java/dev/maceroulette/test/Tests.java` — geometry,
+* **182/182 assertions** in `src/test/java/dev/maceroulette/test/Tests.java` — geometry,
   reflection maths, exact-circle 4–8 player spawn layout, swing ray-cast, arena plan, state machine,
-  match rules, config validation, message placeholders, swap integrity and 200 simulated matches.
-* jar verification: 47 classes, all class file major 65 (Java 21), no shaded server/library
+  match rules, start policy (`start` vs `forcestart`), config validation, message placeholders,
+  swap integrity and 200 simulated matches.
+* jar verification: 49 classes, all class file major 65 (Java 21), no shaded server/library
   classes, every internal reference resolvable, `plugin.yml`/`config.yml`/`messages.yml` present.
+  The jar is byte-for-byte reproducible (two builds → identical SHA-256).
 * resource consistency: every config key read by the code exists in `config.yml`, every message
-  key used in code exists in `messages.yml`, every permission exists in `plugin.yml`.
+  key used in code exists in `messages.yml` *and* is registered in `Messages.DEFAULTS`, every
+  permission — including every child of `maceroulette.admin` — exists in `plugin.yml`.
+  All four of those checks were themselves negative-tested (each injected fault was caught).
 
 **Live server run — Paper 1.21.1-128, 4–8 real protocol clients:**
 
@@ -146,6 +153,12 @@ Run and passing in this repository:
   everyone back in the lobby, clones removed, immediately playable again).
 * **8/8** limits/edge checks (3 players refused, 4 auto-start, 8-player maximum, one-circle spawn
   ring measured server-side at radius 13.00 with zero angular deviation, mid-match disconnect).
+* **13/13** `/forcestart` checks on the shipped `1.1.0` jar (non-op denied, plain `start` still
+  refuses 2 players, forced 2-player match played to a winner, forced start announced and
+  acknowledged, refused with 0 and with 1 player and the queue survives the refusal, 5-player
+  normal start unaffected).
+* **2/2** capacity checks (`/mr fs` on a full queue starts all 8 immediately during the countdown;
+  a 9th player is refused).
 
 **Not verified:** the *rendered* visuals were not inspected by a human — the live clients are
 protocol clients, so skins, the mace flight animation, particles, titles, boss bar and sign text

@@ -19,7 +19,7 @@ covered by the headless test suite (18 validation assertions).
 
 | Key | Default | Valid range | Meaning |
 |---|---|---|---|
-| `min-players` | `4` | 2–8 | players required before the countdown starts / a match can be forced |
+| `min-players` | `4` | 2–8 | players required before the countdown starts; `/maceroulette forcestart` is not bound by it |
 | `max-players` | `8` | 2–8 | hard queue cap (raised to `min-players` if lower) |
 | `start-countdown-seconds` | `30` | 3–600 | length of the automatic start countdown |
 | `auto-start` | `true` | boolean | start automatically when the queue reaches `min-players` |

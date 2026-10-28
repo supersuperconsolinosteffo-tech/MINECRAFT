@@ -4,6 +4,7 @@ import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.GameState;
 import dev.maceroulette.core.MatchSession;
+import dev.maceroulette.core.StartPolicy;
 import dev.maceroulette.core.StateMachine;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -218,26 +219,64 @@ public final class GameManager {
 
     // ------------------------------------------------------------------ match lifecycle
 
-    /** Starts the match immediately (admin command). */
+    /** Starts the match immediately (admin command); requires {@code match.min-players}. */
     public boolean start(org.bukkit.command.CommandSender sender) {
+        return start(sender, false);
+    }
+
+    /**
+     * Starts the match even when fewer than {@code match.min-players} are queued
+     * ({@code /maceroulette forcestart}).
+     *
+     * <p>The absolute floor of {@link StartPolicy#ABSOLUTE_MINIMUM} players and the configured
+     * maximum are still enforced - see {@link StartPolicy} for why.</p>
+     */
+    public boolean forceStart(org.bukkit.command.CommandSender sender) {
+        return start(sender, true);
+    }
+
+    private boolean start(org.bukkit.command.CommandSender sender, boolean forced) {
         if (session != null) {
             sender.sendMessage(plugin.ui().messages().prefixed("join.running"));
             return false;
         }
-        if (queue.size() < plugin.config().minPlayers) {
-            sender.sendMessage(plugin.ui().messages().prefixed("admin.players-not-enough",
-                    "min", String.valueOf(plugin.config().minPlayers),
-                    "current", String.valueOf(queue.size())));
+        ConfigModel cfg = plugin.config();
+        StartPolicy.Decision decision = StartPolicy.evaluate(queue.size(), cfg.minPlayers,
+                cfg.maxPlayers, forced);
+        if (decision != StartPolicy.Decision.START) {
+            sender.sendMessage(startRefusal(decision));
             return false;
         }
         if (countdownTask != null) {
             countdownTask.cancel();
             countdownTask = null;
         }
-        return startMatch();
+        // A match started below the configured minimum is announced to everyone so the players
+        // know why the arena opened early.
+        boolean belowMinimum = StartPolicy.isBelowConfiguredMinimum(queue.size(), cfg.minPlayers);
+        return startMatch(forced, belowMinimum);
+    }
+
+    /** Human readable, unprompted reason for a refused start. */
+    private net.kyori.adventure.text.Component startRefusal(StartPolicy.Decision decision) {
+        ConfigModel cfg = plugin.config();
+        return switch (decision) {
+            case NO_PLAYERS -> plugin.ui().messages().prefixed("admin.no-players");
+            case NEEDS_TWO -> plugin.ui().messages().prefixed("admin.force-needs-two",
+                    "min", String.valueOf(StartPolicy.ABSOLUTE_MINIMUM));
+            case TOO_MANY -> plugin.ui().messages().prefixed("admin.too-many-players",
+                    "max", String.valueOf(cfg.maxPlayers), "current", String.valueOf(queue.size()));
+            default -> plugin.ui().messages().prefixed("admin.players-not-enough",
+                    "min", String.valueOf(cfg.minPlayers), "current", String.valueOf(queue.size()));
+        };
     }
 
     private boolean startMatch() {
+        return startMatch(false, false);
+    }
+
+    private boolean startMatch(boolean forced, boolean announceForced) {
+        ConfigModel cfg = plugin.config();
         List<Player> players = new ArrayList<>();
         for (UUID uuid : queue) {
             Player player = Bukkit.getPlayer(uuid);
@@ -245,18 +284,19 @@ public final class GameManager {
                 players.add(player);
             }
         }
-        queue.clear();
-        if (players.size() < plugin.config().minPlayers) {
-            plugin.ui().broadcast("admin.players-not-enough",
-                    "min", String.valueOf(plugin.config().minPlayers),
-                    "current", String.valueOf(players.size()));
+        // Re-check with the players that are actually online. The queue is kept on a refusal so the
+        // admin can simply add players and try again.
+        StartPolicy.Decision decision = StartPolicy.evaluate(players.size(), cfg.minPlayers,
+                cfg.maxPlayers, forced);
+        if (decision != StartPolicy.Decision.START) {
+            plugin.ui().broadcastRaw(startRefusal(decision));
             state.transitionTo(GameState.WAITING);
             return false;
         }
+        queue.clear();
         if (!state.is(GameState.STARTING) && !state.transitionTo(GameState.STARTING)) {
             return false;
         }
-        ConfigModel cfg = plugin.config();
         session = new MatchSession(cfg.maxPlayers, cfg.swapEnabled);
         for (Player player : players) {
             session.join(player.getUniqueId());
@@ -278,6 +318,11 @@ public final class GameManager {
             Location spawn = i < spawns.size() ? spawns.get(i) : plugin.arena().centerLocation();
             player.teleport(spawn);
             player.setFallDistance(0.0f);
+        }
+        if (announceForced) {
+            plugin.ui().broadcast("match.forced-start",
+                    "current", String.valueOf(players.size()),
+                    "min", String.valueOf(cfg.minPlayers));
         }
         plugin.ui().broadcast("match.start", "players", String.valueOf(players.size()));
         plugin.clones().startTicking();
