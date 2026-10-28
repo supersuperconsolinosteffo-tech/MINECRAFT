@@ -16,7 +16,12 @@ This document records **what was actually executed**, with the observed output, 
 | Live test driver | Node scripts in `/tmp/bots` (`final.js`, `winrun.js`, `edge.js`, `ring.js`) + a raw RCON client |
 
 The plugin jar that was tested is the one shipped in `dist/MaceRoulette-1.0.0.jar`
-(SHA-256 `3927c75696f223a2ca2e94f5d0912ccfcb0cdb37a6f172a958e49fabc0a85046`, 135,828 bytes).
+(SHA-256 `497c3d08664975aeebf02a5ab422d8079f8bfc30b50ad9cb81152a670b21e907`, 135,835 bytes).
+
+**Reproducible build:** `tools/package_jar.py` writes every zip entry with a fixed timestamp, so
+rebuilding the same sources produces the *identical* file and the published SHA-256 can be
+verified. Two consecutive `./build.sh` runs produced the same hash; the packaged payload is
+byte-identical to the jar that passed all live suites.
 
 ## 1. Build
 
@@ -153,6 +158,11 @@ Everything below was executed against a real Paper 1.21.1-128 server with the sh
 
 ### 5.4 Extra probes
 
+* **Boss bar**: captured from the real `boss_bar` packet of a connected client during a match. With
+  the shipped text: `MACE ROULETTE - Round 0 - Alive 4 - Next round...`; with the text edited in
+  `messages.yml` and `/mr reload`ed: `EDITED BAR r0 a4 pNext round...`. Placeholders `{round}`,
+  `{alive}` and `{phase}` are substituted, and the bar follows the configured text.
+
 * **Hitbox entities** (mid-round, via NBT): one per player, `Invulnerable: 0b`, `Health: 20.0f`,
   `Marker` absent (i.e. `false`), `BukkitValues {maceroulette:clone_hitbox: <uuid>}`, positioned
   exactly at the mirrored clone.
@@ -189,7 +199,16 @@ here because they are the evidence the live pass was worth it.
    `13.00…13.00` with 0.0000 rad angular deviation.
 4. **`lobby-built.flag` outlived the world folder**, which parked players at y ≈ 46 after a world
    wipe. The lobby build path now verifies the plaza volume instead of trusting the marker alone.
-5. **Damage probes from the RCON console** need `execute as/at` — the console sender has its own
+5. **One message key was shadowed by its own section.** `messages.yml` contained a scalar
+   `bossbar:` next to `bossbar.waiting:`, `bossbar.countdown:` … Bukkit turns dotted keys into
+   sections, so `bossbar` became a section and the loader skipped it: the bar kept using the
+   built-in default and an admin editing that line saw no effect (visible as
+   `Loaded 98 custom message(s) of 99 known keys`). The template was renamed to
+   `bossbar.generic`, and `tools/consistency_check.py` now **fails the build** if any message key is
+   also the parent of another key. After the fix the loader reports `99 of 99`, and a real client
+   renders an edited value verbatim (`EDITED BAR r0 a4 pNext round...`), which also proves the boss
+   bar is delivered to players rather than being a silent no-op.
+6. **Damage probes from the RCON console** need `execute as/at` — the console sender has its own
    origin, so bare selectors fail with *"No entity was found"* even though the entity exists. This is
    a test-harness lesson, recorded so it is not mistaken for a plugin bug again.
 
@@ -197,7 +216,8 @@ here because they are the evidence the live pass was worth it.
 
 * **Human-client visuals.** The live clients are protocol clients: they prove packets, positions,
   rules and state, but nobody looked at the screen. Skin rendering, the mace flight animation,
-  particles, titles, boss bar appearance and sign text were not visually inspected. (The packet
+  particles, titles and sign text were not visually inspected. The boss bar *text* was captured
+  from the real `boss_bar` packet (§5.4); its on-screen styling was not reviewed. (The packet
   path itself is exercised: `/maceroulette info` reports
   `Clones: 4 (packets …, movement=MoveEntity(PosRot+Pos), equipment=true)` and clones move, rotate
   and carry equipment on every client.)

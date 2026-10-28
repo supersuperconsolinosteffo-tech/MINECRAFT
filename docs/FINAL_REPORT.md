@@ -7,9 +7,9 @@ ships its own configuration and message catalogue, generates and restores its ow
 and implements the full round loop: mirrored clones, one assassin per round, a flying mace, exactly
 one attack, shrinking arena, single winner and full cleanup.
 
-* **Deliverable:** `dist/MaceRoulette-1.0.0.jar` — 47 classes, 135,828 bytes, 51 jar entries
+* **Deliverable:** `dist/MaceRoulette-1.0.0.jar` — 47 classes, 135,835 bytes, 51 jar entries
   (47 classes + `plugin.yml`, `config.yml`, `messages.yml`, `META-INF/MANIFEST.MF`),
-  SHA-256 `3927c75696f223a2ca2e94f5d0912ccfcb0cdb37a6f172a958e49fabc0a85046`.
+  SHA-256 `497c3d08664975aeebf02a5ab422d8079f8bfc30b50ad9cb81152a670b21e907`.
 * **Source:** `src/main/java/dev/maceroulette/` (~5,600 lines), split into 8 packages (see
   [ARCHITECTURE.md](ARCHITECTURE.md)).
 * **Tests:** **166 headless assertions** (0 failures) **plus 44 live checks on a real Paper
@@ -150,7 +150,7 @@ Install: copy the jar into `plugins/`, restart, then `/maceroulette setlobby`,
 | Check | Command | Result |
 |---|---|---|
 | Compilation | `JAVA=… ./build.sh` | 47 classes compiled, 0 errors |
-| Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 47, class file version: 65, size: 135828 bytes` → `jar verification: OK` |
+| Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 47, class file version: 65, size: 135835 bytes` → `jar verification: OK` |
 | Unit/integration (headless) | `JAVA=… ./tools/run-tests.sh` | `passed: 166   failed: 0` (10 groups, 200 simulated matches) |
 | Code ↔ resources consistency | `python3 tools/consistency_check.py` | 49/49 config leaves read, 99/99 message keys, all permissions declared → `consistency check: OK` |
 | **Live gameplay suite** (4 clients) | `/tmp/bots/final.js` | **23 / 23 PASS** — match start, mirror maths, assassin draw, 1 mace + 1 wind charge, non-assassin refusal, `/swap` + double-use refusal, mace kill → spectator, **clone hit → failed round, no elimination**, lobby return, cleanup, arena restore, second match |
@@ -210,11 +210,14 @@ Nothing in this report claims those workloads pass.
    governs damage from players outside the match.
 10. **No statistics, economy or persistent leaderboard.** Nothing outside the match state is saved
     (deliberately: no database, no external services).
-11. **Packet clones and the tab list.** The fake profile is announced with `listed = false`, so it
+11. **Boss bar text is delivered, not eyeballed.** The bar is captured from the real `boss_bar`
+    packet a client receives (default and customised text, placeholders substituted); its visual
+    styling on screen was not reviewed.
+12. **Packet clones and the tab list.** The fake profile is announced with `listed = false`, so it
     should not appear in the tab list; this has not been visually confirmed on a live client.
-12. **Scoreboard config key removed.** An earlier draft exposed `ui.scoreboard`; the feature was not
+13. **Scoreboard config key removed.** An earlier draft exposed `ui.scoreboard`; the feature was not
     implemented, so the key and its model field were deleted rather than advertising a no-op.
-13. **`/reload` is not recommended.** The plugin cleans up in `onDisable`, so a full restart or
+14. **`/reload` is not recommended.** The plugin cleans up in `onDisable`, so a full restart or
     `/reload confirm` is safe, but Bukkit reloads of any plugin are inherently risky.
 
 ## 11. Design decisions worth recording

@@ -757,7 +757,7 @@ public final class GameManager {
                     }).orElse("?"));
             default -> plugin.ui().messages().text("bossbar.transition");
         };
-        return plugin.ui().messages().text("bossbar", "round", round, "alive", alive, "phase", phase);
+        return plugin.ui().messages().text("bossbar.generic", "round", round, "alive", alive, "phase", phase);
     }
 
     private void cancelAttackTask() {

@@ -96,7 +96,7 @@ public final class Messages {
         DEFAULTS.put("info.header", "&8&m-----&r &b&lMACE ROULETTE &8&m-----");
         DEFAULTS.put("info.lines", "&7State: &f{state}|&7Queue: &f{queue}|&7Alive: &f{alive}|&7Round: &f{round}|&7Arena radius: &f{radius}|&7Clones: &f{clones}|&7Center: &f{x}, {y}, {z} ({world})|&7Lobby: &f{lx}, {ly}, {lz} ({lworld})");
         DEFAULTS.put("info.footer", "&8&m---------------------------");
-        DEFAULTS.put("bossbar", "&b&lMACE ROULETTE &8- &7Round &f{round} &8- &7Alive &f{alive} &8- &7{phase}");
+        DEFAULTS.put("bossbar.generic", "&b&lMACE ROULETTE &8- &7Round &f{round} &8- &7Alive &f{alive} &8- &7{phase}");
         DEFAULTS.put("bossbar.waiting", "Waiting for players ({current}/{min})");
         DEFAULTS.put("bossbar.countdown", "Starting in {seconds}s");
         DEFAULTS.put("bossbar.attack", "{player} holds the Mace");

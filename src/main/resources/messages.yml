@@ -112,7 +112,7 @@ info.lines: "&7State: &f{state}|&7Queue: &f{queue}|&7Alive: &f{alive}|&7Round: &
 info.footer: "&8&m---------------------------"
 
 # --- bossbar ---
-bossbar: "&b&lMACE ROULETTE &8- &7Round &f{round} &8- &7Alive &f{alive} &8- &7{phase}"
+bossbar.generic: "&b&lMACE ROULETTE &8- &7Round &f{round} &8- &7Alive &f{alive} &8- &7{phase}"
 bossbar.waiting: "Waiting for players ({current}/{min})"
 bossbar.countdown: "Starting in {seconds}s"
 bossbar.attack: "{player} holds the Mace"

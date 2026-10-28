@@ -100,6 +100,13 @@ def main():
         if command not in declared_commands:
             problems.append('command /%s is not declared in plugin.yml' % command)
 
+    # a message key that is also the parent of another key would be turned into a YAML section by
+    # Bukkit, so its value could never be read back (the loader silently keeps the built-in default)
+    shadowed = sorted(k for k in messages_yaml if any(o.startswith(k + '.') for o in messages_yaml))
+    if shadowed:
+        problems.append('message keys that are also section parents (never readable): '
+                        + ', '.join(shadowed))
+
     print('config keys: %d used / %d declared' % (len(used_config), len(config_yaml)))
     print('message keys: %d used / %d declared' % (len(used_messages), len(messages_yaml)))
     print('permissions: %d used / %d declared' % (len(used_permissions), len(declared_permissions)))

@@ -22,7 +22,7 @@ WAITING → COUNTDOWN → STARTING (teleport + arena + clones) → ROUND_INTRO
 | **Hard dependencies** | none (Adventure ships with Paper) |
 | **Folia** | not supported (`folia-supported: false`) |
 | **Players** | 4–8 (default min 4, max 8), each with exactly one clone |
-| **Deliverable** | `dist/MaceRoulette-1.0.0.jar` (47 classes, 135,828 bytes, 38 source files) |
+| **Deliverable** | `dist/MaceRoulette-1.0.0.jar` (47 classes, 135,835 bytes, 38 source files) |
 | **Package** | `dev.maceroulette` |
 
 ## Install
@@ -118,7 +118,10 @@ python3 tools/consistency_check.py                 # config/messages/permissions
 ```
 
 The build script uses the Eclipse compiler (`libs/ecj.jar`) with `-source 21 -target 21`, so a full
-JDK is not required — a Java 21 runtime is enough. `libs/*.jar` are compile-time only and are
+JDK is not required — a Java 21 runtime is enough. Packaging is **reproducible**: rebuilding the
+same sources produces a byte-identical jar (SHA-256
+`497c3d08664975aeebf02a5ab422d8079f8bfc30b50ad9cb81152a670b21e907`), so you can verify what you
+downloaded. `libs/*.jar` are compile-time only and are
 **not** shaded into the plugin jar.
 
 ## Verification status
