@@ -13,6 +13,7 @@ dev.maceroulette
 │   ├── StartPolicy             pure "may this match start?" rules (normal start vs /forcestart)
 │   ├── CombatRules             pure "is this damage a legitimate mace smash?" rules
 │   ├── CircleGeometry          mirror, mirrorYaw, mirrorPitch, inside, clampInside, distance, spawnLayout
+│   ├── ClonePose               pure crouch decision (flag byte + Pose name) shared with the tests
 │   ├── ArenaPlan               buildPlatform, shrinkRemoval, rimRing, managedVolume (pure block plans)
 │   ├── Vec2 / BlockPos / SpawnPoint / PlannedBlock / BlockRole
 │   ├── ConfigModel             validated, immutable configuration + defaults
@@ -20,7 +21,7 @@ dev.maceroulette
 ├── config/
 │   ├── ConfigManager           saveDefaultConfig + reloadConfig + validation warnings
 │   ├── BukkitConfigSource      ConfigSource backed by Bukkit's FileConfiguration
-│   └── Messages                99 configurable strings + legacy colour conversion
+│   └── Messages                109 configurable strings + legacy colour conversion
 ├── ui/UIManager                chat, action bar, titles, boss bar, sounds, particles, swap indicator
 ├── game/
 │   ├── GameManager             match orchestration + state machine driving + task bookkeeping
@@ -28,15 +29,15 @@ dev.maceroulette
 │   ├── LobbyManager            generates/removes the lobby plaza and instruction signs
 │   ├── BlockJournal            remembers and restores every block the plugin changed
 │   ├── PlayerStateManager      captures/restores inventory, XP, effects, gamemode, position
-│   ├── ItemFactory             tagged mace / wind charge / join compass, purge and duplication guard
+│   ├── ItemFactory             tagged mace / wind charge / swap item / join compass, purge + duplication guard
 │   ├── CloneManager            one clone per player, Q = 2C − P every tick, hitboxes
-│   │   └── clone/CloneRenderer + PacketCloneRenderer + MannequinCloneRenderer + Reflect
+│   │   └── clone/CloneRenderer + PacketCloneRenderer + MannequinCloneRenderer + Reflect + ClonePose
 │   ├── MaceManager             centre ItemDisplay, flight animation, cleanup
-│   ├── SwapManager             one-per-match swap with instant clone re-sync
+│   ├── SwapManager             one-per-match swap with instant clone re-sync (item and /swap share it)
 │   ├── EliminationManager      the single elimination path (mace, void, disconnect, quit)
 │   └── RoundOutcome            HIT_REAL_PLAYER, HIT_CLONE, TIMEOUT, ASSASSIN_LEFT, MATCH_DECIDED, ...
 ├── listener/
-│   ├── MatchListener           combat validation, item protection, world protection, respawn
+│   ├── MatchListener           combat validation, swap-item use, item protection, world protection, respawn
 │   └── ConnectionListener      join/quit handling
 ├── command/
 │   ├── MaceRouletteCommand     /maceroulette (+ aliases /mr, /mace) and tab completion
@@ -91,7 +92,9 @@ Mapping to the requested phase list:
    only. `onDeath` never eliminates (it revives); falling below the void threshold removes only the
    player who fell (an arena rule, not a damage rule).
 1. `GameManager.deliverItems` puts the tagged mace in slot 0 and the wind charge in slot 1 and
-   starts the attack timeout task.
+   starts the attack timeout task; `GameManager.syncSwapItems()` keeps the tagged `CLONE SWAP` item
+   in slot 8 of every living player who still owns their swap (dropped on use, elimination, leave and
+   at match end). The item and `/swap` both call `SwapManager.requestSwap`.
 2. Two independent, complementary detectors decide what the mace hit:
    * `MatchListener.onSwing` (`PlayerAnimationEvent`, `MONITOR`) ray-casts the swing
      (`RayCast`, 3.2-block reach, 0.6 × 1.8 body) against the **live clone positions** published by
@@ -121,6 +124,40 @@ radius 13.00..13.00, angular deviation 0.0000 rad). Because `Q = 2C − P` mirro
 centred circle onto the same circle, a clone may stand on the spot where another player spawned;
 clone hitboxes are non-collidable, so this is visual only and is exactly what the reflection rule
 implies.
+
+### Clone pose (crouch mirroring)
+
+```
+owner.isSneaking()  ->  ClonePose.flagByte()  ->  0x02 (sneaking) | 0x00
+                        ClonePose.poseName()  ->  CROUCHING (5)   | STANDING (0)
+                                     |
+                    PacketCloneRenderer.syncPose(clone, owner)
+                                     |
+                     one ClientboundSetEntityDataPacket, sent only when the state *changes*
+```
+
+The values are the ones a vanilla client uses for its own player: entity data key `0`
+(`DATA_SHARED_FLAGS_ID`, byte, bit `0x02`) and key `6` (`DATA_POSE`, pose id). The clone is a
+client-side fake entity, so the pose cannot influence hitboxes, collision, damage or the owner's
+state — there is no server entity to affect. Clone hit detection is untouched: `onSwing` ray-casts
+the published clone *position* (`0.6 × 1.8`), not the pose.
+
+Version note (this is the part that differs between Paper builds): `Entity.DATA_SHARED_FLAGS_ID` and
+`Entity.DATA_POSE` are `protected static final`, so they are reached with a declared-field walk
+(`Reflect.staticFieldAny`), and `SynchedEntityData$DataValue` is built from the constructor's *own*
+parameter types — `(int id, EntityDataSerializer, T)` on 1.21.1, `(EntityDataAccessor, …)` on newer
+builds. If no shape matches, crouch mirroring is disabled once with a warning and everything else
+keeps working ("honest degradation", below).
+
+### Movement packets
+
+A fake player has no server entity, so on 1.21.x it can only be moved with *relative* move packets
+(deltas in 1/4096 of a block). The renderer keeps a reference position and advances it with every
+packet it sends; a jump larger than one packet can express (8 blocks) re-spawns the entity instead.
+Leaving the reference at the spawn position makes every packet carry the total offset since the
+spawn, and because the client *adds* each delta the rendered clone runs away from the mirror as soon
+as its owner moves — this happened, and `fix_polish.js` now walks a player and asserts that the
+rendered clone stays on `Q = 2C − P`.
 
 ## Safety mechanisms
 

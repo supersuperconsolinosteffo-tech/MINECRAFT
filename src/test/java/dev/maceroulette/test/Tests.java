@@ -5,6 +5,7 @@ import dev.maceroulette.core.ArenaPlan;
 import dev.maceroulette.core.BlockPos;
 import dev.maceroulette.core.CircleGeometry;
 import dev.maceroulette.core.CombatRules;
+import dev.maceroulette.core.ClonePose;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.ConfigSource;
 import dev.maceroulette.core.GameState;
@@ -50,6 +51,7 @@ public final class Tests {
         configTests();
         messageTests();
         swapReflectionTests();
+        clonePoseTests();
         rayCastTests();
         fullMatchSimulation();
 
@@ -569,6 +571,22 @@ public final class Tests {
         checkEquals("unknown renderer falls back to auto", "auto", broken.cloneRenderer);
         check("materials are case-normalised", broken.matPrimary.equals("NOT_A_BLOCK"));
 
+        checkEquals("the swap item defaults to an item with no vanilla right-click use",
+                "ECHO_SHARD", defaults.swapItemMaterial);
+        values.clear();
+        values.put("swap.item-material", " ender_eye ");
+        warnings.clear();
+        ConfigModel named = ConfigModel.load(new MapSource(values), warnings);
+        checkEquals("the swap item material is trimmed and upper-cased", "ENDER_EYE",
+                named.swapItemMaterial);
+        check("a valid swap item material produces no warning", warnings.isEmpty());
+        values.put("swap.item-material", "not a material!");
+        warnings.clear();
+        ConfigModel junk = ConfigModel.load(new MapSource(values), warnings);
+        checkEquals("junk in swap.item-material falls back to the default", "ECHO_SHARD",
+                junk.swapItemMaterial);
+        check("junk in swap.item-material produces a warning", warnings.size() == 1);
+
         ConfigModel radius = ConfigModel.load(new MapSource(new HashMap<>()), new ArrayList<>());
         checkNear("round 1 radius", 15.0, radius.radiusForRound(1), 1e-9);
         checkNear("round 3 radius", 13.0, radius.radiusForRound(3), 1e-9);
@@ -638,6 +656,39 @@ public final class Tests {
     }
 
     // ------------------------------------------------------------------ swap reflection
+
+    // ------------------------------------------------------------------ clone crouch mirroring
+
+    private static void clonePoseTests() {
+        group("clone crouch pose (visual only)");
+
+        checkEquals("a standing clone sends no flag bits", (byte) 0, ClonePose.sharedFlags(false));
+        checkEquals("a crouching clone sets exactly the sneak bit", (byte) 0x02,
+                ClonePose.sharedFlags(true));
+        check("the sneak bit is read back", ClonePose.isSneaking(ClonePose.sharedFlags(true)));
+        check("standing is not sneaking", !ClonePose.isSneaking(ClonePose.sharedFlags(false)));
+        checkEquals("standing maps to the STANDING pose", "STANDING", ClonePose.pose(false));
+        checkEquals("crouching maps to the CROUCHING pose", "CROUCHING", ClonePose.pose(true));
+
+        boolean clean = true;
+        for (boolean sneaking : new boolean[]{false, true}) {
+            byte flags = ClonePose.sharedFlags(sneaking);
+            // Only the sneak bit may ever be touched: no fire (0x01), sprinting (0x04),
+            // swimming (0x08), invisible (0x10), glowing (0x20) or elytra (0x40).
+            clean &= (flags & ~ClonePose.FLAG_SNEAKING) == 0;
+        }
+        check("crouching never sets any other entity flag", clean);
+
+        // Rapid toggling must be idempotent: the value depends only on the current state, so a
+        // renderer that compares against the last sent value can never fall out of sync.
+        boolean stable = true;
+        for (int i = 0; i < 100; i++) {
+            boolean sneaking = i % 2 == 0;
+            stable &= ClonePose.sharedFlags(sneaking) == (sneaking ? (byte) 0x02 : (byte) 0);
+            stable &= ClonePose.pose(sneaking).equals(sneaking ? "CROUCHING" : "STANDING");
+        }
+        check("100 rapid toggles always produce the matching pose", stable);
+    }
 
     private static void swapReflectionTests() {
         group("swap keeps the reflection intact");

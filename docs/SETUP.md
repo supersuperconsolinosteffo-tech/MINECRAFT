@@ -17,14 +17,14 @@ Folia is **not** supported: the game relies on the global scheduler (`folia-supp
 
 ## 2. Install
 
-1. Copy `dist/MaceRoulette-1.2.0.jar` into `plugins/`.
+1. Copy `dist/MaceRoulette-1.2.1.jar` into `plugins/`.
 2. Start the server. On first start the plugin writes:
    * `plugins/MaceRoulette/config.yml`
    * `plugins/MaceRoulette/messages.yml`
 3. Watch the console. You should see:
 
    ```text
-   [MaceRoulette] Starting Mace Roulette 1.2.0 (Paper 1.21.1+ / Java 21)
+   [MaceRoulette] Starting Mace Roulette 1.2.1 (Paper 1.21.1+ / Java 21)
    [MaceRoulette] Arena center: world 0.5/100.0/0.5 radius 15.0 (min 5.0)
    [MaceRoulette] Lobby: world 0.5/120.0/40.5 [not generated]
    [MaceRoulette] Clones: packets (fake players) [ready (...)]   <- or "mannequin (...)"
@@ -173,7 +173,10 @@ Players see `Forced start: N player(s) (the usual minimum is M).` before the mat
 6. The arena shrinks by one block per round. Last player standing wins, sees the victory screen and
    everyone returns to the lobby with their pre-match inventory, XP, effects and game mode restored.
 
-Every player can use `/swap` once per match to trade places with their own mirror image.
+Every player receives one **`CLONE SWAP`** item (hotbar slot 8) when the ability becomes
+available and can right-click it **once per match** to trade places with their own mirror image; it
+is taken away when used, on elimination, on disconnect and at match end. `/swap` does the same thing
+and obeys the same one-use rule. Clones also mirror crouching.
 
 ## 8. Stop, reset and uninstall
 
@@ -195,4 +198,5 @@ Every player can use `/swap` once per match to trade places with their own mirro
 | `Clones: mannequin (...)` instead of packets | The server does not expose the expected `net.minecraft.*` classes (a very new/old or heavily remapped build). The game still works; the fallback renders the player's skin on a mannequin. |
 | Sign text is empty | The server's sign API differs (1.20+ Adventure-only signs). Signs are cosmetic; the game does not depend on them. |
 | `/swap` says "You cannot swap right now" | Swaps are only allowed while the round is live (intro, announcement, mace travel, attack). |
+| The swap item is missing from the hotbar | It is granted only while the swap is allowed and only to living players who have not used it; it is removed on use, elimination, disconnect and at match end. |
 | Match does not start | At least `match.min-players` players must be queued; if `match.auto-start` is `false`, use `/maceroulette start`, or `/maceroulette forcestart` to run with 2–3 players. |

@@ -335,6 +335,7 @@ public final class GameManager {
             player.teleport(spawn);
             player.setFallDistance(0.0f);
         }
+        syncSwapItems();
         if (announceForced) {
             plugin.ui().broadcast("match.forced-start",
                     "current", String.valueOf(players.size()),
@@ -375,6 +376,7 @@ public final class GameManager {
             plugin.ui().sound(player, Sound.BLOCK_BEACON_ACTIVATE, 0.7f, 1.3f);
             plugin.ui().swapIndicator(player, session.hasUsedSwap(uuid));
         }
+        syncSwapItems();
         updateBossBar();
         long delay = firstRound ? 50L : 40L;
         later(delay, this::announceAssassin);
@@ -451,6 +453,9 @@ public final class GameManager {
         plugin.ui().sound(assassin, Sound.ITEM_TRIDENT_RETURN, 1.0f, 1.2f);
         plugin.ui().particles(assassin.getLocation(), Particle.ENCHANT, 25, 0.5, 0.8, 0.5, 0.1);
         plugin.ui().swapIndicator(assassin, session.hasUsedSwap(assassin.getUniqueId()));
+        if (!session.hasUsedSwap(assassin.getUniqueId())) {
+            plugin.items().ensureSwapItem(assassin);
+        }
         updateBossBar();
 
         long timeout = (long) Math.round(plugin.config().attackSeconds * 20.0);
@@ -673,6 +678,32 @@ public final class GameManager {
             cleaningUp = false;
         }
         tryStartCountdown();
+    }
+
+    /**
+     * Hands the swap item to exactly the players who still own their swap, and takes it away from
+     * everybody else.
+     *
+     * <p>Called when the match starts, at the start of every round (the previous round's cleanup
+     * purges every game item) and after the assassin's items are delivered. It is idempotent, so a
+     * player who already carries the item keeps the same stack.</p>
+     */
+    private void syncSwapItems() {
+        if (session == null) {
+            plugin.items().purgeAll();
+            return;
+        }
+        for (UUID uuid : session.livingPlayers()) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player == null) {
+                continue;
+            }
+            if (!plugin.config().swapEnabled || session.hasUsedSwap(uuid)) {
+                plugin.items().removeSwapItem(player);
+            } else {
+                plugin.items().ensureSwapItem(player);
+            }
+        }
     }
 
     private void purgeParticipants() {

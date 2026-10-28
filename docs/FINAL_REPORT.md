@@ -7,19 +7,22 @@ ships its own configuration and message catalogue, generates and restores its ow
 and implements the full round loop: mirrored clones, one assassin per round, a flying mace, exactly
 one attack, shrinking arena, single winner and full cleanup.
 
-* **Deliverable:** `dist/MaceRoulette-1.2.0.jar` — 53 classes, 147,722 bytes,
-  SHA-256 `a0486341fbe1277e4911498bb37043b5288bc02281376bc6551785b31678b44c`.
-  Version 1.1.0 added the admin `/maceroulette forcestart` command; **1.2.0 fixes the wind charge**
-  (it could not be thrown at all), **restricts eliminations to genuine mace smashes** and reworks the
-  clone skin-profile copy — see [CHANGELOG.md](../CHANGELOG.md).
+* **Deliverable:** `dist/MaceRoulette-1.2.1.jar` — 54 classes, 153,109 bytes,
+  SHA-256 `88b3dc6e448117a786b74fa9bba7aa016627b62bfce96069571be4fa8f1a83b4`.
+  Version 1.1.0 added the admin `/maceroulette forcestart` command; **1.2.0** fixed the wind charge
+  (it could not be thrown at all), restricted eliminations to genuine mace smashes and reworked the
+  clone skin-profile copy; **1.2.1** is the polish release — **clones now mirror crouching** and the
+  `/swap` ability is a **real right-click item** with a strict one-use-per-match lifecycle. See
+  [CHANGELOG.md](../CHANGELOG.md).
 * **Source:** `src/main/java/dev/maceroulette/` (~5,700 lines), split into 8 packages (see
   [ARCHITECTURE.md](ARCHITECTURE.md)).
-* **Tests:** **209 headless assertions** (0 failures) **plus** the live suites on a real Paper
-  1.21.1-128 server with 2–8 real protocol clients: the 1.0.0/1.1.0 runs (gameplay, full match to
-  victory, limits/edge cases, `/forcestart`, regression) and **73 checks re-run on the shipped
-  1.2.0 jar** (wind charge 13, smash-only elimination 14 in **three separate server JVMs**, two
-  consecutive matches 13, collateral-regression preservation 19, death vectors 7, bystander/blast 7,
-  skin plumbing 7) — 108 checks, all passing. Details: [TESTING.md](TESTING.md).
+* **Tests:** **222 headless assertions** (0 failures) **plus** live suites on a real Paper
+  1.21.1-128 server with 2–8 real protocol clients: the 1.0.0/1.1.0 gameplay runs, the 1.2.0
+  fix suites (wind charge, smash-only elimination in **three separate server JVMs**, consecutive
+  matches, preservation, death vectors, blast, skin plumbing — 108 checks), and the **1.2.1
+  release run: 115/115** across nine suites on the shipped jar, including the new
+  `fix_polish.js` (crouch mirroring + swap item, 26 checks) and `fix_swap_lifecycle.js` (item
+  lifecycle, disconnect, duplication, 9 checks). Details: [TESTING.md](TESTING.md).
 
 ## 2. Target platform and versions
 
@@ -50,7 +53,10 @@ fails soft.
 | Real-time mirrored clones `Q = 2C − P` every tick (not spawn-only, not offset) | implemented | `CloneManager.tick()` on a 1-tick timer by default; `CircleGeometry.mirror` |
 | Y follows the player, `mirroredYaw = normalize(yaw + 180)`, pitch handling | implemented & unit-tested | `CloneManager.mirrorLocation`, `CircleGeometry.mirrorYaw/mirrorPitch` |
 | Actual player skin via fake player/packet rendering (not an armour stand with a head) | implemented & live-exercised (packets), visuals not eyeballed | `PacketCloneRenderer`: `ClientboundPlayerInfoUpdatePacket` (profile copies the real skin properties) + `ClientboundAddEntityPacket`; `/maceroulette info` reports the active path |
-| Animation sync | **partial** (position, yaw, pitch, held item/armour) | arm-swing/walk animation packets are *not* mirrored; documented limitation |
+| Animation sync | **partial** (position, yaw, pitch, held item/armour, **crouch**) | arm-swing/walk animation packets are *not* mirrored; the crouch pose **is** mirrored (1.2.1) as synched-entity-data, which is how vanilla renders a sneaking player |
+| Clone mirrors the owner's crouch, visual only, no gameplay effect | implemented & live-verified at packet level (1.2.1) | `ClonePose` + `PacketCloneRenderer.syncPose`: one `ClientboundSetEntityDataPacket` (shared flags `0x02`, `Pose.CROUCHING`) when the owner's sneak state changes; fake entity, so no hitbox/collision/damage involvement |
+| `/swap` replaced by a dedicated one-use item (right-click), identical logic, no second system | implemented & live-verified (1.2.1) | `ItemFactory.swapItem` (`CLONE SWAP`, `swap.item-material`, hotbar slot 8) → `MatchListener.onInteract` → the **same** `SwapManager.requestSwap` used by `/swap`; item removed on use |
+| Swap item lifecycle: no drop, no pickup, no duplicate, removed on elimination/leave/match end, never in the lobby | implemented & live-verified (1.2.1) | tagged PDC item + `isGameItem` guards, `syncSwapItems()` grants/revokes on every state change, `PlayerDropItemEvent`/`EntityPickupItemEvent`/`InventoryClickEvent` guards |
 | `/swap` once per match per player, survives rounds and disconnects, teleports to Q, clone stays correct, effect, ActionBar READY/USED, clear double-use feedback | implemented & unit-tested (rules) | `SwapManager`, `MatchSession.useSwap`, `UIManager.swapIndicator` |
 | Centre decorative mace (ItemDisplay) flying to the chosen player with animation/particles/sounds | implemented & live-observed (display present in ROUND_INTRO/ASSASSIN_ANNOUNCE/MACE_TRAVEL, gone in ATTACK) | `MaceManager.animateTo` |
 | Exactly 1 Mace + 1 Wind Charge per round | implemented | `GameManager.deliverItems` + `ItemFactory` (tagged items, purge before giving) |
@@ -103,6 +109,21 @@ fails soft.
   ray-casting the swing (`PlayerAnimationEvent` + `RayCast`) against the published clone positions.
   The public-API fallback renders a player-head mannequin, which *is* a real armour stand and
   therefore its own hitbox.
+* **Crouch mirroring (1.2.1)**: the clone is a packet entity, so its pose is synched-entity-data, not
+  an animation. `ClonePose` decides the two values once (`flags` = `0x02` while sneaking, else `0x00`;
+  `pose` = `Pose.CROUCHING` (5) / `Pose.STANDING` (0)) and the renderer sends a single
+  `ClientboundSetEntityDataPacket` only when the owner's sneak state *changes*, so rapid toggling costs
+  one packet per transition and idle players cost nothing. Because the clone does not exist
+  server-side, the crouch can never affect hitboxes, collision, damage or player state — and clone hit
+  detection is unchanged (the ray-cast still uses the published clone position, not the pose).
+* **Swap item (1.2.1)**: the ability is handed out as a real item (`CLONE SWAP`, default
+  `ECHO_SHARD`, configurable material, lore explaining the right-click, hotbar slot 8). Right-clicking
+  it calls `SwapManager.requestSwap` — the *same* method `/swap` calls — so the one-use-per-match flag,
+  the teleport, the clone update and the item removal all live in one place. There is no second swap
+  system: `/swap` (kept for admins/debug and for users of older docs) is refused with the identical
+  message once the item has been consumed. The item is tagged in its persistent data container, so a
+  plain `ECHO_SHARD` in someone's inventory is never mistaken for it, and it is revoked on
+  elimination, leave, disconnect and match end.
 * **Assassin draw**: uniform over living, connected participants (`selectAssassin`), optionally
   excluding the previous round's assassin (`match.allow-repeat-assassin`).
 * **Round resolution**: exactly one code path (`GameManager.resolveRound`) guarded by a boolean and
@@ -141,7 +162,8 @@ fails soft.
 ## 6. Commands and permissions
 
 See [README.md § Commands](../README.md#commands) for the table. Summary: `/maceroulette`
-(aliases `/mr`, `/mace`) with `join`, `leave`, `swap`, `info`, `help`, `start`, `forcestart`, `stop`,
+(aliases `/mr`, `/mace`) with `join`, `leave`, `swap` (same one-use rule as the swap *item*), `info`,
+`help`, `start`, `forcestart`, `stop`,
 `reload`, `setcenter`, `setlobby`, `setup`, `buildarena`, `resetarena`, `buildlobby`,
 `removelobby`, plus the standalone `/swap`. Permissions: `maceroulette.play` and
 `maceroulette.swap` (default true), `maceroulette.admin` (op) with children
@@ -186,10 +208,10 @@ Install: copy the jar into `plugins/`, restart, then `/maceroulette setlobby`,
 
 | Check | Command | Result |
 |---|---|---|
-| Compilation | `JAVA=… ./build.sh` | 53 classes compiled, 0 errors |
-| Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 53, class file version: 65, size: 147722 bytes` → `jar verification: OK` |
-| Unit/integration (headless) | `JAVA=… ./tools/run-tests.sh` | `passed: 209   failed: 0` (12 groups incl. the start-policy grid, combat rules, 200 simulated matches) |
-| Code ↔ resources consistency | `python3 tools/consistency_check.py` | 49/49 config leaves read, 106/106 message keys, 8 permissions declared, 8 checks → `consistency check: OK`; each check negative-tested |
+| Compilation | `JAVA=… ./build.sh` | 54 classes compiled, 0 errors |
+| Jar structure/linkage | `python3 tools/verify_jar.py dist/…jar dev.maceroulette.MaceRoulettePlugin` | `classes: 54, class file version: 65, size: 153078 bytes` → `jar verification: OK` |
+| Unit/integration (headless) | `JAVA=… ./tools/run-tests.sh` | `passed: 222   failed: 0` (13 groups incl. the start-policy grid, combat rules, clone crouch pose, 200 simulated matches) |
+| Code ↔ resources consistency | `python3 tools/consistency_check.py` | 50/50 config leaves read, 109/109 message keys, 8 permissions declared, 8 checks → `consistency check: OK`; each check negative-tested |
 | **Live gameplay suite** (4 clients) | `/tmp/bots/final.js` | **23 / 23 PASS** — match start, mirror maths, assassin draw, 1 mace + 1 wind charge, non-assassin refusal, `/swap` + double-use refusal, mace kill → spectator, **clone hit → failed round, no elimination**, lobby return, cleanup, arena restore, second match |
 | **Live full match** (6 clients) | `/tmp/bots/winrun.js` | **13 / 13 PASS** — 5 eliminations across 5 rounds, single winner, others spectating, everyone back in the lobby, clones gone, immediately re-joinable |
 | **Live limits/edge** (8 clients) | `/tmp/bots/edge.js` | **8 / 8 PASS** — 3-player start refused, 4-player auto-start, 8-player match, one-circle spawn ring, even angles, 8 clones, mid-match disconnect handled, world survives |
@@ -203,6 +225,9 @@ Install: copy the jar into `plugins/`, restart, then `/maceroulette setlobby`,
 | **1.2.0 death vectors** (4 clients) | `tools/live/fix_death.js` | **7 / 7 PASS** — ring-shrink survivor, 45-block fall, `/kill` all leave a living player alive; a real smash still eliminates |
 | **1.2.0 smash explosion** (4 clients) | `tools/live/fix_blast.js` | **7 / 7 PASS** — a bystander next to the smashed target is not eliminated, keeps full health and stays in the round; exactly one elimination is announced |
 | **1.2.0 skin plumbing** (4 clients) | `tools/live/fix_skin.js` | **7 / 7 PASS** — synthetic `textures` property reaches the clone profile under a separate UUID on the wire; skinless players report `default` without error; mirror intact |
+| **1.2.1 crouch + swap item** (4 clients) | `tools/live/fix_polish.js` | **27 / 27 PASS** on the shipped 1.2.1 jar — clone metadata `flags=0/pose=0` standing, `flags=2/pose=5` crouching, back to `0/0`, **10/10 rapid toggles**, still mirrored (0.00), no cross-talk to other clones, a crouch that starts before a round change survives it; one `CLONE SWAP` per living player in slot 8, right-click lands exactly on the mirror spot, item consumed, second click inert, `/swap` refused with the same rule, drop refused, eliminated player loses it, nothing survives the match, lobby clean |
+| **1.2.1 swap item lifecycle** (4 clients) | `tools/live/fix_swap_lifecycle.js` | **9 / 9 PASS** — one item per living player, left-click does not swap, another hotbar slot does nothing, mid-round disconnect survived, the rejoined player gets no item, a disconnect cannot duplicate it, an out-of-match player cannot swap, no item survives `/mr stop`, only the join compass remains |
+| **1.2.1 full re-run of the 1.2.0 suites** (4 clients each) | `fix_wind`, `fix_combat`, `fix_match`, `preserve`, `fix_death`, `fix_skin`, `fix_blast` | **13 · 14 · 13 · 19 · 7 · 7 · 7 = 80 / 80 PASS** on the same 1.2.1 jar — the polish changed nothing that used to work. `fix_combat.js` was repeated in **two further server JVMs** (14/14 each) and `fix_polish.js` in a **second JVM** (27/27), because the 1.2.0 release had exposed an event-ordering bug that only a fresh JVM reveals: **171 checks executed, 0 failures** |
 
 Details and the per-group breakdown: [TESTING.md](TESTING.md).
 
@@ -210,7 +235,10 @@ Details and the per-group breakdown: [TESTING.md](TESTING.md).
 
 * **Visual inspection by a human.** The live clients are protocol clients: they prove packets,
   positions, rules and state, but nobody looked at the screen. Skin rendering, the mace flight
-  animation, particles, titles, boss bar and sign text were not eyeballed.
+  animation, particles, titles, boss bar and sign text were not eyeballed. **The new crouch is in
+  this category too**: the suite proves the exact metadata a vanilla client needs (`0x02` flag +
+  `Pose.CROUCHING`) arrives on the wire for the clone entity, which is the data the renderer
+  consumes, but no human watched the crouched model.
 * **A real custom skin on a clone.** The test server is offline-mode, so no player has a `textures`
   property; the custom-skin branch was exercised with a synthetic one. Skin *fidelity* needs a human
   on an online-mode server.
@@ -236,9 +264,11 @@ Nothing in this report claims those workloads pass.
 2. **Mannequin fallback is an armour stand with a player-head skin**, not a real player model. It
    exists only for servers where the packet path is unavailable; the primary implementation is the
    packet fake player.
-3. **Animations are not mirrored.** Clones reproduce position, body yaw, pitch, held item, armour and
-   the player's name, but arm swing, walking animation, crouching or eating animations are not
-   replicated (that would require animation packets for every action). This is a visual-only gap.
+3. **Animations are not mirrored (the crouch pose is).** Clones reproduce position, body yaw, pitch,
+   held item, armour, the player's name and — since 1.2.1 — the sneak **pose** (the same synched
+   entity data vanilla uses). Arm-swing, walking and eating animations are still not replicated
+   (that would require animation packets for every action). This is a visual-only gap, and the pose
+   itself was verified on the wire, not in a screenshot (limitation 17).
 4. **Clone hits are resolved by ray-cast, not by the hitbox entity being damageable.** Live testing
    showed that in survival a player swing at an armour stand produces no damage event at all
    (armour stands are effectively immune to survival melee), so clone hits would have been
@@ -280,6 +310,19 @@ Nothing in this report claims those workloads pass.
     human has looked at a rendered clone.
 16. **`/reload` is not recommended.** The plugin cleans up in `onDisable`, so a full restart or
     `/reload confirm` is safe, but Bukkit reloads of any plugin are inherently risky.
+17. **Crouch mirroring is proven at packet level, not visually.** The suite reads the clone's own
+    `entity_metadata` from a second connected client and asserts `flags=0x02` + `Pose.CROUCHING` on
+    sneak and `0x00`/`Pose.STANDING` on release — exactly the two values a vanilla client renders —
+    but no human has watched the crouched model. The pose path is version-shaped: on 1.21.1
+    `SynchedEntityData$DataValue` is a record with `(int id, EntityDataSerializer, T)`, on newer
+    builds it takes the accessor; the renderer reads the constructor's own parameter types so both
+    shapes work, and if neither does it disables crouch mirroring with a single warning instead of
+    throwing (position, rotation, skins and equipment are unaffected).
+18. **The swap item is one item, not one per round.** It is granted when the ability becomes
+    available (`ROUND_INTRO`/`ASSASSIN_ANNOUNCE`/`MACE_TRAVEL`/`ATTACK`) to every living player who
+    still has their swap, and revoked the moment it is used, on elimination, on leave/disconnect and
+    at match end. Because the grant is idempotent (count-based, never stacked), a player cannot
+    accumulate copies across rounds.
 
 ## 11. Design decisions worth recording
 
@@ -289,11 +332,25 @@ Nothing in this report claims those workloads pass.
   and `ItemFactory` + `PlayerStateManager` respectively, to avoid thin pass-through classes. The
   mapping is documented in [ARCHITECTURE.md](ARCHITECTURE.md#requested-class-names--actual-implementation).
 * **Pure core.** All rules, geometry and configuration live in `core/` without a single Bukkit
-  import, which is what makes 209 assertions runnable without a server.
+  import, which is what makes 222 assertions runnable without a server.
 * **Single resolution, single elimination path.** Duplicate damage events, timeouts racing hits and
   disconnects are the classic minigame bugs; they are structurally prevented rather than patched.
 * **Honest degradation.** Clones, the renderer and every reflective API are optional: the game
-  remains playable if the visual layer is unavailable.
+  remains playable if the visual layer is unavailable. Crouch mirroring follows the same rule — if
+  the server's synched-entity-data shape cannot be reached, it is switched off once with a warning
+  and the clone keeps standing; nothing else changes.
+* **One swap, one entry point.** The swap item and `/swap` both call `SwapManager.requestSwap`, which
+  owns the per-match flag, the teleport, the clone update and the item removal. Keeping the command
+  is a convenience for admins and old docs; it can never grant a second swap, because the state is
+  not per-mechanism. The item's identity is its PDC tag, not its material, so a lookalike item in an
+  inventory can never be used to swap.
+* **Pose as data, not as an entity.** The crouch is sent as two synched-entity-data entries on the
+  existing fake entity rather than by spawning a second (crouched) clone or by changing hitboxes.
+  A fake entity has no server-side presence, so the requirement "visual only" is structural: there
+  is nothing to collide with, hit or damage.
+* **The build owns the version.** `plugin.yml`'s `version:` is stamped from `build.sh`'s `VERSION`
+  when the jar is packaged (the same value names the jar and fills the manifest), after a stale
+  literal made the plugin report `1.2.0` while the artifact was `1.2.1`.
 * **Never cancel the assassin's interaction.** Paper answers a cancelled interaction with
   `InteractionResult.FAIL`, and `FAIL` suppresses vanilla's `useOn → PASS → use()` fallback. That
   fallback *is* the wind-charge throw (the throw arrives as a second `USE_ITEM` packet), so an
@@ -317,13 +374,25 @@ Nothing in this report claims those workloads pass.
 ## 12. Reproducing everything
 
 ```bash
-cd /home/user/MINECRAFT
-JAVA=/usr/local/lib/python3.11/dist-packages/jdk4py/java-runtime/bin/java ./build.sh
-JAVA=/usr/local/lib/python3.11/dist-packages/jdk4py/java-runtime/bin/java ./tools/run-tests.sh
-python3 tools/verify_jar.py dist/MaceRoulette-1.2.0.jar dev.maceroulette.MaceRoulettePlugin
-python3 tools/consistency_check.py
+JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java ./build.sh            # -> dist/MaceRoulette-1.2.1.jar
+JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java ./tools/run-tests.sh  # -> passed: 222  failed: 0
+python3 tools/verify_jar.py dist/MaceRoulette-1.2.1.jar dev.maceroulette.MaceRoulettePlugin
+python3 tools/consistency_check.py                                  # -> consistency check: OK
 ```
 
+**Reproducible artifact.** The jar is byte-for-byte reproducible: classes are compiled from the
+committed sources, resources are added in a fixed order with a fixed timestamp, and the version is
+stamped by `build.sh`. Rebuilding from a fresh clone of this branch produces the same 153,109 bytes
+and the same SHA-256.
+
 Live run (as done here): put the jar in a Paper 1.21.1 server's `plugins/`, start it, run
-`/maceroulette setup`, then drive real clients. The exact suites, their checks and their observed
-output are listed in [TESTING.md §5](TESTING.md#5-live-integration-tests-on-paper-1211).
+`/maceroulette setup`, then drive real clients:
+
+```bash
+cd tools/live && ln -sfn /tmp/bots/node_modules node_modules
+MR_LOG=/path/to/logs/latest.log node tools/live/fix_polish.js
+MR_LOG=/path/to/logs/latest.log node tools/live/fix_swap_lifecycle.js
+```
+
+The exact suites, their checks and their observed output are listed in
+[TESTING.md §5](TESTING.md#5-live-integration-tests-on-paper-1211).

@@ -59,7 +59,7 @@ const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
   // ---- 1) aiming at the arena floor: a real client sends USE_ITEM_ON for a block
   // (bot.activateBlock sends exactly the packet a client sends when clicking the floor)
   const floor = a.blockAt(a.entity.position.offset(0, -1, 0));
-  await a.look(a.entity.yaw, Math.PI / 2.2, true);
+  await a.look(a.entity.yaw, Math.PI / 2.2, false);
   await L.sleep(700);
   L.resetChat();
   resetMark();

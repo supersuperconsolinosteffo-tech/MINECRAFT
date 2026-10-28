@@ -41,6 +41,42 @@ final class Reflect {
         return null;
     }
 
+    /**
+     * Reads a static field by name, including {@code private}/{@code protected} ones and fields
+     * declared on a superclass. Minecraft's metadata accessors are protected rather than public, so
+     * {@link #staticField(Class, String)} (which only sees public fields) cannot find them.
+     */
+    static Object staticFieldAny(Class<?> owner, String name) {
+        if (owner == null) {
+            return null;
+        }
+        for (Class<?> c = owner; c != null; c = c.getSuperclass()) {
+            try {
+                Field field = c.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(null);
+            } catch (NoSuchFieldException ignored) {
+                // keep walking up
+            } catch (ReflectiveOperationException | RuntimeException ex) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /** True when {@code owner} declares (or inherits) a field with that name. */
+    static boolean hasStaticField(Class<?> owner, String name) {
+        for (Class<?> c = owner; c != null; c = c.getSuperclass()) {
+            try {
+                c.getDeclaredField(name);
+                return true;
+            } catch (NoSuchFieldException ignored) {
+                // keep walking up
+            }
+        }
+        return false;
+    }
+
     static Object staticField(Class<?> owner, String name) {
         try {
             Field field = owner.getField(name);

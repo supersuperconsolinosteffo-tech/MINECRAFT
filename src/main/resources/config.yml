@@ -80,6 +80,10 @@ timings:
 swap:
   enabled: true
   effects: true
+  # Item handed to every living player whose swap is still available. Right-clicking it swaps
+  # places with the mirrored clone (same logic as /swap, same one-use-per-match limit).
+  # Must be an item with no vanilla right-click action; the plugin tags it and cancels its use.
+  item-material: ECHO_SHARD
 
 clones:
   enabled: true

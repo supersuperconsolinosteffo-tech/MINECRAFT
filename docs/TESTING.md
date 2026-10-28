@@ -11,12 +11,12 @@ This document records **what was actually executed**, with the observed output, 
 | API compile classpath | `libs/paper-api.jar` (Paper 1.21.4 API) + Adventure/Guava/annotations (compile time only) |
 | Packaging | Python `zipfile` (`tools/package_jar.py`) |
 | Unit test runner | plain `java` + hand-written assertions (`src/test/java/.../Tests.java`), no JUnit |
-| **Live server** | **Paper 1.21.1-128** (Java 21.0.8), offline mode, RCON enabled, `plugins/MaceRoulette-1.2.0.jar` |
+| **Live server** | **Paper 1.21.1-128** (Java 21.0.8), offline mode, RCON enabled, `plugins/MaceRoulette-1.2.1.jar` |
 | Live clients | 4–8 real **protocol clients** (`mineflayer` 1.21.1) driven by RCON — not mocks: they join, receive packets, swing, take damage and are eliminated |
-| Live test driver | Node scripts in `/tmp/bots` + a raw RCON client. 1.1.0 suites: `final.js`, `winrun.js`, `edge.js`, `ring.js`, `force.js`, `regress.js`, `maxforce.js`. 1.2.0 suites: `fix_wind.js`, `fix_combat.js`, `fix_match.js`, `preserve.js`, `fix_death.js`, `fix_skin.js`, plus `vanilla.js` (control) and `windrepro.js` (reproduction) |
+| Live test driver | Node scripts in `/tmp/bots` + a raw RCON client. 1.1.0 suites: `final.js`, `winrun.js`, `edge.js`, `ring.js`, `force.js`, `regress.js`, `maxforce.js`. 1.2.0 suites: `fix_wind.js`, `fix_combat.js`, `fix_match.js`, `preserve.js`, `fix_death.js`, `fix_skin.js`, plus `vanilla.js` (control) and `windrepro.js` (reproduction). 1.2.1 suites: `fix_polish.js` (clone crouch + swap item) and `fix_swap_lifecycle.js` (item lifecycle, disconnect, duplication) |
 | Live diagnostics plugin | `/tmp/probe` (`dev.probe.Probe`, test-only, **not shipped**): logs raw damage/interact/launch events and injects a synthetic skin property via `/addskin` |
 
-The plugin jar that was tested is the one shipped in `dist/MaceRoulette-1.2.0.jar`
+The plugin jar that was tested is the one shipped in `dist/MaceRoulette-1.2.1.jar`
 (SHA-256 `a0486341fbe1277e4911498bb37043b5288bc02281376bc6551785b31678b44c`, 147,722 bytes).
 
 **Reproducible build:** `tools/package_jar.py` writes every zip entry with a fixed timestamp, so
@@ -47,18 +47,19 @@ JAVA=/tmp/jdkpkg/jdk4py/java-runtime/bin/java ./tools/run-tests.sh
 ```
 
 ```text
- passed: 209   failed: 0
+ passed: 222   failed: 0
 ```
 
 | Group | Assertions | What is checked |
 |---|---|---|
 | geometry / reflection | 17 | `Q = 2C − P`, mirror twice is identity, centre maps to itself, `mirrorYaw(0) = ±180`, `mirrorYaw(90) = −90`, range `(−180,180]`, involution, `inside()` on/inside/outside, `clampInside` bounds |
 | circular spawn layout (4–8 players) | 40 | N spawns for N players, unique positions, `angle = 2π·i/N` exactly, **every spawn at exactly `r` on one circle**, `x = cx + r·cos(a)`, `z = cz + r·sin(a)`, mirrored clones stay on the same circle, spawns face the centre |
+| clone crouch pose (visual only) | 8 | the flag byte is exactly `0x02` and nothing else, standing is `0x00`, crouching is `Pose.CROUCHING` (5) and standing `Pose.STANDING` (0), the two metadata entries always agree, the flag byte never leaks unrelated bits, nothing else about the clone changes, and **100 rapid toggles always produce the matching pose** |
 | swing raycast (clone hit detection) | 9 | straight hit at the right distance, ray pointing away, ray past the side, ray above the head, target beyond reach, origin inside the box, diagonal approach, hitbox is 0.6 × 1.8 anchored at the clone's feet |
 | circular arena generation | 10 | every floor block inside the circle, block count ≈ πr², 3 layers per column, central symmetry, shrink removes only `rNew < d ≤ rOld`, backwards shrink removes nothing, rim ring, managed volume, 5-block minimum arena |
 | game state machine | 19 | every legal transition accepted, illegal ones rejected, duplicate transition ignored, per-state predicates, `forceReset` from every state, history |
 | match session rules | 33 | join/full/duplicate/running handling, assassin reaches every living player over 200 draws, single attempt, elimination, double-elimination returns `ALREADY_GONE`, winner only with one living player, swap once per match incl. across rounds, no swap for eliminated players |
-| configuration validation | 18 | shipped defaults produce **no warnings**, radius/shrink/spawn maths, junk values warn and fall back, clamping, unknown renderer fallback, material casing |
+| configuration validation | 23 | shipped defaults produce **no warnings**, radius/shrink/spawn maths, junk values warn and fall back, clamping, unknown renderer fallback, material casing |
 | messages | 9 | placeholder substitution, unknown placeholders untouched, missing values empty, catalogue size, prefix, colour parsing |
 | swap keeps the reflection intact | 4 | after a swap the player is at the old clone position, the clone is at the old player position, midpoint is the centre, orientation stays mirrored |
 | start policy (`start` vs `forcestart`) | 16 | forced start allowed down to 2 and up to the maximum, refused at 0 (`NO_PLAYERS`), 1 (`NEEDS_TWO`) and above the maximum (`TOO_MANY`), unforced start still honours `max(2, min-players)` across the whole 2–8 × 2–8 grid, `forced` never lowers the effective floor below 2 |
@@ -125,8 +126,9 @@ Everything below was executed against a real Paper 1.21.1-128 server with the sh
 `/tmp/bots/final.js`, `winrun.js`, `edge.js`, `ring.js` (Node + `mineflayer`, RCON on port 25575).
 
 §5.1–§5.5 were run against the **1.1.0** jar and are kept as the record of that build. §5.6 is the
-full re-run against the **1.2.0** jar (the one shipped in `dist/`), executed after the three fixes
-in §6.9–§6.11.
+full re-run against the **1.2.0** jar, executed after the three fixes in §6.9–§6.11. §5.7 is the
+full re-run against the **1.2.1** jar (the one shipped in `dist/` today), executed after the two
+polish fixes in §6.13–§6.14.
 
 ### 5.1 Core gameplay loop — 23/23 PASS
 
@@ -294,6 +296,71 @@ always lands while it is still non-zero. On 1.21.2+ builds that do tag the hit w
 stricter, never looser — a flat hit without the tag is still refused even if it deals maximum damage.
 The refusal path cancels the vanilla damage, so a refused hit deals no health damage either.
 
+### 5.7 Re-run on the shipped 1.2.1 jar — 116/116 PASS across nine suites
+
+1.2.1 is the polish release: clones mirror crouching, and `/swap` became a real item. Both were
+verified end-to-end on the **shipped jar** with fresh `messages.yml`/`config.yml` (regenerated on
+first start, `[messages] Loaded 109 custom message(s) of 109 known keys`), plus a full re-run of every
+1.2.0 suite so the polish could not have regressed anything.
+
+| Suite | Clients | Checks | What it proves |
+|---|---|---|---|
+| `fix_polish.js` | 4 | **27/27** | **Crouch.** A second client watches the clone's own entity metadata: standing is `flags=0 pose=0`, crouching is `flags=2 pose=5`, standing back up returns to `0/0`. Ten toggles 120 ms apart all matched (10/10), the clone ended crouched after an odd number of toggles, the crouching clone is still mirrored (`Q = 2C − P`, error 0.00), and only the crouching player's clone crouched (3 others checked, 0 wrong). **Swap item.** Every living player carries exactly one `CLONE SWAP` (`echo_shard`, bold light-purple name, lore with "Right-click…", hotbar slot 8 = index 44). Selecting slot 8 and right-clicking moved the player from `13.5,0.5` exactly to the mirror `−12.5,0.5`, chat confirmed `SWAP!`, the item was consumed (0 left), a second right-click did nothing (moved 0.00), and `/swap` afterwards answered `You already used your swap this match.` with no movement — one shared one-use rule, not two systems. Dropping the item is refused (`You cannot drop the swap - it belongs to the match.`) and it stays in the inventory. **Regressions.** A real smash still eliminated the target, the eliminated player lost the item and became a spectator, the next round started, clones that were crouching across the round change still crouched in round 2 and stood back up cleanly, no item survived the match, everyone returned to the lobby at y = 120 |
+| `fix_swap_lifecycle.js` | 4 | **9/9** | **Lifecycle.** One item per living player at match start; left-clicking with the item selected does not swap (moved 0.00, item kept); right-clicking a *different* hotbar slot does nothing; a mid-round disconnect is survived (3 clients still connected); the rejoined player gets no item outside the match (0) and the counts stay `Alice:0 Bob:1 Carol:1 Dave:1`, so a disconnect cannot duplicate it; an out-of-match player cannot swap; after `/mr stop` no item survives (0) and the lobby items are only the 4 join compasses |
+| `fix_wind.js` | 4 | **13/13** | unchanged from 1.2.0 — the wind charge still throws through the block-click fallback |
+| `fix_combat.js` | 4 | **14/14** (repeated in **JVM2** and **JVM3**: 14/14 each) | unchanged — flat hits, sub-1.5-block falls, swords, non-assassins and environment never eliminate; a genuine smash does |
+| `fix_match.js` | 4 | **13/13** | unchanged — two consecutive matches won with smashes only, everyone else spectating, lobby return |
+| `preserve.js` | 4 | **19/19** | unchanged — `/mr setup` (2127 blocks), live mirroring (0.00), boss bar packets, flight `item_display`, swap, shrink 15→14, restore, `/mr fs` |
+| `fix_death.js` | 4 | **7/7** | unchanged — ring shrink, 45-block fall and `/kill` cannot end a round |
+| `fix_skin.js` | 4 | **7/7** | unchanged — the `textures` property still reaches the clone profile |
+| `fix_blast.js` | 4 | **7/7** | unchanged — a bystander next to a smashed target is not eliminated |
+
+Total: **116 live checks, 0 failures**, on `dist/MaceRoulette-1.2.1.jar`. `fix_combat.js` was run in
+**three separate server JVMs** and `fix_polish.js` in two (the event-ordering lesson from 1.2.0), so the
+battery executed **171 checks in total** with no failure. The shipped jar's `plugin.yml` reports
+`1.2.1` and `Starting Mace Roulette 1.2.1` appears in the log. `grep` of the whole server
+console found **zero** `[MaceRoulette]` `WARN`/`SEVERE`/exception lines and **zero** occurrences of
+`Crouch mirroring disabled` (the 1.2.0 probe build printed it twice, see §6.13).
+
+**Test-methodology finding: `mineflayer`'s `lookAt(point, true)` never reaches the server.** While
+chasing the failures above, half of the "mirror hit" runs failed with the client aimed *backwards*.
+`bot.lookAt(point, force)` with `force = true` updates the local yaw/pitch **and** marks them as
+already sent, so the physics tick that transmits rotations sees no change and sends nothing: the
+client turns, the server keeps the old rotation, and a server-side ray-cast is evaluated against a
+direction the client never had. The shared `lookAt(bot, point)` helper in `tools/live/lib.js` now uses
+the normal (transmitted) path. The same class of problem made timed "fall onto the victim and swing"
+steps fragile once the rotation took real time: `lib.js` gained `smash()`, which drops the attacker and
+swings several times during the fall. A shallow swing is a harmless flat hit that does not spend the
+round's single attempt, so the swing that lands deep enough is the one that resolves the round. Both
+lessons are recorded in [`tools/live/README.md`](../tools/live/README.md).
+
+**A second, older bug surfaced while chasing a flaky check.** `fix_combat.js` failed its
+"hitting a mirror image" check in roughly one run out of four. The diagnostic added to that check
+(`[diag] owner=… candidates=…`) showed the client holding the clone **58 blocks away** from the real
+mirror, so the bot was swinging at empty air. The cause was not combat: on 1.21.x a fake player can
+only be moved with *relative* move packets, and `PacketCloneRenderer` advanced its "last sent"
+position only on spawn — so every packet carried the total offset since the spawn, the client added
+each delta on top of the previous one, and the rendered clone accelerated away from the mirror as
+soon as its owner moved (measured with `tools/live/diag_mirror.js`: **21.20 blocks of error after a
+4-block walk**, 0.00 after the fix). Server-side mirroring, clone hit detection and swapping never
+used the rendered position, which is why the game itself behaved correctly. The reference position
+now advances with every packet, and `fix_polish.js` gained a walking regression check
+(`a clone keeps mirroring while its player walks`, error 0.00).
+
+**What the crouch evidence is, and what it is not.** The clones are fake entities; a vanilla client
+renders their crouch from exactly two synched-entity-data entries — shared flags bit `0x02` and
+`Pose.CROUCHING`. The suite hooks the raw `entity_metadata` packet of a *second* connected client and
+asserts on those two values for that clone's entity id (`>= 2,000,000`), which is the same data the
+renderer consumes, so "the client receives the crouch" is measured rather than assumed. What is still
+**not** proven is the pixels: nobody sat at a keyboard and looked at the clone, so the visual result
+(slightly shorter hitbox-independent model, head lowered) is inferred from the protocol, not observed
+(§7).
+
+**How the "no second swap system" claim was tested.** `/swap` and the item both call the single
+`SwapManager.requestSwap(player)` entry point, which owns the per-match `usedSwap` flag and the item
+removal. The suite proves it behaviourally: after the item is consumed, `/swap` is refused with the
+*same* message the second item click would get, and the swap count for that player never exceeds one.
+
 ## 6. Bugs found by live testing (and fixed)
 
 These were all discovered **only** because the plugin was run on a real server. They are recorded
@@ -383,11 +450,47 @@ here because they are the evidence the live pass was worth it.
     `ignoreCancelled = true` then makes it a no-op for hits the smash handler already resolved.
     Verified by running `fix_combat.js` in **three separate server JVMs** (14/14 each, §5.6).
 
+13. **The crouch packet could not be built at all (1.2.1, found by a live probe).** The first
+    implementation resolved `Entity.DATA_SHARED_FLAGS_ID` / `DATA_POSE` with `Class#getField`, which
+    throws for **protected** fields — the live log said `Crouch mirroring disabled` while the plugin
+    otherwise ran fine, and the clone never crouched. The accessors are `protected static final`, so
+    the lookup now walks declared fields up the hierarchy (`Reflect.staticFieldAny`). That still
+    failed: `SynchedEntityData$DataValue` is a record whose constructor is
+    `(int id, EntityDataSerializer, T)` on 1.21.1, not `(EntityDataAccessor, EntityDataSerializer, T)`
+    as on later versions, and the reflective call answered `IllegalArgumentException: argument type
+    mismatch` for every attempt. **Fix:** `dataValue()` reads the constructor's *own* parameter types
+    and passes the accessor's `id()` when the first parameter is an `int` (falling back to the
+    accessor itself otherwise), so the same code builds the value on 1.21.1 and on the newer shape.
+    Verified live: `[entity_metadata] 2000000 Bob [{"key":0,"type":"byte","value":2},
+    {"key":6,"type":"pose","value":5}]` on sneak and `0`/`0` on stand. The pose is sent as a single
+    `ClientboundSetEntityDataPacket` only when the owner's sneak state changes, and the clone is a
+    fake entity, so the crouch cannot touch hitboxes, collision, damage or player state.
+14. **The drop refusal told swap users about the mace (1.2.1).** `PlayerDropItemEvent` used one
+    message for every game item, so refusing to drop the swap item said *"You cannot drop the mace -
+    the attempt is spent."* — confusing and wrong. The handler now picks `item.swap.drop-denied`
+    (`You cannot drop the swap - it belongs to the match.`) for the swap item and keeps the mace
+    message for the mace; `tools/consistency_check.py` keeps both keys in sync with
+    `Messages.DEFAULTS`. Verified live in `fix_polish.js`.
+
+15. **Clones drifted away from their mirror while their owner moved (1.2.1).** Found through a
+    flaky live check rather than a report. `buildRelativeMovePacket` computed its delta from
+    `clone.lastX/Y/Z`, which were assigned in `spawnEntity` and never afterwards, so packet *n*
+    carried the distance walked since the spawn instead of the distance walked since packet *n-1*.
+    The client adds each delta to the position it already has, so the error accumulated
+    quadratically: 21.20 blocks after a 4-block walk, growing with every step. Fixed by advancing
+    `lastX/Y/Z` (and the yaw reference) whenever a packet is sent; verified with a new check that
+    walks the player and compares the rendered clone with `Q = 2C − P` (0.00 error). This was
+    **visual only** — the server's mirror position, the swing ray-cast and the swap all use the
+    server-side location, which is why gameplay was unaffected and the earlier position assertions
+    (taken while players stood still) passed.
+
 ## 7. What is still not covered
 
-* **Human-client visuals.** The live clients are protocol clients: they prove packets, positions,
-  rules and state, but nobody looked at the screen. Skin rendering, the mace flight animation,
-  particles, titles and sign text were not visually inspected.
+* **Human-client visuals (this includes the new crouch).** The live clients are protocol clients:
+  they prove packets, positions, rules and state, but nobody looked at the screen. Skin rendering,
+  the mace flight animation, the clone's crouched model, particles, titles and sign text were not
+  visually inspected. The crouch is proven to *reach* the client (§5.7) and is the exact data
+  vanilla renders, but "it looks right" is an inference, not an observation.
 * **Clone skin fidelity.** The profile-copy path is proven (§5.6, `fix_skin.js`), but the server used
   for testing is offline-mode, so no player on it has a `textures` property: every real player
   correctly reports `default`, and the "custom skin" case could only be exercised with a synthetic
@@ -402,7 +505,10 @@ here because they are the evidence the live pass was worth it.
   path itself is exercised: `/maceroulette info` reports
   `Clones: 4 (packets …, movement=MoveEntity(PosRot+Pos), equipment=true)` and clones move, rotate
   and carry equipment on every client.)
-* **Animation sync.** Arm swings, walking, crouching and eating are not mirrored for clones.
+* **Animation sync.** Crouching **is** mirrored since 1.2.1 (§5.7) — as a pose flag, not an
+  animation, which is how vanilla renders a sneaking player. Arm swings, walking and eating are
+  still not mirrored for clones, and the crouch was verified at the packet level, not by a human
+  watching the model.
 * **Performance under load.** 8 clients is the maximum the game allows and was tested; no profiling
   with 100+ spectators or multiple arenas was done.
 * **Folia / multi-region.** Not supported, not tested.

@@ -44,7 +44,7 @@ const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
   const since = (m) => L.chatTexts().slice(m);
   const hit = async (attacker, victim) => {
     const v = bots[victim].entity;
-    await bots[attacker].lookAt(v.position.offset(0, 1.1, 0), true);
+    await L.lookAt(bots[attacker], v.position.offset(0, 1.1, 0));
     await L.sleep(150);
     bots[attacker].attack(v);
   };
@@ -85,11 +85,9 @@ const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
     falls.map((l) => /fall=([\d.]+)/.exec(l)?.[1]).join(','));
 
   // (c) a genuine smash from a fall > 1.5 blocks must eliminate the target
-  await tp(assassin, tp1.x, tp1.y + 6, tp1.z);
-  await L.sleep(430);
   L.resetChat();
-  await hit(assassin, target);
-  const eliminated = await L.waitChat(new RegExp(`${target} was eliminated by the`), 8000);
+  await L.smash(rcon, bots[assassin], bots[target]);
+  const eliminated = await L.waitChat(new RegExp(`${target} was eliminated by the`), 9000);
   L.record('a real mace smash eliminates the living opponent', !!eliminated,
     eliminated ? eliminated[0] : 'no elimination');
   L.record('the eliminated target becomes a spectator', mode(target) === 'spectator', mode(target));
@@ -147,8 +145,21 @@ const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
 
   // (g) hitting another player's mirror image must fail the round and eliminate nobody
   // The clone is the player-entity with the owner's name but a different entity id.
-  const cloneOf = (viewer, ownerName) => Object.values(bots[viewer].entities)
-    .find((e) => e.username === ownerName && e.id !== bots[ownerName].entity.id);
+  // The client's entity list can still hold an old clone entity for the same name (a leftover
+  // from a previous round, or one placed up at the spectator height), so the candidate closest to
+  // the mathematical mirror Q = 2C - P is taken instead of the first match. C is the arena centre
+  // from config.yml (0.5, ·, 0.5 on this server).
+  const cloneOf = (viewer, ownerName) => {
+    const real = bots[ownerName].entity;
+    if (!real) return null;
+    const ex = 1.0 - real.position.x;
+    const ez = 1.0 - real.position.z;
+    const candidates = Object.values(bots[viewer].entities)
+      .filter((e) => e.username === ownerName && e.id !== real.id);
+    if (!candidates.length) return null;
+    const err = (e) => Math.hypot(e.position.x - ex, e.position.z - ez);
+    return candidates.sort((a, b) => err(a) - err(b))[0];
+  };
 
   /** Stands next to a clone but towards the arena centre, so the arena clamp leaves us alone. */
   const standNear = async (who, clone) => {
@@ -164,15 +175,66 @@ const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
 
   {
     const owner = others[0];
+    // Park every other living player well away from the swing corridor: with an even player count a
+    // mirror position can coincide with another player's spawn point, and a real player standing in
+    // front of the mace takes priority over the clone on purpose (the damage event decides that hit),
+    // which would make this check test the wrong thing.
+    const bystanders = living().filter((n) => n !== assassin && n !== owner);
+    for (let i = 0; i < bystanders.length; i++) {
+      const angle = (-Math.PI / 2) + (i + 1) * (Math.PI / 3);
+      await tp(bystanders[i], 0.5 + 6 * Math.cos(angle), 101.0, 0.5 + 6 * Math.sin(angle));
+    }
+    await L.sleep(700);
     const clone = cloneOf(assassin, owner);
     if (clone) {
       await standNear(assassin, clone);
       const markClone = mark();
-      await bots[assassin].lookAt(clone.position.offset(0, 1.1, 0), true);
+      const logMark = L.markLog();
+      const beforeLook = bots[assassin].entity.position;
+      const beforeYaw = bots[assassin].entity.yaw;
+      await L.lookAt(bots[assassin], clone.position.offset(0, 1.1, 0));
+      const afterYaw = bots[assassin].entity.yaw;
+      console.log(`   [diag] cloneId=${clone.id} clone=${clone.position.x.toFixed(2)},`
+        + `${clone.position.y.toFixed(2)},${clone.position.z.toFixed(2)}`
+        + ` botBefore=${beforeLook.x.toFixed(2)},${beforeLook.y.toFixed(2)},${beforeLook.z.toFixed(2)}`
+        + ` yawBefore=${(beforeYaw * 180 / Math.PI).toFixed(0)}`
+        + ` yawAfterLook=${(afterYaw * 180 / Math.PI).toFixed(0)}`);
       await L.sleep(250);
       bots[assassin].attack(clone);
+      await L.sleep(400);
+      console.log(`   [diag] yawAfterSwing=${(bots[assassin].entity.yaw * 180 / Math.PI).toFixed(0)}`
+        + ` botAfter=${bots[assassin].entity.position.x.toFixed(2)},`
+        + `${bots[assassin].entity.position.y.toFixed(2)},${bots[assassin].entity.position.z.toFixed(2)}`);
       const failed = await L.waitChat(/mirror image|ATTACK FAILED/, 8000);
-      L.record('hitting a mirror image fails the round', !!failed, failed ? failed[0] : 'no failure message');
+      let detail = failed ? failed[0] : 'no failure message';
+      if (!failed) {
+        // Diagnostics: did the swing even reach the server, and where was everybody?
+        const swings = L.logSinceMark(logMark).split('\n')
+          .filter((l) => l.includes('[probe] SWING')).length;
+        const me = bots[assassin].entity.position;
+        const c = clone.position;
+        const server = await posOf(assassin);
+        const all = Object.values(bots[assassin].entities)
+          .filter((e) => e.username === owner)
+          .map((e) => `${e.id}@${e.position.x.toFixed(1)},${e.position.y.toFixed(1)},${e.position.z.toFixed(1)}`);
+        const ownerNow = bots[owner].entity
+          ? `${bots[owner].entity.position.x.toFixed(1)},${bots[owner].entity.position.y.toFixed(1)},${bots[owner].entity.position.z.toFixed(1)}`
+          : '?';
+        console.log(`   [diag] owner=${owner} mode=${mode(owner)} ownerAt=${ownerNow}`
+          + ` candidates=${all.join(' ')} living=${living().join(',')} assassin=${assassin}`);
+        const near = living().filter((n) => n !== assassin
+          && bots[n].entity.position.distanceTo(c) < 2.5);
+        detail += ` | swings=${swings} near=${near.join(',') || 'none'}`
+          + ` me=${me.x.toFixed(1)},${me.y.toFixed(1)},${me.z.toFixed(1)}`
+          + ` server=${server ? `${server.x.toFixed(1)},${server.y.toFixed(1)},${server.z.toFixed(1)}` : '?'}`
+          + ` clone=${c.x.toFixed(1)},${c.y.toFixed(1)},${c.z.toFixed(1)}`
+          + ` dist=${me.distanceTo(c).toFixed(2)}`
+          + ` yaw=${(bots[assassin].entity.yaw * 180 / Math.PI).toFixed(0)}`
+          + ` pitch=${(bots[assassin].entity.pitch * 180 / Math.PI).toFixed(0)}`
+          + ` info=${(await rcon.cmd('maceroulette info')).replace(/\u0000/g, '').split('\n')
+            .filter((l) => /State:|Alive:|Round:/.test(l)).join(' / ')}`;
+      }
+      L.record('hitting a mirror image fails the round', !!failed, detail);
       L.record('hitting a mirror image eliminates nobody',
         living().every((n) => mode(n) === 'survival')
           && !since(markClone).some((t) => /was eliminated by the/.test(t)),
@@ -189,12 +251,15 @@ const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
     const clone = cloneOf(next, owner);
     if (clone) {
       const c = clone.position;
-      await tp(next, c.x, c.y + 5.5, c.z);
-      await L.sleep(430);
       const markCloneSmash = mark();
-      await bots[next].lookAt(clone.position.offset(0, 1.0, 0), true);
-      await L.sleep(80);
-      bots[next].attack(clone);
+      await L.lookAt(bots[next], clone.position.offset(0, 1.0, 0));
+      await tp(next, c.x, c.y + 6, c.z);
+      // swing a few times during the fall: the first swing that is deep enough is the smash, and a
+      // shallow swing at a clone still has to fail the round
+      for (let i = 0; i < 4; i++) {
+        await L.sleep(150);
+        bots[next].attack(clone);
+      }
       await L.sleep(1600);
       const failed = await L.waitChat(/mirror image|ATTACK FAILED/, 8000);
       const survivors = living().filter((n) => n !== next);

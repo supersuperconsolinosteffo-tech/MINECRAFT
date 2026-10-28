@@ -299,7 +299,8 @@ public final class MatchListener implements Listener {
             return;
         }
         event.setCancelled(true);
-        plugin.ui().send(event.getPlayer(), "round.drop-denied");
+        plugin.ui().send(event.getPlayer(),
+                plugin.items().isGameSwap(stack) ? "item.swap.drop-denied" : "round.drop-denied");
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -361,6 +362,27 @@ public final class MatchListener implements Listener {
                 plugin.ui().send(player, "lobby.joined-via-compass");
                 game.join(player);
             }
+            return;
+        }
+        if (item != null && plugin.items().isGameSwap(item)) {
+            // The swap item only ever reacts to a right-click of the main hand. Left clicks (which is
+            // also what an attack is) never reach this branch, so the item cannot accidentally
+            // trigger, and it can never attack either - a swap item in hand is not a mace, so the
+            // combat handler refuses it as WRONG_ITEM.
+            boolean rightClick = event.getAction() == Action.RIGHT_CLICK_AIR
+                    || event.getAction() == Action.RIGHT_CLICK_BLOCK;
+            if (!rightClick) {
+                return;
+            }
+            // Cancel the vanilla use: the item is a plain, harmless material and must never place,
+            // eat, throw or open anything. The swap itself is performed server-side below.
+            event.setCancelled(true);
+            if (event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND) {
+                return; // the off-hand copy of the same click; the main hand already handled it
+            }
+            // One entry point for both the item and /swap: SwapManager owns the one-use-per-match
+            // check, the mirror maths and the item removal.
+            plugin.swaps().requestSwap(player);
             return;
         }
         if (item != null && plugin.items().isGameWindCharge(item)
@@ -425,6 +447,17 @@ public final class MatchListener implements Listener {
 
     @EventHandler
     public void onInteractEntity(PlayerInteractEntityEvent event) {
+        // Right-clicking a player or an invisible clone hitbox must behave like right-clicking air:
+        // normal clients aim at whatever is in front of them, and an entity cancels the block/air
+        // interact event entirely.
+        ItemStack hand = event.getPlayer().getInventory().getItemInMainHand();
+        if (plugin.items().isGameSwap(hand)) {
+            event.setCancelled(true);
+            if (event.getHand() == org.bukkit.inventory.EquipmentSlot.HAND) {
+                plugin.swaps().requestSwap(event.getPlayer());
+            }
+            return;
+        }
         if (plugin.clones().isCloneHitbox(event.getRightClicked())) {
             event.setCancelled(true);
             return;

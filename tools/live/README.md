@@ -1,7 +1,7 @@
 # Live regression suites
 
 These are the scripts that produced the live evidence in
-[`docs/TESTING.md`](../../docs/TESTING.md) §5.6. They drive **real protocol clients**
+[`docs/TESTING.md`](../../docs/TESTING.md) §5.6–§5.7. They drive **real protocol clients**
 (`mineflayer`) against a **real Paper server**, so they exercise packets, inventories, damage
 events, chat and the state machine end to end — not mocks.
 
@@ -18,6 +18,10 @@ They are *not* part of the plugin build and are never shipped in the jar.
 | `fix_death.js` | 4 | 7 | Death vectors (ring shrink under your feet, 45-block fall, `/kill`) cannot eliminate; a real smash still can |
 | `fix_blast.js` | 4 | 7 | A mace smash is an explosion: a bystander standing next to the target is not eliminated, not damaged, and exactly one elimination is announced |
 | `fix_skin.js` | 4 | 7 | Skin-property plumbing (needs the probe plugin's `/addskin`, see below) |
+| `fix_polish.js` | 4 | 27 | **1.2.1.** Clone crouching, read from a *second* client's raw `entity_metadata` packet (`flags=2 pose=5` on sneak, `0/0` on stand, 10/10 rapid toggles, still mirrored, no cross-talk, survives a round change, the rendered clone stays on the mirror while the player walks) plus the swap item end to end (one per living player in slot 8, right-click lands exactly on the mirror spot, item consumed, second click inert, `/swap` refused by the same rule, drop refused, revoked on elimination and at match end) |
+| `fix_swap_lifecycle.js` | 4 | 9 | **1.2.1.** Item lifecycle: one per living player, left-click inert, another hotbar slot inert, mid-round disconnect survived, a rejoining player gets none, a disconnect cannot duplicate it, an out-of-match player cannot swap, nothing survives `/mr stop`, only the join compass remains |
+| `diag_mirror.js` | 2 | — | Diagnostic (no assertions): samples the clone a second client renders while its owner walks, jumps and turns, printing the error against `Q = 2C − P`. This is how the relative-move drift was measured (21.20 blocks off after a 4-block walk before the fix, 0.00 after) |
+| `diag_clonehit.js` | 4 | — | Diagnostic (no assertions): swings at a clone and prints the round state, every player's position, the item in hand, the client and server rotations and the chat reply, so a missing hit can be attributed |
 | `vanilla.js` | 1 | — | Control experiment: proves a block click alone launches 0 wind charges and the follow-up `use_item` launches 1 (i.e. the throw is vanilla's own fallback path) |
 
 ## Requirements
@@ -64,3 +68,27 @@ start their own matches and clean up with `/mr stop`.
   (`UUID of player X is …`).
 * Benign log noise to ignore: protodef `SlotComponent`/`ArmorTrimMaterial` warnings, yggdrasil
   public-key failures on a sandboxed host, `moved too quickly!`.
+* **Crouch evidence is a packet read, not a screenshot.** The clone is a fake entity, so
+  `bot.entities[id].metadata` for it is always `[]`; the values only exist in the raw
+  `entity_metadata` packet (hook `viewer._client.on('entity_metadata', …)`), and clone entity ids are
+  `>= 2,000,000`. `fix_polish.js` reads them from a client that does **not** own the clone.
+* **Swap-item state is hotbar slot 8** (`inventory slot 44`). Right-click with `bot.activateItem()`
+  after `setQuickBarSlot(8)`; that produces the same `PlayerInteractEvent` a real right-click does.
+* Switching a bot to slot 8 to *attack* proves left-click is inert — the item only ever reacts to the
+  right-click path.
+* Clone entities are **reused across rounds** (the server keeps one per player and repositions it), so
+  a round change does not necessarily change the entity id.
+* **`bot.lookAt(point, true)` never reaches the server.** mineflayer's `force` path updates the local
+  yaw/pitch *and* marks them as already sent, so the physics tick that transmits rotations sees no
+  change and sends nothing: the client turns, the server keeps the old rotation, and any server-side
+  ray-cast is evaluated against a direction the client never had. This produced around one false
+  "mirror hit failed" failure in four. Always use the `lookAt(bot, point)` helper in `lib.js`
+  (`lookAt(point, force = false)`, which resolves once the rotation is on the wire).
+* **Timed falls are fragile; swing repeatedly instead.** A smash needs the attacker within reach *and*
+  more than 1.5 blocks of fall distance, and landing early turns the swing into a harmless flat hit.
+  `lib.js`'s `smash(rcon, bot, target)` looks down while the bot is still on the ground, teleports it
+  above the target and swings several times during the drop — flat hits cost nothing and do not spend
+  the round's single attempt.
+* **A real player standing at a clone's spot wins the ray-cast** (by design: the damage event decides
+  that hit), and with an even player count a mirror position can coincide with another player's
+  spawn. `fix_combat.js` therefore parks the other players away before testing a mirror hit.

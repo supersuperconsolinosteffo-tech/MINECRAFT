@@ -46,12 +46,7 @@ const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
   const yBefore = await yOf(edge);
   const mEdge = mark2();
   // end the round with a real smash (the proven path) so the arena shrinks by one block
-  const v = bots[victim].entity.position;
-  await rcon.cmd(`tp ${assassin} ${v.x} ${v.y + 6} ${v.z}`);
-  await L.sleep(440);
-  await bots[assassin].lookAt(bots[victim].entity.position.offset(0, 1.0, 0), true);
-  await L.sleep(90);
-  bots[assassin].attack(bots[victim].entity);
+  await L.smash(rcon, bots[assassin], bots[victim]);
   const killMsg = await L.waitChat(new RegExp(`${victim} was eliminated by the`), 9000);
   L.record('the round is decided by a real smash', !!killMsg, killMsg ? killMsg[0] : 'no elimination');
   const shrinkMsg = await L.waitChat(/arena is shrinking|Arena radius/, 30000);

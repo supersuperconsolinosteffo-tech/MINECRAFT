@@ -71,6 +71,9 @@ public final class SwapManager {
                 viewer.playSound(viewer.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.6f, 1.6f);
             }
         }
+        // The swap item and the /swap command share this exact path, so the one-use-per-match
+        // limit and the removal of the item can never disagree.
+        plugin.items().removeSwapItem(player);
         plugin.ui().send(player, "swap.used");
         plugin.ui().swapIndicator(player, true);
         plugin.ui().actionBar(player, "swap.used-bar");

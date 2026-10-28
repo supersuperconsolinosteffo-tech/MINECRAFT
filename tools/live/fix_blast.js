@@ -50,12 +50,9 @@ const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
   const modeBefore = mode(bystander);
   const chatMark = L.chatTexts().length;
 
-  // The assassin falls onto the victim and smashes them.
-  await rcon.cmd(`tp ${assassin} ${v.x} ${v.y + 6} ${v.z}`);
-  await L.sleep(440);
-  await bots[assassin].lookAt(bots[victim].entity.position.offset(0, 1.0, 0), true);
-  await L.sleep(90);
-  bots[assassin].attack(bots[victim].entity);
+  // The assassin falls onto the victim and smashes them (swings repeatedly during the drop, because
+  // a harmless flat hit costs nothing while landing early would waste the round's single attempt).
+  await L.smash(rcon, bots[assassin], bots[victim]);
 
   const killMsg = await L.waitChat(new RegExp(`${victim} was eliminated by the`), 9000);
   L.record('the smash eliminates the player it was aimed at', !!killMsg,

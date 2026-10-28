@@ -2,6 +2,85 @@
 
 All notable changes to Mace Roulette. The plugin targets Paper 1.21.1+ / Java 21.
 
+## 1.2.1 — polish release
+
+Two requested gameplay refinements, verified on a live Paper 1.21.1-128 server. No existing system was
+rewritten; the arena, cloning, mace flight, smash rule, round loop and cleanup are untouched.
+
+### Added
+
+* **Clones now mirror crouching.** A sneaking owner's clone sneaks, stands up when they do, and keeps
+  up through rapid toggling. It is sent as the same synched-entity-data a vanilla client uses for its
+  own player — entity data key `0` (`DATA_SHARED_FLAGS_ID`) with bit `0x02` and key `6`
+  (`DATA_POSE`) with `Pose.CROUCHING` (5) / `Pose.STANDING` (0) — in a single
+  `ClientboundSetEntityDataPacket`, only when the state changes. Purely visual: the clone is a
+  client-side fake entity, so it has no hitbox, collision, damage or player-state effect, and clone
+  hit detection (swing ray-cast) is unchanged. New pure class `core/ClonePose` + 8 headless
+  assertions (including 100 rapid toggles).
+* **The swap is now an item.** Every living player who still owns their swap receives a
+  **`CLONE SWAP`** (`ECHO_SHARD` by default, `swap.item-material` to change it) in hotbar slot 8,
+  named and with lore explaining the right-click, when the ability becomes available. Right-clicking
+  it calls the **existing** `SwapManager.requestSwap` — the same method `/swap` uses. It is removed
+  the moment it is used, on elimination, on leave/disconnect and at match end. Because the item is
+  recognised by its persistent-data tag rather than its material, a lookalike item can never swap;
+  dropping and pickups are refused, and the grant is count-based so it cannot stack.
+
+### Changed
+
+* `/swap` is kept (admins, habits, older docs) but obeys **exactly the same one-use-per-match
+  rule** — it is refused with the same message once the item has been used, and both paths share one
+  entry point, so there are not two swap systems.
+* `messages.yml` gains `item.swap.name`, `item.swap.lore` and `item.swap.drop-denied` (109 keys in
+  total; dropping the swap now says "You cannot drop the swap - it belongs to the match." instead of
+  the mace message).
+* `plugin.yml`'s `version:` is now stamped from `build.sh`'s `VERSION` when the jar is packaged, so a
+  stale literal can no longer make the plugin report the wrong version.
+* The live suites turn the bot with a rotation that is actually transmitted and drop the attacker onto
+  the victim with several swings during the fall (`tools/live/lib.js`). `mineflayer`'s
+  `lookAt(point, true)` marks the rotation as sent without sending it, which made server-side ray-casts
+  (mirror hits) fail at random — a test artifact, not a plugin bug, but it had been hiding the real
+  evidence.
+
+### Fixed
+
+* **Rendered clones drifted away from their mirror (found while chasing a flaky live check).** On
+  1.21.x the only position packet a fake player can use is the *relative* move packet, and the code
+  advanced the "last sent" reference only when the entity was spawned. Every packet therefore
+  carried the total offset since the spawn, and the client added each delta to what it already had:
+  the rendered clone ran away from the true mirror as soon as its owner moved (measured live: the
+  clone was **21 blocks off after a 4-block walk**, and it kept growing). The reference position and
+  angles now advance with every packet. Server-side mirroring, hit detection and swap were never
+  affected — this was a rendering bug — and the new check in `fix_polish.js` walks a player and
+  asserts the rendered clone stays on `Q = 2C − P` (error 0.00).
+* **Crouch mirroring was impossible on 1.21.1 at first.** `Entity.DATA_SHARED_FLAGS_ID` and
+  `Entity.DATA_POSE` are `protected`, so `Class#getField` failed (and `getField` never sees them);
+  the lookup now walks declared fields up the hierarchy. `SynchedEntityData$DataValue` is a record
+  whose 1.21.1 constructor is `(int id, EntityDataSerializer, T)`, not the accessor-based shape of
+  later builds, which made every construction attempt fail with
+  `IllegalArgumentException: argument type mismatch`. The value is now built from the constructor's
+  own parameter types, so it works on either shape, and if neither exists crouch mirroring degrades
+  to one warning instead of an exception.
+
+### Tests and docs
+
+* Headless suite: **222 assertions, 0 failures** (`clone crouch pose` 8, `configuration validation`
+  now 23).
+* Live release run on the shipped 1.2.1 jar: **115/115** checks — new `fix_polish.js` (26: crouch
+  transitions, 10 rapid toggles, mirror intact, no cross-talk, crouch across a round change, swap item
+  by right-click, consumption, second click inert, `/swap` refusal, drop refusal, elimination, match
+  end) and new `fix_swap_lifecycle.js` (9: one item per living player, left-click inert, other slots
+  inert, mid-round disconnect, no duplication on rejoin, out-of-match refusal, no item after
+  `/mr stop`), plus a full re-run of the 1.2.0 suites (80: wind charge 13, smash rule 14, consecutive
+  matches 13, preservation 19, death vectors 7, skin 7, blast 7).
+* **Honest limitation:** the crouch is proven on the **wire** (a second client receives
+  `flags=2` + `pose=5`), not by a human watching the crouched model; no vanilla client was available
+  to eyeball it. Skin fidelity and all other visuals remain uninspected by a human.
+* Reproducible build: `MaceRoulette-1.2.1.jar`, 54 classes, 153,078 bytes,
+  SHA-256 `84eee94e4e2acdfaf7fa82a6dcc5d8ba14a06fbede4c82edc254bc9cc674caf4`.
+* `docs/TESTING.md` §5.7 + §6.13–§6.14, `docs/FINAL_REPORT.md`, `docs/ARCHITECTURE.md` (new "Clone
+  pose" section), `docs/CONFIGURATION.md`, `docs/SETUP.md`, `README.md` and `tools/live/README.md`
+  updated.
+
 ## 1.2.0 — bugfix release
 
 Three live-behaviour defects found while playing on a real Paper 1.21.1-128 server.

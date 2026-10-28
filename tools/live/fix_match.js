@@ -44,13 +44,8 @@ const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
       if (targets.length === 0) break;
       const target = targets[0];
       // a genuine smash: drop from above the victim and hit while falling
-      const t = bots[target].entity.position;
-      await rcon.cmd(`tp ${assassin} ${t.x} ${t.y + 6} ${t.z}`);
-      await L.sleep(440);
       const mark = L.chatTexts().length;
-      await bots[assassin].lookAt(bots[target].entity.position.offset(0, 1.0, 0), true);
-      await L.sleep(90);
-      bots[assassin].attack(bots[target].entity);
+      await L.smash(rcon, bots[assassin], bots[target]);
       const killed = await L.waitChat(new RegExp(`${target} was eliminated by the`), 9000);
       if (killed) {
         eliminations++;

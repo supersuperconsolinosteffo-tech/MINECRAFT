@@ -64,6 +64,8 @@ public final class ConfigModel {
     // swap
     public final boolean swapEnabled;
     public final boolean swapEffects;
+    /** Bukkit material name of the swap item (never a material the game itself uses). */
+    public final String swapItemMaterial;
 
     // clones
     public final boolean clonesEnabled;
@@ -121,6 +123,7 @@ public final class ConfigModel {
         this.endingSeconds = b.endingSeconds;
         this.swapEnabled = b.swapEnabled;
         this.swapEffects = b.swapEffects;
+        this.swapItemMaterial = b.swapItemMaterial;
         this.clonesEnabled = b.clonesEnabled;
         this.cloneUpdateIntervalTicks = b.cloneUpdateIntervalTicks;
         this.cloneRenderer = b.cloneRenderer;
@@ -204,6 +207,7 @@ public final class ConfigModel {
 
         b.swapEnabled = bool(src, warnings, "swap.enabled", true);
         b.swapEffects = bool(src, warnings, "swap.effects", true);
+        b.swapItemMaterial = itemMaterial(src, warnings);
 
         b.clonesEnabled = bool(src, warnings, "clones.enabled", true);
         b.cloneUpdateIntervalTicks = intIn(src, warnings, "clones.update-interval-ticks", 1, 1, 10);
@@ -310,6 +314,29 @@ public final class ConfigModel {
         return value.trim().toUpperCase(Locale.ROOT);
     }
 
+    /** Default material of the swap item: visually distinct and with no vanilla right-click use. */
+    public static final String DEFAULT_SWAP_ITEM_MATERIAL = "ECHO_SHARD";
+
+    /**
+     * Reads {@code swap.item-material}. The value is normalised to upper case and only
+     * {@code [A-Z0-9_]} is accepted, so a typo can never turn into an arbitrary string; whether the
+     * name is a real item is decided by {@code ItemFactory}, which has access to the Bukkit API.
+     */
+    private static String itemMaterial(ConfigSource src, List<String> warnings) {
+        String value = src.getString("swap.item-material", DEFAULT_SWAP_ITEM_MATERIAL);
+        if (value == null) {
+            return DEFAULT_SWAP_ITEM_MATERIAL;
+        }
+        String normalized = value.trim().toUpperCase(Locale.ROOT);
+        if (!normalized.matches("[A-Z0-9_]+")) {
+            warnings.add("Invalid value for 'swap.item-material' (" + value
+                    + "): expected a Bukkit item name such as " + DEFAULT_SWAP_ITEM_MATERIAL
+                    + ". Using " + DEFAULT_SWAP_ITEM_MATERIAL + ".");
+            return DEFAULT_SWAP_ITEM_MATERIAL;
+        }
+        return normalized;
+    }
+
     private static String renderer(ConfigSource src, List<String> warnings) {
         String value = src.getString("clones.renderer", "auto");
         if (value == null) {
@@ -365,6 +392,7 @@ public final class ConfigModel {
         double endingSeconds;
         boolean swapEnabled;
         boolean swapEffects;
+        String swapItemMaterial;
         boolean clonesEnabled;
         int cloneUpdateIntervalTicks;
         String cloneRenderer;

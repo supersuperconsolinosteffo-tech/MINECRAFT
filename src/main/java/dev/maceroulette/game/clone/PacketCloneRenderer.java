@@ -1,5 +1,6 @@
 package dev.maceroulette.game.clone;
 
+import dev.maceroulette.core.ClonePose;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -56,6 +57,15 @@ public final class PacketCloneRenderer implements CloneRenderer {
     private Class<?> relativeClass;
     private Class<?> posRotClass;
     private Class<?> posClass;
+    private Class<?> setEntityDataClass;
+    private Class<?> dataValueClass;
+    private Object sharedFlagsAccessor;
+    private Object poseAccessor;
+    private Object standingPose;
+    private Object crouchingPose;
+    private boolean poseSupported = false;
+    private boolean poseFailureLogged = false;
+    private String lastPoseError;
 
     public PacketCloneRenderer(JavaPlugin plugin) {
         this.plugin = plugin;
@@ -115,13 +125,161 @@ public final class PacketCloneRenderer implements CloneRenderer {
             if (craftItemStackClass == null || equipmentPacketClass == null || pairClass == null) {
                 equipmentSupported = false;
             }
-            status = "ready (movement=" + movementMode() + ", equipment=" + equipmentSupported + ")";
+            poseSupported = resolvePose();
+            status = "ready (movement=" + movementMode() + ", equipment=" + equipmentSupported
+                    + ", crouch=" + poseSupported + ")";
             plugin.getLogger().info("[clones] Packet renderer " + status);
+            if (!poseSupported) {
+                plugin.getLogger().info("[clones] Crouch mirroring is unavailable on this server "
+                        + "build; clones will keep a standing pose (position and rotation are "
+                        + "unaffected).");
+            }
             return true;
         } catch (Throwable t) {
             status = "initialisation failed: " + t.getClass().getSimpleName() + " " + t.getMessage();
             plugin.getLogger().log(Level.WARNING, "[clones] Packet renderer initialisation failed", t);
             return false;
+        }
+    }
+
+    /**
+     * Resolves everything needed to mirror crouching.
+     *
+     * <p>A fake player has no server entity, so its pose can only be changed with a raw
+     * {@code ClientboundSetEntityDataPacket}. Both the metadata indexes and the {@code Pose}
+     * constants are looked up reflectively (names, not ordinals), so a future server build that
+     * renumbers them is detected here instead of silently sending the wrong index.</p>
+     */
+    private boolean resolvePose() {
+        setEntityDataClass = Reflect.cls("net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket");
+        dataValueClass = Reflect.cls("net.minecraft.network.syncher.SynchedEntityData$DataValue");
+        Class<?> entityClass = Reflect.cls("net.minecraft.world.entity.Entity");
+        Class<?> poseClass = Reflect.cls("net.minecraft.world.entity.Pose");
+        if (setEntityDataClass == null || dataValueClass == null || entityClass == null
+                || poseClass == null) {
+            return false;
+        }
+        // These accessors are protected in the server jar, so they are read with setAccessible.
+        sharedFlagsAccessor = Reflect.staticFieldAny(entityClass, "DATA_SHARED_FLAGS_ID");
+        poseAccessor = Reflect.staticFieldAny(entityClass, "DATA_POSE");
+        standingPose = poseConstant(poseClass, ClonePose.POSE_STANDING);
+        crouchingPose = poseConstant(poseClass, ClonePose.POSE_CROUCHING);
+        boolean usable = sharedFlagsAccessor != null && poseAccessor != null
+                && standingPose != null && crouchingPose != null;
+        if (!usable) {
+            plugin.getLogger().log(Level.FINE, "[clones] pose metadata unavailable: flags="
+                    + (sharedFlagsAccessor != null) + " pose=" + (poseAccessor != null)
+                    + " standing=" + (standingPose != null) + " crouching=" + (crouchingPose != null));
+        }
+        return usable;
+    }
+
+    private static Object poseConstant(Class<?> poseClass, String name) {
+        Object[] constants = poseClass.getEnumConstants();
+        if (constants == null) {
+            return null;
+        }
+        for (Object constant : constants) {
+            if (constant instanceof Enum<?> value && value.name().equals(name)) {
+                return constant;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Sends the sneak pose to every client when (and only when) it changed.
+     *
+     * <p>Two entries are packed together: the shared flag byte and the {@code Pose}. Both are what a
+     * vanilla server syncs for a player that starts or stops crouching. The hitbox used for the
+     * "you hit a mirror image" ray-cast is not affected by any of this - the clone has no server
+     * entity at all.</p>
+     */
+    private void sendPoseIfChanged(Player owner, Clone clone) {
+        if (!poseSupported || !clone.spawned) {
+            return;
+        }
+        boolean sneaking = owner.isSneaking();
+        if (clone.sneaking != null && clone.sneaking == sneaking) {
+            return;
+        }
+        try {
+            Object flags = dataValue(sharedFlagsAccessor, ClonePose.sharedFlags(sneaking));
+            Object pose = dataValue(poseAccessor, sneaking ? crouchingPose : standingPose);
+            if (flags == null || pose == null) {
+                disablePose("metadata value could not be built: " + lastPoseError);
+                return;
+            }
+            Object packet = Reflect.newInstance(setEntityDataClass, clone.entityId, List.of(flags, pose));
+            if (packet == null) {
+                disablePose("ClientboundSetEntityDataPacket constructor not found");
+                return;
+            }
+            sendToAll(packet);
+            clone.sneaking = sneaking;
+        } catch (Throwable t) {
+            disablePose(t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
+    }
+
+    /**
+     * Builds one metadata entry. The record gained a {@code serializer} component in newer
+     * versions, so both shapes are tried; the accessor itself knows which serializer it needs.
+     */
+    private Object dataValue(Object accessor, Object value) {
+        // The record's shape moved between versions:
+        //   1.21.1 : DataValue(int id, EntityDataSerializer serializer, T value)
+        //   other  : DataValue(EntityDataAccessor id, [EntityDataSerializer,] T value)
+        // so the first argument is chosen from the constructor's own parameter type instead of
+        // being assumed. The accessor's serializer is obtained through whichever getter exists.
+        Object serializer = Reflect.call(accessor, "serializer");
+        if (serializer == null) {
+            serializer = Reflect.call(accessor, "getSerializer");
+        }
+        Object id = Reflect.call(accessor, "id");
+        for (java.lang.reflect.Constructor<?> ctor : dataValueClass.getDeclaredConstructors()) {
+            Class<?>[] params = ctor.getParameterTypes();
+            if (params.length < 2 || params.length > 3) {
+                continue;
+            }
+            Object first = params[0] == int.class ? id : accessor;
+            if (params[0] == int.class && !(first instanceof Integer)) {
+                continue;
+            }
+            Object[] args;
+            if (params.length == 3) {
+                if (serializer == null || !params[1].isInstance(serializer)) {
+                    continue;
+                }
+                args = new Object[]{first, serializer, value};
+            } else {
+                args = new Object[]{first, value};
+            }
+            try {
+                ctor.setAccessible(true);
+                return ctor.newInstance(args);
+            } catch (Throwable t) {
+                lastPoseError = "DataValue(" + params.length + " args): "
+                        + t.getClass().getSimpleName() + ": " + t.getMessage();
+            }
+        }
+        if (lastPoseError == null) {
+            lastPoseError = "no usable DataValue constructor (serializer=" + describe(serializer) + ")";
+        }
+        return null;
+    }
+
+    private static String describe(Object value) {
+        return value == null ? "null" : value.getClass().getName();
+    }
+
+    /** Turns crouch mirroring off for this session instead of throwing on every tick. */
+    private void disablePose(String reason) {
+        poseSupported = false;
+        if (!poseFailureLogged) {
+            poseFailureLogged = true;
+            plugin.getLogger().warning("[clones] Crouch mirroring disabled (" + reason
+                    + "); clones keep a standing pose. Position/rotation are unaffected.");
         }
     }
 
@@ -139,6 +297,8 @@ public final class PacketCloneRenderer implements CloneRenderer {
         double lastZ;
         boolean spawned;
         String lastEquipment = "";
+        /** Last sneak state sent to the clients; {@code null} forces a resend after a respawn. */
+        Boolean sneaking;
 
         Clone(UUID owner, UUID profileId, String name, int entityId, Object gameProfile) {
             this.owner = owner;
@@ -375,6 +535,8 @@ public final class PacketCloneRenderer implements CloneRenderer {
         }
         sendToAll(packet);
         clone.spawned = true;
+        clone.sneaking = null; // a (re)spawned entity starts with default metadata: send the pose
+        sendPoseIfChanged(owner, clone);
         clone.lastX = loc.getX();
         clone.lastY = loc.getY();
         clone.lastZ = loc.getZ();
@@ -405,6 +567,7 @@ public final class PacketCloneRenderer implements CloneRenderer {
         if (!clone.spawned) {
             spawnEntity(owner, clone, mirrored);
             sendEquipmentIfChanged(owner, clone);
+            sendPoseIfChanged(owner, clone);
             return;
         }
         Location previous = clone.lastLocation;
@@ -413,6 +576,7 @@ public final class PacketCloneRenderer implements CloneRenderer {
                 && Math.abs(previous.getYaw() - mirrored.getYaw()) < 1.0f
                 && Math.abs(clone.lastPitch - mirrored.getPitch()) < 1.0f) {
             sendEquipmentIfChanged(owner, clone);
+            sendPoseIfChanged(owner, clone);
             return;
         }
         Object packet = buildMovePacket(clone, mirrored);
@@ -421,12 +585,24 @@ public final class PacketCloneRenderer implements CloneRenderer {
             despawnEntity(clone);
             spawnEntity(owner, clone, mirrored);
             sendEquipmentIfChanged(owner, clone);
+            sendPoseIfChanged(owner, clone);
             return;
         }
+        // A relative move packet carries a delta, so the reference position has to advance with it.
+        // Leaving these at the spawn position made every packet carry the *total* offset since the
+        // spawn, and the client adds each delta to what it already has: the rendered clone ran away
+        // from the real mirror as soon as its owner moved (measured live: 21 blocks off after a
+        // 4-block walk, growing with every step). Keeping the reference up to date fixes that, and
+        // also stops a stale yaw from making every update look like a turn.
+        clone.lastX = mirrored.getX();
+        clone.lastY = mirrored.getY();
+        clone.lastZ = mirrored.getZ();
+        clone.lastYaw = mirrored.getYaw();
         clone.lastLocation = mirrored.clone();
         clone.lastPitch = mirrored.getPitch();
         sendToAll(packet);
         sendEquipmentIfChanged(owner, clone);
+        sendPoseIfChanged(owner, clone);
     }
 
     private boolean hasAbsoluteTeleportConstructor() {

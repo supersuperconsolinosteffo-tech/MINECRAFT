@@ -76,6 +76,47 @@ async function waitChat(re, timeout = 30000) {
   }
   return null;
 }
+
+/**
+ * Turns a bot and waits until the server has actually been told about the rotation.
+ *
+ * `<bot>.lookAt(point, true)` looks tempting but is a trap: mineflayer updates its local yaw/pitch
+ * and sets the "already sent" marker to the *new* values, so the physics tick that transmits
+ * rotations sees no change and never sends a packet. A human client would turn, the server would
+ * still see the old rotation, and any server-side ray-cast (swing at a clone, wind charge aim) is
+ * evaluated against a direction the client never had. Passing `false` uses the normal rotation path
+ * and the returned promise resolves once the rotation is on the wire.
+ */
+async function lookAt(bot, point) {
+  await bot.lookAt(point, false);
+}
+
+
+/**
+ * Drops a bot onto a target and swings while it falls, until the round resolves.
+ *
+ * A mace smash needs the attacker to be *within reach* (about 3 blocks) **and** to have fallen more
+ * than 1.5 blocks, and that window is short: waiting a fixed time from outside means the bot often
+ * lands first, which turns the swing into a harmless flat hit (fall distance back to 0). Flat hits
+ * cost nothing and do not spend the round's single attempt, so swinging a few times during the drop
+ * is both safe and deterministic.
+ *
+ * The look-down is sent while the bot is still on the ground (`lookAt` waits for the packet), so the
+ * server has the right pitch for the whole fall.
+ */
+async function smash(rcon, bot, target, options = {}) {
+  const height = options.height || 7;
+  const swings = options.swings || 8;
+  const gap = options.gap || 90;
+  await lookAt(bot, target.entity.position.offset(0, 1.0, 0));
+  const p = target.entity.position;
+  await rcon.cmd(`tp ${bot.username} ${p.x} ${p.y + height} ${p.z}`);
+  for (let i = 0; i < swings; i++) {
+    await sleep(gap);
+    bot.attack(target.entity);
+  }
+}
+
 function resetChat() { cursor = chat.length; }
 function chatTexts() { return chat.map((c) => c.text); }
 
@@ -130,5 +171,5 @@ function summary() {
 
 module.exports = {
   HOST, PORT, sleep, clean, rcon, join, waitChat, resetChat, chatTexts,
-  readLog, probeLines, logLines, markLog, logSinceMark, record, summary, results,
+  readLog, probeLines, logLines, markLog, logSinceMark, record, summary, results, lookAt, smash,
 };

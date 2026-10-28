@@ -52,6 +52,7 @@ public final class Messages {
         DEFAULTS.put("round.interference", "&cOnly the chosen player may fight this round.");
         DEFAULTS.put("round.wrong-item", "&cThe Mace is your only weapon this round.");
         DEFAULTS.put("round.drop-denied", "&cYou cannot drop the mace - the attempt is spent.");
+        DEFAULTS.put("item.swap.drop-denied", "&cYou cannot drop the swap - it belongs to the match.");
         DEFAULTS.put("round.wind-charge", "&bWind charge spent. &7The mace is still yours.");
         DEFAULTS.put("round.needs-smash", "&7A flat hit does nothing - &ejump and &f&lSMASH &eonto them.");
         DEFAULTS.put("round.revived", "&7You were put back on your feet - &conly a mace smash eliminates&7.");
@@ -112,6 +113,8 @@ public final class Messages {
         DEFAULTS.put("item.mace.lore", "&7One strike.|&7One elimination.|&8The mace chose you.");
         DEFAULTS.put("item.wind.name", "&b&lWIND CHARGE");
         DEFAULTS.put("item.wind.lore", "&7Leap into the air.|&8One use only.");
+        DEFAULTS.put("item.swap.name", "&d&lCLONE SWAP");
+        DEFAULTS.put("item.swap.lore", "&7Right-click to trade places with your mirror.|&7Your clone takes your old spot.|&8One use per match.");
         DEFAULTS.put("item.compass.name", "&a&lJOIN MACE ROULETTE");
         DEFAULTS.put("item.compass.lore", "&7Right-click to join the queue.");
         DEFAULTS.put("lobby.joined-via-compass", "&aJoining the queue...");

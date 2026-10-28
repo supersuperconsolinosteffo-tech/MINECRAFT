@@ -35,6 +35,21 @@ def _add(jar, arc_name, data):
     jar.writestr(info, data)
 
 
+def _stamp_version(plugin_yml, version):
+    """Replace the top-level ``version:`` line of plugin.yml with the build's version."""
+    out = []
+    stamped = False
+    for line in plugin_yml.splitlines():
+        if not stamped and line.startswith('version:'):
+            out.append('version: ' + version)
+            stamped = True
+        else:
+            out.append(line)
+    if not stamped:
+        out.append('version: ' + version)
+    return '\n'.join(out) + '\n'
+
+
 def main():
     classes_dir, resources_dir, jar_path, version = sys.argv[1:5]
     entries = collect_classes(classes_dir)
@@ -52,7 +67,13 @@ def main():
                 print('error: missing resource ' + name, file=sys.stderr)
                 return 1
             with open(path, 'rb') as handle:
-                _add(jar, name, handle.read())
+                data = handle.read()
+            if name == 'plugin.yml':
+                # The build script owns the version (it also names the jar and fills the manifest),
+                # so it is stamped into the packaged descriptor: a stale literal in the source tree
+                # can never make the running plugin report the wrong version again.
+                data = _stamp_version(data.decode('utf-8'), version).encode('utf-8')
+            _add(jar, name, data)
         if os.path.isdir(os.path.join(resources_dir, 'assets')):
             for base, _dirs, files in os.walk(os.path.join(resources_dir, 'assets')):
                 for name in files:

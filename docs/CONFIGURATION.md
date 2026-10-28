@@ -4,7 +4,7 @@ Two files, both generated on first start in `plugins/MaceRoulette/`:
 
 * `config.yml` — gameplay, arena, lobby, timings, items and UI toggles (49 keys, every one of
   them read and validated by `ConfigModel`).
-* `messages.yml` — every player-facing string (99 keys, grouped with comments).
+* `messages.yml` — every player-facing string (109 keys, grouped with comments).
 
 Reload both with `/maceroulette reload`. Every value is validated when it is loaded: an invalid /
 out-of-range value is **reported in the console and replaced by a safe default**; the plugin never
@@ -77,8 +77,9 @@ default and log a warning.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `enabled` | `true` | master switch for `/swap`, the action-bar indicator and the rule itself |
+| `enabled` | `true` | master switch for the swap (item and `/swap`), the action-bar indicator and the rule itself |
 | `effects` | `true` | portal particles + enderman sounds when a swap happens |
+| `item-material` | `ECHO_SHARD` | material of the `CLONE SWAP` item; the item is recognised by its PDC tag, so changing this never affects ordinary items (an invalid name warns and falls back to `ECHO_SHARD`) |
 
 ## `clones`
 
