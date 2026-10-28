@@ -160,6 +160,11 @@ Everything below was executed against a real Paper 1.21.1-128 server with the sh
   messages balanced (`Build` 2127 blocks → `Restore` 2127 blocks).
 * **`/maceroulette info`** mid-round: `State: ATTACK`, `Alive: 4`, `Round: 1`, `Clones: 4 (packets …,
   movement=MoveEntity(PosRot+Pos), equipment=true)`.
+* **Centre mace `ItemDisplay`** sampled once per 700 ms through a whole round:
+  `COUNTDOWN → none`, `ROUND_INTRO → 1 display`, `ASSASSIN_ANNOUNCE → 1 display`,
+  `MACE_TRAVEL → 1 display`, `ATTACK → none`. That is the designed lifecycle: the decorative mace
+  hovers over the centre until it flies into the chosen player's hands, so its absence during
+  `ATTACK` is expected (and the earlier "item_display missing mid-round" note was this, not a bug).
 
 ## 6. Bugs found by live testing (and fixed)
 

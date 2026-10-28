@@ -48,7 +48,7 @@ fails soft.
 | Actual player skin via fake player/packet rendering (not an armour stand with a head) | implemented & live-exercised (packets), visuals not eyeballed | `PacketCloneRenderer`: `ClientboundPlayerInfoUpdatePacket` (profile copies the real skin properties) + `ClientboundAddEntityPacket`; `/maceroulette info` reports the active path |
 | Animation sync | **partial** (position, yaw, pitch, held item/armour) | arm-swing/walk animation packets are *not* mirrored; documented limitation |
 | `/swap` once per match per player, survives rounds and disconnects, teleports to Q, clone stays correct, effect, ActionBar READY/USED, clear double-use feedback | implemented & unit-tested (rules) | `SwapManager`, `MatchSession.useSwap`, `UIManager.swapIndicator` |
-| Centre decorative mace (ItemDisplay) flying to the chosen player with animation/particles/sounds | implemented | `MaceManager.animateTo` |
+| Centre decorative mace (ItemDisplay) flying to the chosen player with animation/particles/sounds | implemented & live-observed (display present in ROUND_INTRO/ASSASSIN_ANNOUNCE/MACE_TRAVEL, gone in ATTACK) | `MaceManager.animateTo` |
 | Exactly 1 Mace + 1 Wind Charge per round | implemented | `GameManager.deliverItems` + `ItemFactory` (tagged items, purge before giving) |
 | Only the selected assassin may attack | implemented | `MatchListener.onDamageByEntity` + `MatchSession.isActiveAssassin` |
 | One attempt per round: success eliminates, miss/clone hit/timeout ends round, no duplication | implemented & unit-tested | `GameManager.resolveRound` guard, `MatchSession.consumeAttempt/resolveRoundWithoutHit`, `ItemFactory` purge + drop/pickup/craft guards |
