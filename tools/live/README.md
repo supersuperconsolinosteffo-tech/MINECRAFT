@@ -1,7 +1,7 @@
 # Live regression suites
 
 These are the scripts that produced the live evidence in
-[`docs/TESTING.md`](../../docs/TESTING.md) §5.6–§5.7. They drive **real protocol clients**
+[`docs/TESTING.md`](../../docs/TESTING.md) §5.6–§5.8. They drive **real protocol clients**
 (`mineflayer`) against a **real Paper server**, so they exercise packets, inventories, damage
 events, chat and the state machine end to end — not mocks.
 
@@ -20,6 +20,10 @@ They are *not* part of the plugin build and are never shipped in the jar.
 | `fix_skin.js` | 4 | 7 | Skin-property plumbing (needs the probe plugin's `/addskin`, see below) |
 | `fix_polish.js` | 4 | 27 | **1.2.1.** Clone crouching, read from a *second* client's raw `entity_metadata` packet (`flags=2 pose=5` on sneak, `0/0` on stand, 10/10 rapid toggles, still mirrored, no cross-talk, survives a round change, the rendered clone stays on the mirror while the player walks) plus the swap item end to end (one per living player in slot 8, right-click lands exactly on the mirror spot, item consumed, second click inert, `/swap` refused by the same rule, drop refused, revoked on elimination and at match end) |
 | `fix_swap_lifecycle.js` | 4 | 9 | **1.2.1.** Item lifecycle: one per living player, left-click inert, another hotbar slot inert, mid-round disconnect survived, a rejoining player gets none, a disconnect cannot duplicate it, an out-of-match player cannot swap, nothing survives `/mr stop`, only the join compass remains |
+| `fix_spawn_ring.js` | 4/6/8 | 23 | **1.2.2.** The 2N spawn ring: 8/12/16 distinct slots at N = 4/6/8, every player on the ring (radius 13.00), every clone exactly opposite its owner, the closest player↔clone pair 5.07 blocks apart at N = 8, nobody on another player's clone, the centre and the reflection formula unchanged, and the formation recomputed every round |
+| `fix_head_swing.js` | 4 | 26 | **1.2.2.** Clone head + arm swing on the wire: `entity_head_rotation` and `animation` addressed to the clone id, left/right/up/down, during the freeze, while walking and crouching, eight alternating rotations, zero packets while the owner is still, ≤ 1 packet per tick while turning, one animate packet per swing (5/10/moving/crouching), and proof that the swings are purely visual (healths, alive count and round state unchanged, a real smash still works) |
+| `fix_freeze.js` | 4 | 24 | **1.2.2.** Round-start freeze and its exact release: walk/sprint/jump/knockback blocked (0.00 blocks), formation unchanged, movement unlocked within 700 ms of the mace + wind charge grant and only in `ATTACK`, the next round re-freezes the survivors, a disconnect during the freeze removes the player and leaves nobody frozen, and the attack timeout ends the round without leaving anybody frozen |
+| `fix_counts.js` | 8 + 1 | 15 | **1.2.2.** Chat vs **action bar** vs **boss bar** for 1…8 queued players (all `n/8`), the 8-player countdown and its bar, a ninth player refused, leaving cancels the countdown, the in-match bar, the bar between matches, and no UI ever showing the 4-player minimum |
 | `diag_mirror.js` | 2 | — | Diagnostic (no assertions): samples the clone a second client renders while its owner walks, jumps and turns, printing the error against `Q = 2C − P`. This is how the relative-move drift was measured (21.20 blocks off after a 4-block walk before the fix, 0.00 after) |
 | `diag_clonehit.js` | 4 | — | Diagnostic (no assertions): swings at a clone and prints the round state, every player's position, the item in hand, the client and server rotations and the chat reply, so a missing hit can be attributed |
 | `vanilla.js` | 1 | — | Control experiment: proves a block click alone launches 0 wind charges and the follow-up `use_item` launches 1 (i.e. the throw is vanilla's own fallback path) |

@@ -30,7 +30,7 @@ public final class Messages {
         DEFAULTS.put("leave.success", "&eYou left the queue.");
         DEFAULTS.put("leave.not-in", "&cYou are not in the queue.");
         DEFAULTS.put("leave.running", "&cYou cannot leave while the match is running.");
-        DEFAULTS.put("queue.waiting", "&7Waiting for players &8(&f{current}/{min}&8)");
+        DEFAULTS.put("queue.waiting", "&7Waiting for players &8(&f{current}/{max}&8)");
         DEFAULTS.put("countdown.start", "&bMatch starting in &f{seconds}s &7- &f{current}&7 players ready.");
         DEFAULTS.put("countdown.tick", "&7Starting in &f{seconds}&7...");
         DEFAULTS.put("countdown.cancelled", "&cNot enough players - countdown cancelled.");
@@ -105,7 +105,7 @@ public final class Messages {
         DEFAULTS.put("info.lines", "&7State: &f{state}|&7Queue: &f{queue}|&7Alive: &f{alive}|&7Round: &f{round}|&7Arena radius: &f{radius}|&7Clones: &f{clones}|&7Center: &f{x}, {y}, {z} ({world})|&7Lobby: &f{lx}, {ly}, {lz} ({lworld})");
         DEFAULTS.put("info.footer", "&8&m---------------------------");
         DEFAULTS.put("bossbar.generic", "&b&lMACE ROULETTE &8- &7Round &f{round} &8- &7Alive &f{alive} &8- &7{phase}");
-        DEFAULTS.put("bossbar.waiting", "Waiting for players ({current}/{min})");
+        DEFAULTS.put("bossbar.waiting", "Waiting for players ({current}/{max})");
         DEFAULTS.put("bossbar.countdown", "Starting in {seconds}s");
         DEFAULTS.put("bossbar.attack", "{player} holds the Mace");
         DEFAULTS.put("bossbar.transition", "Next round...");

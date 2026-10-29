@@ -20,7 +20,7 @@ leave.not-in: "&cYou are not in the queue."
 leave.running: "&cYou cannot leave while the match is running."
 
 # --- queue ---
-queue.waiting: "&7Waiting for players &8(&f{current}/{min}&8)"
+queue.waiting: "&7Waiting for players &8(&f{current}/{max}&8)"
 
 # --- countdown ---
 countdown.start: "&bMatch starting in &f{seconds}s &7- &f{current}&7 players ready."
@@ -121,7 +121,7 @@ info.footer: "&8&m---------------------------"
 
 # --- bossbar ---
 bossbar.generic: "&b&lMACE ROULETTE &8- &7Round &f{round} &8- &7Alive &f{alive} &8- &7{phase}"
-bossbar.waiting: "Waiting for players ({current}/{min})"
+bossbar.waiting: "Waiting for players ({current}/{max})"
 bossbar.countdown: "Starting in {seconds}s"
 bossbar.attack: "{player} holds the Mace"
 bossbar.transition: "Next round..."

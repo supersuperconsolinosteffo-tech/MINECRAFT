@@ -43,7 +43,10 @@ public final class EliminationManager {
                 || result == MatchSession.EliminateResult.ALREADY_GONE) {
             return false;
         }
-        eliminatedThisMatch.add(victim.getUniqueId());
+        if (eliminatedThisMatch.add(victim.getUniqueId())) {
+            // An eliminated player is free again immediately (and leaves the formation).
+            plugin.freeze().release(victim);
+        }
         plugin.clones().removeClone(victim);
         plugin.items().purge(victim);
 
@@ -76,7 +79,7 @@ public final class EliminationManager {
         }
         player.addPotionEffect(new PotionEffect(PotionEffectType.NIGHT_VISION, Integer.MAX_VALUE, 0, false, false, false));
         if (target != null && target.getWorld() != null) {
-            player.teleport(target);
+            plugin.freeze().teleport(player, target);
         }
         plugin.ui().particles(target, Particle.SOUL, 15, 0.6);
     }
@@ -114,7 +117,8 @@ public final class EliminationManager {
         player.setFoodLevel(20);
         player.setSaturation(20.0f);
         player.setFallDistance(0.0f);
-        player.teleport(plugin.arena().clampInsideArena(player.getLocation(), 1.2));
+        plugin.freeze().teleport(player,
+                plugin.arena().clampInsideArena(player.getLocation(), 1.2));
         plugin.clones().refresh(player);
         plugin.ui().send(player, "round.revived");
     }

@@ -2,6 +2,63 @@
 
 All notable changes to Mace Roulette. The plugin targets Paper 1.21.1+ / Java 21.
 
+## 1.2.2 — bug-fix session
+
+Five reported defects and one round-start requirement. Nothing was redesigned; the arena, the clone
+system, the combat rules and the match architecture are untouched.
+
+### Fixed
+
+* **The clone's head now follows the owner's look direction** (left/right, up/down, rapid turns, while
+  moving, while crouching). The body yaw already arrived in the move packet, but no
+  `ClientboundRotateHeadPacket` was ever sent, so the client kept the spawn-time head yaw. Root cause
+  of *both* this and the missing arm swing: the packet builder verified its own buffer with
+  `FriendlyByteBuf.copy()`, which resolves to netty's `AbstractByteBuf.copy()` and returns a plain
+  `ByteBuf` without `readVarInt()` — the check failed on every call and both features were silently
+  disabled at runtime. The verification now reads a `duplicate()` of the backing buffer.
+* **The clone reproduces the owner's arm swing** (one `ClientboundAnimatePacket` per real swing),
+  including rapid swings, while moving and while crouching. Purely visual: no damage, no hit
+  detection, no attempt spent, no round-state change. A real smash afterwards still eliminates.
+* **The clone wears the owner's skin.** Two real causes: the Bukkit-API property copy short-circuited
+  the server-side `GameProfile` copy, and authlib 6's `Property` exposes record accessors
+  (`name()/value()/signature()`), so reading `getName()/getValue()/getSignature()` produced nameless,
+  valueless properties. Both sources are now merged (signed copies preferred) through a
+  version-agnostic accessor. A malformed property is skipped instead of being sent — sending one made
+  the `player_info_update` encoding throw and **disconnected every client**.
+* **Spawn positions**: one alternating ring of `2N` slots (`2π/(2N)`), players on N consecutive slots,
+  clones diametrically opposite. Before, players were spread at `2π/N`, so with an even player count
+  every clone landed exactly on another player's spawn.
+* **Count UI**: `queue.waiting` and `bossbar.waiting` printed the *minimum* (`4`) while the chat line
+  printed the *maximum* (`8`). Both now use the configured capacity. The waiting/countdown boss bar,
+  which was configured but never shown (the bar was only created when a match started), is now shown
+  to queued players.
+
+### Added
+
+* **Round-start formation**: every round recomputes the 2N circle for the current living count,
+  teleports the survivors onto it and recreates/updates their clones before the mace selection starts.
+* **Round-start freeze**: players cannot walk, sprint, jump or be knocked around from the formation
+  until the mace **and** the wind charge are in the assassin's inventory; movement is released exactly
+  at that moment. The lock is derived from the state machine (`ROUND_INTRO`, `ASSASSIN_ANNOUNCE`,
+  `MACE_TRAVEL`), so no code path can forget to clear it, and a 10-tick safety sweep plus
+  `releaseAll()` on every exit path guarantee nobody stays frozen. Plugin teleports, the mace
+  animation and clone updates are unaffected.
+* **A hung round can no longer stay hung**: the attack phase now carries a wall-clock deadline next to
+  the scheduled timer, enforced by the existing 10-tick safety task (which already re-derives the
+  movement freeze from the state machine). One round in the first full 1.2.2 battery stayed in
+  `ATTACK` for 71 s without an elimination, a timeout or any log line, and never reproduced in six
+  replays; both mechanisms now call the same idempotent `resolveRound(TIMEOUT, …)`, and the safety
+  task logs `The attack timer did not fire for round N …` when it has to step in.
+* New live suites `fix_spawn_ring.js` (23), `fix_head_swing.js` (26), `fix_freeze.js` (24) and
+  `fix_counts.js` (15). Headless suite grew from 222 to **260** assertions.
+* Suites fixed while running the final battery (test defects, not plugin defects): a stale packet
+  listener in `fix_head_swing.js` that counted every swing twice once the viewer changed, an
+  inventory sample taken in the same millisecond as the grant and a hard-coded "the quitter is Carol"
+  assumption in `fix_freeze.js`, a display sample taken outside the ~4 s window in which the
+  decoration exists in `preserve.js`, and a hard-coded "four players are alive" in
+  `fix_head_swing.js` that is wrong in a round that continues with three. `fix_counts.js` now also asserts the **boss bar** and the
+  **action bar** on every count 1…8, not only their texts.
+
 ## 1.2.1 — polish release
 
 Two requested gameplay refinements, verified on a live Paper 1.21.1-128 server. No existing system was

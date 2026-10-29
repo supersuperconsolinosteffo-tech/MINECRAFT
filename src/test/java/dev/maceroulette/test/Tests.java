@@ -265,59 +265,102 @@ public final class Tests {
     // ------------------------------------------------------------------ spawn layout
 
     private static void spawnLayoutTests() {
-        group("circular spawn layout (4-8 players)");
+        group("circular spawn layout (alternating player/clone ring)");
         Vec2 center = new Vec2(0.5, 0.5);
+        double radius = 13.0;
         for (int count = 4; count <= 8; count++) {
-            List<SpawnPoint> points = CircleGeometry.spawnLayout(count, center, 13.0);
-            checkEquals("player count " + count + " creates " + count + " spawns", count, points.size());
+            List<SpawnPoint> points = CircleGeometry.spawnLayout(count, center, radius);
+            checkEquals("player count " + count + " creates " + count + " player spawns",
+                    count, points.size());
+            checkEquals("the ring has 2N slots for " + count + " players",
+                    2 * count, CircleGeometry.spawnSlots(count));
+
+            // --- one player per slot, all on the same circle
             Set<String> unique = new HashSet<>();
             for (SpawnPoint point : points) {
-                unique.add(String.format("%.2f:%.2f", point.x(), point.z()));
+                unique.add(String.format("%.3f:%.3f", point.x(), point.z()));
             }
-            checkEquals("spawn positions are unique for " + count + " players", count, unique.size());
-            double expectedStep = 2 * Math.PI / count;
-            boolean anglesOk = true;
-            for (int i = 0; i < points.size(); i++) {
-                if (Math.abs(points.get(i).angle() - expectedStep * i) > 1e-9) {
-                    anglesOk = false;
-                }
-            }
-            check("angles follow 2*PI*i/N for " + count, anglesOk);
-            boolean inside = true;
-            for (SpawnPoint point : points) {
-                if (CircleGeometry.distance(new Vec2(point.x(), point.z()), center) > 13.0 + 1e-6) {
-                    inside = false;
-                }
-            }
-            check("all spawns are inside the platform for " + count, inside);
+            checkEquals("player positions are unique for " + count, count, unique.size());
             boolean oneCircle = true;
             for (SpawnPoint point : points) {
-                if (Math.abs(CircleGeometry.distance(new Vec2(point.x(), point.z()), center) - 13.0) > 1e-6) {
+                if (Math.abs(CircleGeometry.distance(new Vec2(point.x(), point.z()), center)
+                        - radius) > 1e-6) {
                     oneCircle = false;
                 }
             }
-            check("every spawn lies exactly on the circle r = " + 13.0 + " for " + count, oneCircle);
-            boolean cartesianOk = true;
+            check("every player spawns exactly on the circle r = " + radius + " for " + count,
+                    oneCircle);
+
+            // --- the step is 2*PI/(2N) and the players occupy consecutive slots 0..N-1
+            double expectedStep = 2 * Math.PI / (2 * count);
+            checkNear("angle step is 2*PI/(2N) for " + count, expectedStep,
+                    CircleGeometry.spawnAngleStep(count), 1e-12);
+            boolean consecutive = true;
             for (int i = 0; i < points.size(); i++) {
-                SpawnPoint point = points.get(i);
-                double angle = 2 * Math.PI * i / count;
-                if (Math.abs(point.x() - (center.x() + 13.0 * Math.cos(angle))) > 1e-9
-                        || Math.abs(point.z() - (center.z() + 13.0 * Math.sin(angle))) > 1e-9) {
-                    cartesianOk = false;
+                if (Math.abs(points.get(i).angle() - expectedStep * i) > 1e-9) {
+                    consecutive = false;
+                }
+                double expectedX = center.x() + radius * Math.cos(expectedStep * i);
+                double expectedZ = center.z() + radius * Math.sin(expectedStep * i);
+                if (Math.abs(points.get(i).x() - expectedX) > 1e-9
+                        || Math.abs(points.get(i).z() - expectedZ) > 1e-9) {
+                    consecutive = false;
                 }
             }
-            check("x = cx + r*cos(a) and z = cz + r*sin(a) for " + count, cartesianOk);
-            // The clone of every spawn lands exactly on the opposite side of the same circle,
-            // because Q = 2C - P mirrors a point of a centred circle onto itself.
-            boolean mirrorOnCircle = true;
+            check("players occupy the N consecutive slots angle = 2*PI*i/(2N) for " + count,
+                    consecutive);
+
+            // --- every clone sits on the opposite slot, on the same circle
+            boolean clonesOnRing = true;
+            boolean clonesOpposite = true;
+            Set<String> clonePositions = new HashSet<>();
             for (SpawnPoint point : points) {
-                Vec2 mirrored = CircleGeometry.mirror(new Vec2(point.x(), point.z()), center);
-                double mirroredRadius = CircleGeometry.distance(mirrored, center);
-                if (Math.abs(mirroredRadius - 13.0) > 1e-6) {
-                    mirrorOnCircle = false;
+                Vec2 clone = CircleGeometry.mirror(new Vec2(point.x(), point.z()), center);
+                clonePositions.add(String.format("%.3f:%.3f", clone.x(), clone.z()));
+                if (Math.abs(CircleGeometry.distance(clone, center) - radius) > 1e-6) {
+                    clonesOnRing = false;
+                }
+                // A full half turn across the centre: the two offsets are exactly opposite.
+                double dot = ((point.x() - center.x()) * (clone.x() - center.x())
+                        + (point.z() - center.z()) * (clone.z() - center.z()))
+                        / (radius * radius);
+                if (Math.abs(dot + 1.0) > 1e-9) {
+                    clonesOpposite = false;
                 }
             }
-            check("mirrored clones stay on the same circle for " + count, mirrorOnCircle);
+            check("every clone stays on the same circle for " + count, clonesOnRing);
+            check("every clone is exactly diametrically opposite its owner for " + count,
+                    clonesOpposite);
+            checkEquals("clone positions are unique for " + count, count, clonePositions.size());
+
+            // --- the critical property: 2N distinct positions, no player on a clone slot
+            Set<String> all = new HashSet<>(unique);
+            all.addAll(clonePositions);
+            checkEquals("player and clone positions form 2N distinct slots for " + count,
+                    2 * count, all.size());
+            boolean noPlayerOnClone = true;
+            for (SpawnPoint point : points) {
+                Vec2 ownClone = CircleGeometry.mirror(new Vec2(point.x(), point.z()), center);
+                for (SpawnPoint other : points) {
+                    double gap = Math.hypot(other.x() - ownClone.x(), other.z() - ownClone.z());
+                    if (gap < 1.0E-6) {
+                        noPlayerOnClone = false;
+                    }
+                }
+            }
+            check("no real player spawns on any clone position for " + count, noPlayerOnClone);
+
+            // --- neighbouring players are far enough apart to never overlap (0.6 wide bodies)
+            double minGap = Double.MAX_VALUE;
+            for (int i = 0; i < points.size(); i++) {
+                for (int j = i + 1; j < points.size(); j++) {
+                    minGap = Math.min(minGap, Math.hypot(points.get(i).x() - points.get(j).x(),
+                            points.get(i).z() - points.get(j).z()));
+                }
+            }
+            check("nearest two players on the " + count + "-player ring are "
+                    + String.format("%.2f", minGap) + " blocks apart (>= 2.0)", minGap >= 2.0);
+
             boolean facingCenter = true;
             for (SpawnPoint point : points) {
                 double dx = center.x() - point.x();
@@ -331,9 +374,23 @@ public final class Tests {
             }
             check("players spawn facing the arena center for " + count, facingCenter);
         }
-    }
 
-    // ------------------------------------------------------------------ arena plan
+        // --- a round that lost players simply re-forms with fewer slots
+        for (int alive = 2; alive <= 3; alive++) {
+            List<SpawnPoint> layout = CircleGeometry.spawnLayout(alive, center, radius);
+            checkEquals("a " + alive + "-player round gets " + (2 * alive) + " ring slots",
+                    2 * alive, CircleGeometry.spawnSlots(alive));
+            boolean distinct = true;
+            for (SpawnPoint point : layout) {
+                Vec2 clone = CircleGeometry.cloneSlot(point.index(), alive, center, radius);
+                if (clone == null || CircleGeometry.distance(clone, center) > radius + 1e-6) {
+                    distinct = false;
+                }
+            }
+            check("cloneSlot() returns a mirrored position for every " + alive
+                    + "-player layout slot", distinct);
+        }
+    }
 
     private static void arenaPlanTests() {
         group("circular arena generation");
@@ -436,6 +493,31 @@ public final class Tests {
                         && !GameState.SHRINKING.isSwapAllowed() && !GameState.WAITING.isSwapAllowed());
         check("combat locked outside ATTACK", GameState.ATTACK.isCombatLocked() == false
                 && GameState.ROUND_INTRO.isCombatLocked());
+
+        // --- movement freeze: derived from the state, never toggled by hand
+        check("movement is locked during the whole mace selection",
+                GameState.ROUND_INTRO.isMovementLocked()
+                        && GameState.ASSASSIN_ANNOUNCE.isMovementLocked()
+                        && GameState.MACE_TRAVEL.isMovementLocked());
+        check("movement is unlocked exactly in ATTACK (items granted)",
+                !GameState.ATTACK.isMovementLocked());
+        boolean lockedOnlyWhereIntended = true;
+        for (GameState value : GameState.values()) {
+            boolean expected = value == GameState.ROUND_INTRO
+                    || value == GameState.ASSASSIN_ANNOUNCE
+                    || value == GameState.MACE_TRAVEL;
+            if (value.isMovementLocked() != expected) {
+                lockedOnlyWhereIntended = false;
+            }
+        }
+        check("no other phase freezes the players", lockedOnlyWhereIntended);
+        boolean lockImpliesMatch = true;
+        for (GameState value : GameState.values()) {
+            if (value.isMovementLocked() && (!value.isInMatch() || !value.isSwapAllowed())) {
+                lockImpliesMatch = false;
+            }
+        }
+        check("every locked phase is a live, in-match phase", lockImpliesMatch);
     }
 
     // ------------------------------------------------------------------ match session
@@ -647,6 +729,24 @@ public final class Tests {
         checkEquals("multiple placeholders", "a=1 b=2", Messages.apply("a={a} b={b}", "a", "1", "b", "2"));
         checkEquals("missing values become empty", "x=", Messages.apply("x={v}", "v", null));
         check("the message catalogue is large", Messages.defaults().size() > 80);
+        // The queue counter (action bar + boss bar) must use the same capacity number as the chat
+        // join line, otherwise a player sees "1/8" in chat and "1/4" above the hotbar.
+        String actionBar = Messages.defaults().get("queue.waiting");
+        String bossBar = Messages.defaults().get("bossbar.waiting");
+        String joinLine = Messages.defaults().get("join.success");
+        check("the action bar counter shows the capacity ({max}), like the join message",
+                actionBar != null && actionBar.contains("{current}") && actionBar.contains("{max}")
+                        && !actionBar.contains("{min}"));
+        check("the boss bar counter shows the capacity ({max}), like the join message",
+                bossBar != null && bossBar.contains("{current}") && bossBar.contains("{max}")
+                        && !bossBar.contains("{min}"));
+        check("the join message shows the capacity", joinLine != null && joinLine.contains("{max}"));
+        String actionNumbers = Text.plain(Messages.apply(actionBar,
+                "current", "1", "max", "8", "min", "4")).replaceAll("[^0-9/]", "");
+        String bossBarNumbers = Text.plain(Messages.apply(bossBar,
+                "current", "1", "max", "8", "min", "4")).replaceAll("[^0-9/]", "");
+        checkEquals("both counters show the same numbers", "1/8", actionNumbers);
+        checkEquals("both counters show the same numbers (boss bar)", actionNumbers, bossBarNumbers);
         check("prefix is defined", Messages.defaults().containsKey("prefix"));
         check("colour codes survive parsing", Text.plain("&cRED &lBOLD").equals("RED BOLD"));
         check("colours become components with the right colour",

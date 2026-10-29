@@ -29,6 +29,14 @@ public interface CloneRenderer {
     default void removeAll() { }
 
     /**
+     * Plays the arm-swing animation on the clone.
+     *
+     * <p>Purely cosmetic: this must never feed back into gameplay (no damage, no hit detection,
+     * no attempt accounting). Renderers that cannot animate a body simply do nothing.</p>
+     */
+    default void animateSwing(Player owner) { }
+
+    /**
      * True when the visual body is itself a valid {@code clone_hitbox} entity, so the clone manager
      * does not need to spawn a second invisible hitbox on top of it.
      */

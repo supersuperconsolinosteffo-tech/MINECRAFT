@@ -68,6 +68,22 @@ public final class MatchListener implements Listener {
      * ray-cast here. Real players are resolved by {@link #onDamageByEntity} as usual, so this
      * handler only ever ends the round when a clone is the nearest thing in front of the mace.</p>
      */
+    /**
+     * Mirrors every arm swing on the player's clone.
+     *
+     * <p>Registered separately from {@link #onSwing} on purpose: this handler only sends a cosmetic
+     * animation packet for the fake entity, while {@link #onSwing} is the gameplay ray-cast. Keeping
+     * them apart means a visual animation can never be mistaken for an attack - no damage, no hit
+     * detection, no attempt is spent, no round state changes.</p>
+     */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onSwingVisual(PlayerAnimationEvent event) {
+        if (event.getAnimationType() != PlayerAnimationType.ARM_SWING) {
+            return;
+        }
+        plugin.clones().animateSwing(event.getPlayer());
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onSwing(PlayerAnimationEvent event) {
         if (event.getAnimationType() != PlayerAnimationType.ARM_SWING) {

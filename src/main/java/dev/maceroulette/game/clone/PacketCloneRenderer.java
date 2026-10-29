@@ -67,6 +67,14 @@ public final class PacketCloneRenderer implements CloneRenderer {
     private boolean poseFailureLogged = false;
     private String lastPoseError;
 
+    private Class<?> rotateHeadClass;
+    private Class<?> animateClass;
+    private Class<?> friendlyBufClass;
+    private boolean headSupported = false;
+    private boolean swingSupported = false;
+    private boolean headFailureLogged = false;
+    private boolean swingFailureLogged = false;
+
     public PacketCloneRenderer(JavaPlugin plugin) {
         this.plugin = plugin;
         this.status = "probing server classes";
@@ -126,8 +134,11 @@ public final class PacketCloneRenderer implements CloneRenderer {
                 equipmentSupported = false;
             }
             poseSupported = resolvePose();
+            headSupported = resolveHeadRotation();
+            swingSupported = resolveSwingAnimation();
             status = "ready (movement=" + movementMode() + ", equipment=" + equipmentSupported
-                    + ", crouch=" + poseSupported + ")";
+                    + ", crouch=" + poseSupported + ", head=" + headSupported
+                    + ", swing=" + swingSupported + ")";
             plugin.getLogger().info("[clones] Packet renderer " + status);
             if (!poseSupported) {
                 plugin.getLogger().info("[clones] Crouch mirroring is unavailable on this server "
@@ -185,6 +196,205 @@ public final class PacketCloneRenderer implements CloneRenderer {
             }
         }
         return null;
+    }
+
+    /**
+     * Resolves the two "look" packets a real player uses: {@code ClientboundRotateHeadPacket} for
+     * the head and {@code ClientboundAnimatePacket} for the arm swing.
+     *
+     * <p>Neither packet has a constructor that takes an entity id on 1.21.1 - the server builds
+     * them from a live {@code Entity}, which a fake clone does not have. Both, however, have the
+     * {@code (FriendlyByteBuf)} constructor that the network layer uses to decode them, so the
+     * packet is built by writing exactly the two fields the codec writes and then verifying the
+     * decoded values. If a future build changes the layout the verification fails and the feature
+     * is switched off with a single warning instead of sending a corrupt packet.</p>
+     */
+    private boolean resolveHeadRotation() {
+        rotateHeadClass = Reflect.cls("net.minecraft.network.protocol.game.ClientboundRotateHeadPacket");
+        return rotateHeadClass != null && resolveBufferSupport();
+    }
+
+    /** See {@link #resolveHeadRotation()}. */
+    private boolean resolveSwingAnimation() {
+        animateClass = Reflect.cls("net.minecraft.network.protocol.game.ClientboundAnimatePacket");
+        return animateClass != null && resolveBufferSupport();
+    }
+
+    /** A {@code FriendlyByteBuf} is the only public way to build those packets without an entity. */
+    private boolean resolveBufferSupport() {
+        if (friendlyBufClass != null) {
+            return true;
+        }
+        Class<?> buffer = Reflect.cls("net.minecraft.network.FriendlyByteBuf");
+        Class<?> unpooled = Reflect.cls("io.netty.buffer.Unpooled");
+        if (buffer == null || unpooled == null) {
+            return false;
+        }
+        for (java.lang.reflect.Constructor<?> ctor : buffer.getDeclaredConstructors()) {
+            if (ctor.getParameterCount() == 1 && ctor.getParameterTypes()[0].getName()
+                    .equals("io.netty.buffer.ByteBuf")) {
+                friendlyBufClass = buffer;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Writes {@code varInt id, byte value} into a fresh buffer - the wire form shared by the head
+     * and animate packets - and proves the layout by reading it back before it is used.
+     *
+     * <p>The read-back happens on a <em>duplicate</em> of the backing byte buffer wrapped in a new
+     * {@code FriendlyByteBuf}, never on {@code buffer.copy()}. Copying looked shorter but resolved
+     * to netty's {@code AbstractByteBuf.copy()}, which returns a plain {@code ByteBuf} without
+     * {@code readVarInt()}: the layout check then failed on every call, both packets were declared
+     * "unsupported" on a perfectly healthy server and the head rotation and arm swing were silently
+     * switched off (measured live: no {@code entity_head_rotation} / {@code animation} packet ever
+     * reached a client). Duplicating the netty buffer keeps the writer/reader indexes intact and
+     * leaves the buffer the packet is built from untouched.</p>
+     */
+    private Object writeIdAndByte(int entityId, int value) {
+        try {
+            Object byteBuf = Reflect.staticCall(unpooledClass(), "buffer");
+            if (byteBuf == null) {
+                return null;
+            }
+            Object buffer = Reflect.newInstance(friendlyBufClass, byteBuf);
+            if (buffer == null) {
+                return null;
+            }
+            Reflect.call(buffer, "writeVarInt", entityId);
+            Reflect.call(buffer, "writeByte", value);
+            Object duplicate = Reflect.call(byteBuf, "duplicate");
+            Object reader = duplicate == null ? null : Reflect.newInstance(friendlyBufClass, duplicate);
+            if (reader == null) {
+                plugin.getLogger().log(Level.FINE, "[clones] could not duplicate the packet buffer");
+                return null;
+            }
+            Object decodedId = Reflect.call(reader, "readVarInt");
+            Object decodedValue = Reflect.call(reader, "readByte");
+            if (decodedId instanceof Integer id && id == entityId
+                    && decodedValue instanceof Byte b && b == (byte) value) {
+                return buffer;
+            }
+            plugin.getLogger().log(Level.FINE, "[clones] packet buffer layout check failed: id="
+                    + decodedId + " value=" + decodedValue);
+            return null;
+        } catch (Throwable t) {
+            plugin.getLogger().log(Level.FINE, "[clones] could not build a packet buffer", t);
+            return null;
+        }
+    }
+
+    private Class<?> unpooledClass;
+
+    private Class<?> unpooledClass() {
+        if (unpooledClass == null) {
+            unpooledClass = Reflect.cls("io.netty.buffer.Unpooled");
+        }
+        return unpooledClass;
+    }
+
+    /**
+     * Builds a {@code ClientboundRotateHeadPacket} for the fake entity and verifies that the packet
+     * really carries our id and angle before it is sent.
+     */
+    private Object buildRotateHeadPacket(int entityId, byte headYaw) {
+        Object buffer = writeIdAndByte(entityId, headYaw);
+        if (buffer == null) {
+            return null;
+        }
+        Object packet = Reflect.newInstance(rotateHeadClass, buffer);
+        if (packet == null) {
+            return null;
+        }
+        Object decodedId = Reflect.field(packet, "entityId");
+        Object decodedYaw = Reflect.field(packet, "yHeadRot");
+        if (decodedId instanceof Integer id && id == entityId
+                && decodedYaw instanceof Byte yaw && yaw == headYaw) {
+            return packet;
+        }
+        return null;
+    }
+
+    /** Builds a {@code ClientboundAnimatePacket} (id + action) and verifies it. */
+    private Object buildAnimatePacket(int entityId, int action) {
+        Object buffer = writeIdAndByte(entityId, action);
+        if (buffer == null) {
+            return null;
+        }
+        Object packet = Reflect.newInstance(animateClass, buffer);
+        if (packet == null) {
+            return null;
+        }
+        Object decodedId = Reflect.field(packet, "id");
+        Object decodedAction = Reflect.field(packet, "action");
+        if (decodedId instanceof Integer id && id == entityId
+                && decodedAction instanceof Integer value && value == action) {
+            return packet;
+        }
+        return null;
+    }
+
+    /** The action id vanilla uses for a main-hand swing. */
+    private int swingMainHandAction() {
+        Object value = Reflect.staticField(animateClass, "SWING_MAIN_HAND");
+        return value instanceof Integer action ? action : 0;
+    }
+
+    /**
+     * Mirrors the owner's head direction.
+     *
+     * <p>A player's <em>body</em> yaw travels in the move packet, but the head is a separate value:
+     * the vanilla server sends {@code ClientboundRotateHeadPacket} whenever a player's head turns.
+     * Without it the clone's head stays at the yaw it was spawned with (which is why it looked
+     * "stuck" while the body rotated), so the two are always sent together.</p>
+     */
+    private void sendHeadIfChanged(Clone clone, float mirroredYaw) {
+        if (!headSupported || !clone.spawned) {
+            return;
+        }
+        byte head = angleByte(mirroredYaw);
+        if (clone.lastHeadYaw != null && clone.lastHeadYaw == head) {
+            return;
+        }
+        Object packet = buildRotateHeadPacket(clone.entityId, head);
+        if (packet == null) {
+            headSupported = false;
+            if (!headFailureLogged) {
+                headFailureLogged = true;
+                plugin.getLogger().warning("[clones] Head rotation packets are unavailable on this "
+                        + "server build; clone heads follow the body. Position/rotation unaffected.");
+            }
+            return;
+        }
+        sendToAll(packet);
+        clone.lastHeadYaw = head;
+    }
+
+    /**
+     * Plays the arm-swing animation on the clone. Purely visual: it sends one animate packet for
+     * the fake entity, which cannot damage, be hit or influence the round.
+     */
+    public void animateSwing(Player owner) {
+        if (!swingSupported) {
+            return;
+        }
+        Clone clone = clones.get(owner.getUniqueId());
+        if (clone == null || !clone.spawned) {
+            return;
+        }
+        Object packet = buildAnimatePacket(clone.entityId, swingMainHandAction());
+        if (packet == null) {
+            swingSupported = false;
+            if (!swingFailureLogged) {
+                swingFailureLogged = true;
+                plugin.getLogger().warning("[clones] Arm-swing packets are unavailable on this "
+                        + "server build; clone swings are not mirrored.");
+            }
+            return;
+        }
+        sendToAll(packet);
     }
 
     /**
@@ -299,6 +509,8 @@ public final class PacketCloneRenderer implements CloneRenderer {
         String lastEquipment = "";
         /** Last sneak state sent to the clients; {@code null} forces a resend after a respawn. */
         Boolean sneaking;
+        /** Last head yaw byte sent; {@code null} forces a resend after a respawn. */
+        Byte lastHeadYaw;
 
         Clone(UUID owner, UUID profileId, String name, int entityId, Object gameProfile) {
             this.owner = owner;
@@ -355,11 +567,15 @@ public final class PacketCloneRenderer implements CloneRenderer {
             Object profile = profileClass.getConstructor(UUID.class, String.class)
                     .newInstance(profileId, owner.getName());
             Object target = Reflect.call(profile, "getProperties");
+            // Both sources are always consulted and then merged: the public API copy can be
+            // incomplete (an entry without its signature, or a profile that is not fully populated
+            // yet), and stopping at the first non-empty source meant the *complete* server-side
+            // GameProfile was never reached in exactly that case - which is how a clone could end
+            // up without usable skin textures while the real player had them.
             List<Object[]> properties = new ArrayList<>();
             collectBukkitProperties(owner, properties);
-            if (properties.isEmpty()) {
-                collectNmsProperties(realProfile, properties);
-            }
+            collectNmsProperties(realProfile, properties);
+            properties = mergeProperties(properties);
             for (Object[] property : properties) {
                 if (target == null) {
                     break;
@@ -368,17 +584,63 @@ public final class PacketCloneRenderer implements CloneRenderer {
             }
             Object textures = target == null ? null : Reflect.call(target, "get", "textures");
             boolean hasTexture = textures instanceof Iterable<?> iterable && iterable.iterator().hasNext();
-            skinStatus = hasTexture
-                    ? "custom (" + properties.size() + " profile propert"
-                        + (properties.size() == 1 ? "y" : "ies") + ", textures=yes)"
-                    : "default (no textures property - the player has no skin on this server)"
-                            + (properties.isEmpty() ? "" : " [" + properties.size() + " other prop(s)]");
+            String textureDetail = hasTexture ? textureDetail(textures) : "";
+            if (hasTexture) {
+                skinStatus = "custom (" + properties.size() + " profile propert"
+                        + (properties.size() == 1 ? "y" : "ies") + ", textures=yes"
+                        + textureDetail + ")";
+            } else {
+                String why = plugin.getServer().getOnlineMode()
+                        ? "the player has no Mojang skin"
+                        : "the server is offline-mode";
+                skinStatus = "default (no textures property - " + why + ")"
+                        + (properties.isEmpty() ? "" : " [" + properties.size() + " other prop(s)]");
+            }
             plugin.getLogger().info("[clones] skin for " + owner.getName() + ": " + skinStatus);
             return profile;
         } catch (Throwable t) {
             plugin.getLogger().log(Level.FINE, "[clones] profile copy failed", t);
             return null;
         }
+    }
+
+    /**
+     * Merges property copies from both sources, keeping one entry per {@code (name, value)} pair and
+     * preferring the signed copy when the same pair is offered with and without a signature.
+     */
+    private List<Object[]> mergeProperties(List<Object[]> properties) {
+        Map<String, Object[]> merged = new java.util.LinkedHashMap<>();
+        for (Object[] property : properties) {
+            String key = property[0] + "|" + propertyValue(property[1]);
+            Object[] existing = merged.get(key);
+            if (existing == null) {
+                merged.put(key, property);
+                continue;
+            }
+            boolean existingSigned = propertySignature(existing[1]) != null;
+            boolean candidateSigned = propertySignature(property[1]) != null;
+            if (!existingSigned && candidateSigned) {
+                merged.put(key, property);
+            }
+        }
+        return new ArrayList<>(merged.values());
+    }
+
+    /** Short, log friendly description of the copied texture payload (never the whole base64). */
+    private String textureDetail(Object textures) {
+        try {
+            if (textures instanceof Iterable<?> iterable) {
+                for (Object property : iterable) {
+                    String value = propertyValue(property);
+                    String signature = propertySignature(property);
+                    int length = value == null ? 0 : value.length();
+                    return ", value=" + length + " chars, signed=" + (signature != null);
+                }
+            }
+        } catch (Throwable t) {
+            plugin.getLogger().log(Level.FINE, "[clones] texture detail unavailable", t);
+        }
+        return "";
     }
 
     /** Copies the properties Paper exposes through {@code Player#getPlayerProfile()}. */
@@ -393,9 +655,9 @@ public final class PacketCloneRenderer implements CloneRenderer {
                 return;
             }
             for (Object property : iterable) {
-                String name = (String) Reflect.call(property, "getName");
-                String value = (String) Reflect.call(property, "getValue");
-                String signature = (String) Reflect.call(property, "getSignature");
+                String name = propertyName(property);
+                String value = propertyValue(property);
+                String signature = propertySignature(property);
                 Object authlibProperty = newProperty(name, value, signature);
                 if (authlibProperty != null) {
                     out.add(new Object[]{name, authlibProperty});
@@ -422,9 +684,9 @@ public final class PacketCloneRenderer implements CloneRenderer {
                     continue;
                 }
                 Object value = mapEntry.getValue();
-                String name = (String) Reflect.call(value, "getName");
-                String textureValue = (String) Reflect.call(value, "getValue");
-                String signature = (String) Reflect.call(value, "getSignature");
+                String name = propertyName(value);
+                String textureValue = propertyValue(value);
+                String signature = propertySignature(value);
                 Object authlibProperty = newProperty(name, textureValue, signature);
                 if (authlibProperty != null) {
                     out.add(new Object[]{name, authlibProperty});
@@ -435,7 +697,51 @@ public final class PacketCloneRenderer implements CloneRenderer {
         }
     }
 
+    /**
+     * Reads one field of a profile property across authlib versions.
+     *
+     * <p>authlib 6 (the one shipped with 1.21.1) turned {@code Property} into a record with
+     * {@code name()/value()/signature()} accessors; the older builds only have
+     * {@code getName()/getValue()/getSignature()}. Reading only the legacy names silently returned
+     * {@code null} on modern servers - the copy of the server-side GameProfile then carried a
+     * nameless, valueless "textures" property. That is why a clone could end up without the owner's
+     * skin (and, before the validation below, why a malformed entry could even break the
+     * player-info encoding for every client).</p>
+     */
+    private String propertyField(Object property, String legacy, String modern) {
+        if (property == null) {
+            return null;
+        }
+        Object value = Reflect.call(property, legacy);
+        if (value instanceof String text) {
+            return text;
+        }
+        value = Reflect.call(property, modern);
+        return value instanceof String text ? text : null;
+    }
+
+    private String propertyName(Object property) {
+        return propertyField(property, "getName", "name");
+    }
+
+    private String propertyValue(Object property) {
+        return propertyField(property, "getValue", "value");
+    }
+
+    private String propertySignature(Object property) {
+        return propertyField(property, "getSignature", "signature");
+    }
+
     private Object newProperty(String name, String value, String signature) {
+        // A property with a missing name or value cannot be encoded: the authlib Property accepts
+        // nulls, but the encoder then throws while writing the player-info packet, and a thrown
+        // encoder exception disconnects *every* client that receives it. Skipping the broken entry
+        // keeps the clone (and everybody else) connected.
+        if (name == null || name.isBlank() || value == null || value.isEmpty()) {
+            plugin.getLogger().log(Level.FINE, "[clones] skipping unusable profile property name="
+                    + name + " valueLength=" + (value == null ? "null" : value.length()));
+            return null;
+        }
         try {
             Class<?> propertyClass = Class.forName("com.mojang.authlib.properties.Property");
             if (signature != null) {
@@ -536,7 +842,9 @@ public final class PacketCloneRenderer implements CloneRenderer {
         sendToAll(packet);
         clone.spawned = true;
         clone.sneaking = null; // a (re)spawned entity starts with default metadata: send the pose
+        clone.lastHeadYaw = null; // the spawn packet carries the head yaw, but re-assert it
         sendPoseIfChanged(owner, clone);
+        sendHeadIfChanged(clone, loc.getYaw());
         clone.lastX = loc.getX();
         clone.lastY = loc.getY();
         clone.lastZ = loc.getZ();
@@ -601,6 +909,7 @@ public final class PacketCloneRenderer implements CloneRenderer {
         clone.lastLocation = mirrored.clone();
         clone.lastPitch = mirrored.getPitch();
         sendToAll(packet);
+        sendHeadIfChanged(clone, mirrored.getYaw());
         sendEquipmentIfChanged(owner, clone);
         sendPoseIfChanged(owner, clone);
     }

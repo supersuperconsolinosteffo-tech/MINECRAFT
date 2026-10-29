@@ -123,6 +123,24 @@ public final class CloneManager {
         }
     }
 
+    /**
+     * Mirrors an arm swing on the owner's clone.
+     *
+     * <p>Strictly visual - it sends an animation packet for the fake entity and touches no game
+     * state, so it can never damage, be hit, spend the round's attempt or change the phase. A
+     * player without a clone (lobby, spectator, eliminated) is ignored.</p>
+     */
+    public void animateSwing(Player player) {
+        if (renderer == null || !tracked.contains(player.getUniqueId())) {
+            return;
+        }
+        try {
+            renderer.animateSwing(player);
+        } catch (Throwable t) {
+            plugin.getLogger().fine("[clones] swing animation failed: " + t.getMessage());
+        }
+    }
+
     /** Forces an immediate refresh (used right after a swap so no duplicate is visible). */
     public void refresh(Player player) {
         if (!tracked.contains(player.getUniqueId()) || renderer == null) {

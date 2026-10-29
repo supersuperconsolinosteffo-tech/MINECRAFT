@@ -21,6 +21,7 @@ import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.Vector;
 
 /**
  * Orchestrates a whole match: queue, countdown, arena preparation, rounds, mace delivery,
@@ -41,6 +42,16 @@ public final class GameManager {
     private int countdownRemaining;
     private BukkitTask countdownTask;
     private BukkitTask attackTask;
+    /**
+     * Wall-clock deadline of the current attack phase, in {@link System#currentTimeMillis()}.
+     *
+     * <p>The scheduled {@link #attackTask} is the primary timer, but a round must never be able to
+     * hang on a task that was lost (one such hang was observed live: the mace was delivered, the
+     * timeout never fired and the round only ended when the admin cancelled the match). {@link
+     * #tick()} therefore derives the deadline from the match state as well - the same approach the
+     * movement freeze uses - so the timeout is guaranteed by two independent mechanisms.</p>
+     */
+    private long attackDeadlineMillis;
     private boolean roundFinalised = true;
     private boolean cleaningUp;
 
@@ -144,9 +155,17 @@ public final class GameManager {
         plugin.ui().send(player, "join.success",
                 "current", String.valueOf(queue.size()),
                 "max", String.valueOf(plugin.config().maxPlayers));
+        // Both the action bar and the boss bar show the *capacity* (match.max-players), the same
+        // number the chat line uses. The start minimum is still available as {min} for admins who
+        // want to phrase a message around it.
         plugin.ui().actionBar(player, "queue.waiting",
                 "current", String.valueOf(queue.size()),
+                "max", String.valueOf(plugin.config().maxPlayers),
                 "min", String.valueOf(plugin.config().minPlayers));
+        // The same numbers also have to be visible in the boss bar while the queue is filling up.
+        // Until now the bar was only created when a match started, so the configured waiting and
+        // countdown texts could never be seen (and could drift from the action bar unnoticed).
+        plugin.ui().showBossBar(player, bossBarText());
         plugin.ui().sound(player, Sound.BLOCK_NOTE_BLOCK_PLING, 0.8f, 1.4f);
         updateBossBar();
         tryStartCountdown();
@@ -163,6 +182,7 @@ public final class GameManager {
         }
         if (queue.remove(uuid)) {
             plugin.ui().send(player, "leave.success");
+            plugin.ui().hideBossBar(player);
             updateBossBar();
             if (state.is(GameState.COUNTDOWN) && queue.size() < plugin.config().minPlayers) {
                 cancelCountdown("countdown.cancelled");
@@ -356,6 +376,42 @@ public final class GameManager {
         return true;
     }
 
+    /**
+     * Puts every living player back on the alternating player/clone ring.
+     *
+     * <p>With N living players the ring has 2N slots: the players stand on the N consecutive slots
+     * {@code 0..N-1} and their clones - which are always at {@code Q = 2C - P} - occupy the
+     * opposite N slots. Because the layout is recomputed from the current living count on every
+     * round, the formation stays valid while the match shrinks from 8 to 2 players.</p>
+     */
+    private void formRoundRing() {
+        if (session == null) {
+            return;
+        }
+        List<UUID> living = session.livingPlayers();
+        if (living.isEmpty()) {
+            return;
+        }
+        List<Location> ring = plugin.arena().spawnLocations(living.size(),
+                plugin.arena().currentRadius());
+        for (int i = 0; i < living.size(); i++) {
+            Player player = Bukkit.getPlayer(living.get(i));
+            if (player == null) {
+                continue;
+            }
+            if (i >= ring.size()) {
+                continue;
+            }
+            Location target = ring.get(i); // already carries the yaw that faces the centre
+            plugin.freeze().teleport(player, target);
+            player.setFallDistance(0.0f);
+            player.setVelocity(new Vector(0.0, 0.0, 0.0));
+            // Re-derive the clone from the new position immediately: the formation must be complete
+            // before the freeze takes effect, not one tick later.
+            plugin.clones().refresh(player);
+        }
+    }
+
     private void beginRound(boolean firstRound) {
         if (session == null) {
             return;
@@ -366,6 +422,12 @@ public final class GameManager {
         ConfigModel cfg = plugin.config();
         String round = String.valueOf(session.round());
         String radius = String.format("%.0f", plugin.arena().currentRadius());
+        // Re-create the alternating player/clone ring for the players that are still alive. This
+        // runs at the start of *every* round, so a round that started with players scattered all
+        // over the arena still begins from the same deterministic formation.
+        formRoundRing();
+        // Nobody moves again until the mace has actually handed the items over (ATTACK).
+        plugin.freeze().lockLivingPlayers();
         for (UUID uuid : session.livingPlayers()) {
             Player player = Bukkit.getPlayer(uuid);
             if (player == null) {
@@ -452,6 +514,9 @@ public final class GameManager {
         plugin.ui().broadcast("round.delivered-others", "player", assassin.getName());
         plugin.ui().sound(assassin, Sound.ITEM_TRIDENT_RETURN, 1.0f, 1.2f);
         plugin.ui().particles(assassin.getLocation(), Particle.ENCHANT, 25, 0.5, 0.8, 0.5, 0.1);
+        // The mace and the wind charge are in the assassin's inventory and the state is ATTACK:
+        // this is the exact synchronisation point at which everybody may move again.
+        plugin.freeze().releaseAll();
         plugin.ui().swapIndicator(assassin, session.hasUsedSwap(assassin.getUniqueId()));
         if (!session.hasUsedSwap(assassin.getUniqueId())) {
             plugin.items().ensureSwapItem(assassin);
@@ -459,6 +524,9 @@ public final class GameManager {
         updateBossBar();
 
         long timeout = (long) Math.round(plugin.config().attackSeconds * 20.0);
+        // Grace of five ticks: the scheduled task normally fires first, the safety tick only
+        // steps in when it did not.
+        attackDeadlineMillis = System.currentTimeMillis() + timeout * 50L + 250L;
         attackTask = later(timeout, () -> {
             if (state.is(GameState.ATTACK)) {
                 resolveRound(RoundOutcome.TIMEOUT, null, null);
@@ -478,6 +546,7 @@ public final class GameManager {
         }
         roundFinalised = true;
         cancelAttackTask();
+        plugin.freeze().releaseAll();
         session.resolveRoundWithoutHit();
         if (!state.transitionTo(GameState.ROUND_RESOLVING)) {
             plugin.getLogger().warning("[game] Could not enter ROUND_RESOLVING from " + state.current());
@@ -659,6 +728,7 @@ public final class GameManager {
         try {
             state.forceReset();
             cancelAllTasks();
+            plugin.freeze().releaseAll();
             plugin.maceManager().cleanup();
             plugin.clones().clearImmediately();
             plugin.ui().destroyBossBar();
@@ -781,6 +851,7 @@ public final class GameManager {
     // ------------------------------------------------------------------ player session events
 
     public void handleQuit(Player player) {
+        plugin.freeze().release(player);
         queue.remove(player.getUniqueId());
         if (session == null || !session.isParticipant(player.getUniqueId())) {
             plugin.playerStates().forget(player.getUniqueId());
@@ -839,6 +910,7 @@ public final class GameManager {
         String phase = switch (state.current()) {
             case WAITING -> plugin.ui().messages().text("bossbar.waiting",
                     "current", String.valueOf(queue.size()),
+                    "max", String.valueOf(cfg.maxPlayers),
                     "min", String.valueOf(cfg.minPlayers));
             case COUNTDOWN -> plugin.ui().messages().text("bossbar.countdown",
                     "seconds", String.valueOf(Math.max(0, countdownRemaining)));
@@ -853,6 +925,7 @@ public final class GameManager {
     }
 
     private void cancelAttackTask() {
+        attackDeadlineMillis = 0L;
         if (attackTask != null) {
             attackTask.cancel();
             attackTask = null;
@@ -903,6 +976,17 @@ public final class GameManager {
             return;
         }
         if (!state.current().isInMatch()) {
+            return;
+        }
+        // Backstop for the attack timer: the round is over when its time is over, regardless of
+        // whether the scheduled task survived. resolveRound() is idempotent, so when both
+        // mechanisms race only one of them can resolve the round.
+        if (state.is(GameState.ATTACK) && attackDeadlineMillis > 0L
+                && System.currentTimeMillis() >= attackDeadlineMillis) {
+            attackDeadlineMillis = 0L;
+            plugin.getLogger().warning("[game] The attack timer did not fire for round "
+                    + session.round() + "; the safety tick resolved the round as a timeout.");
+            resolveRound(RoundOutcome.TIMEOUT, null, null);
             return;
         }
         for (UUID uuid : session.livingPlayers()) {

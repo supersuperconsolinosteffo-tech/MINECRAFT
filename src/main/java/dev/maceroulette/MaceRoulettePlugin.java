@@ -12,6 +12,7 @@ import dev.maceroulette.game.GameManager;
 import dev.maceroulette.game.ItemFactory;
 import dev.maceroulette.game.LobbyManager;
 import dev.maceroulette.game.MaceManager;
+import dev.maceroulette.game.MovementFreeze;
 import dev.maceroulette.game.PlayerStateManager;
 import dev.maceroulette.game.SwapManager;
 import dev.maceroulette.listener.ConnectionListener;
@@ -37,6 +38,7 @@ public final class MaceRoulettePlugin extends JavaPlugin {
     private LobbyManager lobby;
     private CloneManager clones;
     private MaceManager maceManager;
+    private MovementFreeze freeze;
     private SwapManager swaps;
     private EliminationManager eliminations;
     private GameManager game;
@@ -65,18 +67,24 @@ public final class MaceRoulettePlugin extends JavaPlugin {
         clones.prepare();
 
         maceManager = new MaceManager(this);
+        freeze = new MovementFreeze(this);
         swaps = new SwapManager(this);
         eliminations = new EliminationManager(this);
         game = new GameManager(this);
 
         getServer().getPluginManager().registerEvents(new MatchListener(this), this);
+        getServer().getPluginManager().registerEvents(freeze, this);
         getServer().getPluginManager().registerEvents(new ConnectionListener(this), this);
 
         registerCommand("maceroulette", new MaceRouletteCommand(this));
         registerCommand("swap", new SwapCommand(this));
 
-        // 10 ticks: void checks, boss bar and action bar refresh (cheap, no per-tick scans).
-        getServer().getScheduler().runTaskTimer(this, () -> game.tick(), 10L, 10L);
+        // 10 ticks: void checks, boss bar and action bar refresh (cheap, no per-tick scans) plus the
+        // sweep that guarantees nobody stays frozen after an unexpected transition.
+        getServer().getScheduler().runTaskTimer(this, () -> {
+            game.tick();
+            freeze.verify();
+        }, 10L, 10L);
 
         logStartupSummary();
     }
@@ -171,6 +179,10 @@ public final class MaceRoulettePlugin extends JavaPlugin {
 
     public MaceManager maceManager() {
         return maceManager;
+    }
+
+    public MovementFreeze freeze() {
+        return freeze;
     }
 
     public SwapManager swaps() {

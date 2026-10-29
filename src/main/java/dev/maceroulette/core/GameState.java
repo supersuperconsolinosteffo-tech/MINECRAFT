@@ -6,34 +6,42 @@ package dev.maceroulette.core;
  */
 public enum GameState {
     /** No match running, players can join the queue. */
-    WAITING(false, false),
+    WAITING(false, false, false),
     /** Enough players are queued, start countdown running. */
-    COUNTDOWN(false, false),
+    COUNTDOWN(false, false, false),
     /** Countdown finished, arena is being prepared. */
-    STARTING(false, false),
-    /** Players teleported in, arena built, clones spawned, round banner. */
-    ROUND_INTRO(true, true),
-    /** Assassin has been drawn, the mace is announcing its choice. */
-    ASSASSIN_ANNOUNCE(true, true),
-    /** Decorative mace is flying from the center to the assassin. */
-    MACE_TRAVEL(true, true),
-    /** Assassin holds the mace + wind charge and may strike. */
-    ATTACK(true, true),
+    STARTING(false, false, false),
+    /**
+     * Players teleported into the ring, arena built, clones spawned, round banner.
+     * Movement is locked: the formation must not drift before the mace chooses.
+     */
+    ROUND_INTRO(true, true, true),
+    /** Assassin has been drawn, the mace is announcing its choice. Movement still locked. */
+    ASSASSIN_ANNOUNCE(true, true, true),
+    /** Decorative mace is flying from the center to the assassin. Movement still locked. */
+    MACE_TRAVEL(true, true, true),
+    /**
+     * Assassin holds the mace + wind charge and may strike. This is the only state in which
+     * players may move - it is entered exactly when the items are handed over.
+     */
+    ATTACK(true, true, false),
     /** The single attempt was resolved, result is being shown. */
-    ROUND_RESOLVING(false, false),
+    ROUND_RESOLVING(false, false, false),
     /** Arena is shrinking between rounds. */
-    SHRINKING(false, false),
+    SHRINKING(false, false, false),
     /** Someone won, victory screen is showing. */
-    ENDING(false, false),
+    ENDING(false, false, false),
     /** Everything is being cleaned up and restored. */
-    RESETTING(false, false);
+    RESETTING(false, false, false);
 
     private final boolean inMatch;
     private final boolean swapAllowed;
+    private final boolean movementLocked;
 
-    GameState(boolean inMatch, boolean swapAllowed) {
+    GameState(boolean inMatch, boolean swapAllowed, boolean movementLocked) {
         this.inMatch = inMatch;
         this.swapAllowed = swapAllowed;
+        this.movementLocked = movementLocked;
     }
 
     /** True while a match is running (players are on the arena). */
@@ -47,6 +55,19 @@ public enum GameState {
      */
     public boolean isSwapAllowed() {
         return swapAllowed;
+    }
+
+    /**
+     * True while living players must stay exactly where the round formation put them.
+     *
+     * <p>The lock covers the whole mace-selection sequence ({@code ROUND_INTRO} →
+     * {@code ASSASSIN_ANNOUNCE} → {@code MACE_TRAVEL}) and ends in {@code ATTACK}, which is entered
+     * only after the assassin actually received the mace and the wind charge. Deriving the lock
+     * from the state machine (instead of a separate flag that is toggled by hand) means it can
+     * never disagree with the phase the match is really in.</p>
+     */
+    public boolean isMovementLocked() {
+        return movementLocked;
     }
 
     /** Round preparation states in which the arena is stable. */

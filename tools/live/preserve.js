@@ -31,6 +31,27 @@ const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
   bots.Alice.chat('/mr start');
   const started = await L.waitChat(/MACE ROULETTE - 4 players/, 45000);
   L.record('a 4-player match still starts', !!started, started ? started[0] : 'no start');
+
+  /** How many decorative item displays the server currently has (the flying mace). */
+  const displayCount = async () => {
+    const out = await rcon.cmd('execute if entity @e[type=minecraft:item_display]');
+    const m = /count: (\d+)/.exec(out);
+    return out.includes('Test passed') ? (m ? +m[1] : 1) : 0;
+  };
+
+  // The decorative mace only exists between the round intro and the arrival of the mace at the
+  // assassin - a window of about four seconds that ends before some of the checks below finish.
+  // Sampling once, after the "chosen" chat line, therefore raced the delivery and reported
+  // "0 item displays" even though the display had been there the whole time. Sample continuously
+  // from the match start instead and assert on what was observed during the selection.
+  let displaySeen = 0;
+  let samplingDisplays = true;
+  const displaySampler = (async () => {
+    while (samplingDisplays) {
+      displaySeen = Math.max(displaySeen, await displayCount());
+      await L.sleep(120);
+    }
+  })();
   await L.sleep(2500);
 
   // ---- clones mirror their owners while moving (Q = 2C - P), not just at spawn
@@ -57,19 +78,15 @@ const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
   L.record('the boss bar is still sent to the clients', bars.length > 0, `${bars.length} boss_bar packet(s)`);
 
   // ---- centre mace display flies from the centre to the assassin
-  const displayCount = async () => {
-    const out = await rcon.cmd('execute if entity @e[type=minecraft:item_display]');
-    const m = /count: (\d+)/.exec(out);
-    return out.includes('Test passed') ? (m ? +m[1] : 1) : 0;
-  };
   const seenChosen = await L.waitChat(/THE MACE HAS CHOSEN (\w+)!/, 40000);
-  const displaysAtAnnounce = await displayCount();
   await L.sleep(300);
   const delivered = await L.waitChat(/YOU HAVE THE MACE/, 30000);
   await L.sleep(500);
+  samplingDisplays = false;
+  await displaySampler;
   const displaysAtAttack = await displayCount();
   L.record('the decorative mace display exists while the mace travels',
-    displaysAtAnnounce > 0, `${displaysAtAnnounce} item display(s) at the announce`);
+    displaySeen > 0, `${displaySeen} item display(s) during the selection`);
   L.record('the decorative mace disappears once it reached the assassin',
     displaysAtAttack === 0, `${displaysAtAttack} item display(s) during the attack`);
   L.record('the mace is still delivered to the chosen player', !!delivered && !!seenChosen,

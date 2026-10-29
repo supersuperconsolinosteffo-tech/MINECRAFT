@@ -53,7 +53,10 @@ const TEXTURE = Buffer.from(JSON.stringify({
   const skinLog = L.logSinceMark(before).split('\n').filter((l) => l.includes('[clones] skin for'));
   const aliceLine = skinLog.find((l) => l.includes('skin for Alice'));
   L.record('the plugin reports Alice\'s clone as having a custom skin',
-    !!aliceLine && /custom \(1 profile property, textures=yes\)/.test(aliceLine),
+    // the diagnostic line must show one signed texture property carrying the injected 180-char value
+    !!aliceLine
+      && /custom \(1 profile propert(y|ies), textures=yes, value=180 chars, signed=true\)/
+        .test(aliceLine),
     aliceLine ? aliceLine.slice(aliceLine.indexOf('[clones]')) : 'no line');
   L.record('players without a skin are reported as default (not an error)',
     skinLog.filter((l) => l.includes('skin for') && !l.includes('Alice')).every((l) => /default \(no textures property/.test(l)),

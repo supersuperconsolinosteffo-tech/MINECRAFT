@@ -117,13 +117,22 @@ Mapping to the requested phase list:
 
 ### Spawn layout
 
-`CircleGeometry.spawnLayout(count, centre, radius)` places player `i` at
-`angle = 2π·i/count`, `x = cx + r·cos(angle)`, `z = cz + r·sin(angle)`, yaw facing the centre. Every
-player is on the **same** circle (unit-tested for N = 4…8 and measured live with 8 clients:
-radius 13.00..13.00, angular deviation 0.0000 rad). Because `Q = 2C − P` mirrors a point of a
-centred circle onto the same circle, a clone may stand on the spot where another player spawned;
-clone hitboxes are non-collidable, so this is visual only and is exactly what the reflection rule
-implies.
+`CircleGeometry.spawnLayout(count, centre, radius)` places player `i` on a ring of **2N** slots
+(`angleStep = 2π/(2N)`, `angle = i·angleStep`), i.e. players hold the N *consecutive* slots `0…N-1`
+while their clones — which are always at `Q = 2C − P`, the slot opposite — hold the N opposite slots.
+The ring is inset from the arena edge (`radius − spawnInset`), so a shrinking arena never pushes the
+formation off the platform.
+
+Why 2N and not N: with players spread over the whole circle at `2π/N`, a clone of a player at angle
+`θ` sits at `θ + π`, which for an even player count is *exactly another player's spawn point*. The 2N
+ring makes the two sets disjoint by construction: the minimum player↔clone gap is
+`2·r·sin(π/(2N))` (5.07 blocks at N = 8, 6.73 at N = 6 on the standard arena). Unit-tested for
+N = 4…8 and measured live with 4, 6 and 8 clients (8/8, 12/12 and 16/16 distinct slots, every clone
+exactly opposite its owner).
+
+`GameManager.formRoundRing()` re-applies the layout at the start of **every** round for the current
+living count, so a match that shrinks from 8 to 3 players always starts its rounds from a valid
+formation instead of from wherever the previous round ended.
 
 ### Clone pose (crouch mirroring)
 
@@ -158,6 +167,61 @@ Leaving the reference at the spawn position makes every packet carry the total o
 spawn, and because the client *adds* each delta the rendered clone runs away from the mirror as soon
 as its owner moves — this happened, and `fix_polish.js` now walks a player and asserts that the
 rendered clone stays on `Q = 2C − P`.
+
+### Head rotation and arm swing (packets)
+
+```text
+owner yaw change   ->  ClientboundRotateHeadPacket(cloneId, headYaw)     only when the sent byte changes
+owner pitch        ->  carried by the ordinary move packet (PosRot)
+owner arm swing    ->  ClientboundAnimatePacket(cloneId, SWING_MAIN_HAND) one per PlayerAnimationEvent
+```
+
+A player's body yaw travels in the move packet, but the **head** is a separate value that vanilla
+sends as `ClientboundRotateHeadPacket`; without it the client keeps the head at the yaw the entity was
+spawned with, so the body turns and the head does not. Both packets are built through their
+`(FriendlyByteBuf)` constructor (a fake clone has no `Entity`), verified by reading the fields back,
+and then sent through the same connection path as everything else.
+
+The verification reads a `duplicate()` of the backing netty buffer wrapped in a fresh
+`FriendlyByteBuf`. It must **not** use `FriendlyByteBuf.copy()`: reflection resolves that to netty's
+`AbstractByteBuf.copy()` (returns a plain `ByteBuf` *without* `readVarInt()`), the check then fails on
+every call and both features switch themselves off while the startup log still reports them as
+available. This exact mistake happened and cost a whole evening — see `docs/TESTING.md` §6.
+
+The swing handler is registered separately from the gameplay handler (priority `MONITOR` vs the
+ray-cast), so an animation can never damage, eliminate or spend an attempt.
+
+### Round-start freeze
+
+```
+beginRound()            formRoundRing()  ->  recompute the 2N ring, teleport, refresh clones
+                        freeze.lockLivingPlayers()
+ROUND_INTRO   (locked)    walking / sprinting / jumping / knockback are undone
+ASSASSIN_ANNOUNCE (locked)
+MACE_TRAVEL   (locked)
+deliverItems()          mace + wind charge into the assassin's inventory, state -> ATTACK
+                        freeze.releaseAll()          <-- the single synchronisation point
+ATTACK        (free)    movement allowed again
+```
+
+The lock is **derived from the state machine** (`GameState.isMovementLocked()`), never from a boolean
+that some code path has to remember to clear, so a missed release cannot leave a player stuck:
+`MovementFreeze.verify()` runs from the 10-tick safety task and releases anybody whose state no longer
+locks. `releaseAll()` is also called from round resolution, match cleanup and quit. Turning the head
+stays allowed (it changes nothing about the formation); the plugin's own teleports go through
+`MovementFreeze.teleport()` and are explicitly allowed, and any jump larger than 1.5 blocks is treated
+as a server-side teleport so third-party teleports keep working.
+
+### Skin profile
+
+The clone is announced with a **new** `GameProfile` (unique UUID, owner's name) whose properties are
+copied from the owner. Both sources are always consulted — `Player#getPlayerProfile()` (Bukkit API)
+and the server-side `GameProfile` — and merged, preferring a copy that carries a signature. Fields are
+read through a version-agnostic accessor (`getName()/getValue()/getSignature()` **or** the record
+accessors `name()/value()/signature()` that authlib 6 introduced for 1.21.1); reading only the legacy
+names silently produced nameless, valueless properties on modern servers. A property with a blank name
+or an empty value is skipped: authlib accepts it, but the encoder cannot write it, and a thrown
+encoder exception while sending `player_info_update` disconnects every client.
 
 ## Safety mechanisms
 

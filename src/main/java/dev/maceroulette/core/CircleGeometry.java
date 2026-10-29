@@ -74,14 +74,39 @@ public final class CircleGeometry {
     }
 
     /**
-     * Evenly distributed spawn points.
+     * Number of distinct positions on the spawn ring for {@code players} real players.
      *
-     * <p>Every player stands on one exact circle: {@code angle = 2*PI*i/N},
-     * {@code x = cx + r*cos(angle)}, {@code z = cz + r*sin(angle)}. The layout is therefore
-     * rotationally symmetric and each mirrored clone {@code Q = 2C - P} lands on the same circle
-     * exactly opposite its owner, which is what the reflection rule requires.</p>
+     * <p>The ring has <strong>2N</strong> slots, because every player is accompanied by a clone at
+     * the diametrically opposite point. Players and clones therefore never share a position.</p>
+     */
+    public static int spawnSlots(int players) {
+        return Math.max(0, players) * 2;
+    }
+
+    /**
+     * Angle step between two neighbouring positions on the 2N slot ring.
      *
-     * @param count       number of players (1..8)
+     * @param players number of <em>real</em> players in the round
+     */
+    public static double spawnAngleStep(int players) {
+        return players <= 0 ? 0.0 : 2.0 * Math.PI / spawnSlots(players);
+    }
+
+    /**
+     * Spawn points for {@code count} players on a single alternating ring.
+     *
+     * <p>With N players there are 2N visually distinct positions on one circle, spaced
+     * {@code 2*PI/(2N)} apart: the players occupy the N consecutive slots {@code 0..N-1} and their
+     * clones - which the reflection rule places at {@code Q = 2C - P}, i.e. exactly half a turn
+     * away - occupy the N consecutive slots {@code N..2N-1}. The result is one clean
+     * {@code P0 P1 ... P(N-1) C0 C1 ... C(N-1)} ring.</p>
+     *
+     * <p>This deliberately does <em>not</em> spread the players over the full circle at
+     * {@code 2*PI*i/N}: with an even player count that puts every clone exactly on top of another
+     * real player, which is what made players look like they spawned "where an opponent's clone
+     * should be".</p>
+     *
+     * @param count       number of real players (1..8)
      * @param center      arena center
      * @param spawnRadius base spawn radius (already inset from the platform edge)
      */
@@ -91,8 +116,9 @@ public final class CircleGeometry {
             return points;
         }
         double radius = Math.max(1.0, spawnRadius);
+        double step = spawnAngleStep(count);
         for (int i = 0; i < count; i++) {
-            double angle = 2.0 * Math.PI * i / count;
+            double angle = step * i;
             double x = center.x() + radius * Math.cos(angle);
             double z = center.z() + radius * Math.sin(angle);
             // Face the arena center (Minecraft yaw: 0 = south/+Z, 90 = west/-X,
@@ -101,5 +127,19 @@ public final class CircleGeometry {
             points.add(new SpawnPoint(i, angle, radius, x, z, normalizeYaw(yaw)));
         }
         return points;
+    }
+
+    /**
+     * Position of the clone that belongs to slot {@code playerSlot} of a {@code players}-player
+     * round, mirrored through the arena centre. Used by the tests to prove that the ring has no
+     * overlapping player/clone pair.
+     */
+    public static Vec2 cloneSlot(int playerSlot, int players, Vec2 center, double spawnRadius) {
+        List<SpawnPoint> layout = spawnLayout(players, center, spawnRadius);
+        if (playerSlot < 0 || playerSlot >= layout.size()) {
+            return null;
+        }
+        SpawnPoint point = layout.get(playerSlot);
+        return mirror(new Vec2(point.x(), point.z()), center);
     }
 }

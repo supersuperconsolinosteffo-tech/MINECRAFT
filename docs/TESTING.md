@@ -361,6 +361,71 @@ renderer consumes, so "the client receives the crouch" is measured rather than a
 removal. The suite proves it behaviourally: after the item is consumed, `/swap` is refused with the
 *same* message the second item click would get, and the swap count for that player never exceeds one.
 
+### 5.8 Re-run on the shipped 1.2.2 jar — 204/204 PASS across thirteen suites
+
+1.2.2 is the bug-fix release for the five reported defects (clone head, clone arm swing, clone skin,
+spawn ring, count UI) plus the round-start formation and freeze. Every suite below ran against
+`dist/MaceRoulette-1.2.2.jar` on the same Paper 1.21.1-128 server; `fix_combat.js` was repeated in
+three separate server JVMs (the handler-ordering lesson of §6.12).
+
+| Suite | Clients | Checks | What it proves |
+|---|---|---|---|
+| `fix_head_swing.js` | 4 | **26/26** | **Head.** Turning the owner turns the clone's *head* on the wire (`entity_head_rotation` for the clone id, head yaw 0.0–0.7° from the mirror): left, right, up (Δpitch 0.0°), down (Δpitch 0.0°), during the freeze, while walking, while crouching, and through eight alternating rotations (final Δyaw 0.7°, Δpitch 0.3°, worst transient 1.5°). A still owner sends **0** head packets in 1.4 s, and six rapid turns stay below one packet per tick. **Swing.** Five swings → five `animation` packets on the clone; ten swings 60 ms apart → ten; while moving → four; while crouching → three. The swings change nothing: four players alive, all at 20 health, state still `ATTACK`, and a real smash afterwards still eliminates. Zero clone packet errors in the log |
+| `fix_freeze.js` | 4 | **24/24** | **Freeze.** During `ROUND_INTRO`/`ASSASSIN_ANNOUNCE`/`MACE_TRAVEL` a frozen player moves **0.00** blocks when walking, sprinting or jumping, a wind-charge burst cannot shift them, and the formation is untouched (4/4 distinct, radius 13.00..13.00). **Release.** The round reaches `ATTACK` only after the items exist, exactly one player holds exactly one mace and one wind charge, and within 700 ms every player moves 3.21–3.44 blocks — with the states sampled during that burst being `ATTACK` only. **Transitions.** The round resolves with a real smash and nobody stays frozen during `ROUND_RESOLVING`; the next round re-freezes the survivors (0.00); a disconnect during the freeze removes the player (`alive=2`), leaves nobody frozen (3.44) and removes their clone; and the attack **timeout** ends the round on its own (`was ATTACK, now ROUND_RESOLVING`) without leaving anybody frozen |
+| `fix_spawn_ring.js` | 4/6/8 | **23/23** | **The 2N ring.** With 4, 6 and 8 players: 8/12/16 distinct slots, every player on the ring (radius 13.00), every clone exactly opposite its owner, the closest player↔clone pair 5.07 blocks apart at N = 8, no player standing on another player's clone, the centre and the reflection formula unchanged, and the formation recomputed by the server every round |
+| `fix_counts.js` | 8 + 1 | **15/15** | **The count UI.** Joining one player at a time from 1 to 8: the chat line, the **action bar** (`action_bar` packet, decoded from its NBT component) and the **boss bar** (`MACE ROULETTE - Round 0 - Alive 0 - Waiting for players (n/8)`) all show `n/8`. The 8-player countdown starts and its boss bar reads `Starting in …s`; a ninth player is refused with `queue is full` and the queue stays at 8/8; leaving during the countdown cancels it and the bar updates; the in-match bar shows the round and the living count; after the match the bar is back to the waiting text; and **no UI ever contained the 4-player minimum** |
+| `preserve.js` | 4 | **19/19** | unchanged 1.2.0 behaviour: `/mr setup` (2127 blocks), live mirroring (0.00), boss bar packets, the decorative `item_display` during the selection (sampled continuously), its removal at delivery, the swap (player → mirror, clone stays mirrored, second use refused), shrink 15 → 14 on the attack timeout, full restore, `/mr fs` with 2 players, clean log |
+| `fix_polish.js` | 4 | **27/27** | unchanged 1.2.1 behaviour: crouch metadata (`flags=2 pose=5`), ten toggles, the swap item lifecycle, mirror consistency, regressions |
+| `fix_combat.js` | 4 | **14/14** | unchanged: flat hits, short falls, swords, non-assassins and the environment never eliminate; a genuine smash does |
+| `fix_match.js` | 4 | **13/13** | unchanged: two consecutive matches won with smashes only, spectators, lobby return |
+| `fix_wind.js` | 4 | **13/13** | unchanged: the wind charge still throws and self-boosts, the mace stays in hand |
+| `fix_swap_lifecycle.js` | 4 | **9/9** | unchanged: one item per living player, no duplication on disconnect, no item outside the match |
+| `fix_death.js` | 4 | **7/7** | unchanged: shrinking ring, a 45-block fall and `/kill` cannot end a round |
+| `fix_skin.js` | 4 | **7/7** | unchanged: the profile carries a unique UUID, the `textures` property is merged from both sources and reaches the announced profile, and nothing is sent with a blank name or empty value |
+| `fix_blast.js` | 4 | **7/7** | unchanged: a bystander next to a smashed target is not eliminated |
+
+Total: **204 live checks, 0 failures**, on `dist/MaceRoulette-1.2.2.jar` (the exact SHA-256 of the
+shipped build is in [`FINAL_REPORT.md`](FINAL_REPORT.md) §8).
+The headless suite reports **260/260** and `tools/consistency_check.py` answers `OK`
+(109/109 message keys, 50/50 config keys used).
+
+**A round that never ended — found by this battery, cause not found, backstop added.** In the first
+full run of the battery one round stayed in `ATTACK` for 71 s: the mace was delivered at 17:32:59 and
+the next line in the log was `The match was cancelled.` at 17:34:10, with no elimination and no
+timeout, so `preserve.js` correctly reported `the arena still shrinks by one block per round — 15 -> 15`
+(the shrink only happens after a resolved round). It could not be reproduced: six further rounds that
+replayed the exact conditions of that round (the same `/swap` 3 s after the delivery, and the same
+mid-freeze `/tp` of all four players) all ended at 29.6 s, and the same round resolved normally in
+every later battery. No exception, warning or state-machine rejection was logged, so the scheduled
+`attackTask` was lost without a trace. Because a round must never be able to hang, `GameManager` now
+keeps a **wall-clock deadline for the attack phase** next to the scheduled task, and the 10-tick safety
+task (which already re-derives the freeze from the state machine) resolves the round as a timeout when
+the deadline has passed, logging
+`The attack timer did not fire for round N; the safety tick resolved the round as a timeout.`
+Both paths call the same `resolveRound(TIMEOUT, …)`, which is idempotent, so they cannot double-resolve.
+The warning never appeared in any later run, i.e. the scheduled task is still what normally ends the
+round.
+
+**Four test defects this battery exposed (all fixed in the suites, none in the game).**
+
+1. `fix_head_swing.js` counted **10** animate packets for 5 swings. The suite attaches a packet
+   listener to *one* client, but a later match can pick a different viewer (the assassin is random);
+   the old client stays connected, so both listeners saw every broadcast and each packet was counted
+   twice. The listener is now detached when the viewer changes and the counters are reset (5/5, 10/10).
+2. `fix_freeze.js` sampled the assassin's inventory in the same millisecond as the state change and
+   once reported four players holding only their swap item while the round was already in `ATTACK`.
+   The check now polls for up to 3 s for the grant to reach the client (it is sent in the same tick).
+3. The same suite rejoined only *Carol* before its timeout section, although the disconnect test quits
+   a random survivor; with three players no match can start, and two later checks passed *trivially*
+   on `WAITING`. It now rejoins whoever is missing, and the timeout check requires that the round was
+   actually in `ATTACK` before it ended.
+4. `preserve.js` sampled the decorative display once, after the "chosen" chat line — but the display
+   only lives for the ~4 s between the round intro and the delivery, which this suite reaches late.
+   It is now sampled continuously from the match start.
+5. `fix_head_swing.js` asserted "nobody was hurt" with a hard-coded `alive == 4`, which is wrong in a
+   round that legitimately continues with three players after an elimination. It now compares the
+   living count before and after the swings (`alive=4->4`).
+
 ## 6. Bugs found by live testing (and fixed)
 
 These were all discovered **only** because the plugin was run on a real server. They are recorded
@@ -484,6 +549,18 @@ here because they are the evidence the live pass was worth it.
     server-side location, which is why gameplay was unaffected and the earlier position assertions
     (taken while players stood still) passed.
 
+16. **A round could hang in `ATTACK` (1.2.2, seen once).** The scheduled attack timeout is the only
+    thing that ends a round when nobody strikes, and one round in the first 1.2.2 battery stayed in
+    `ATTACK` for 71 s with no elimination, no timeout and no log line at all — the match was only
+    ended by an admin `/mr stop` (§5.8). The task was neither cancelled (that would have logged or
+    changed the state) nor run (that would have broadcast `round.timeout`). Six reproductions of the
+    identical sequence, including the `/swap` and the mid-freeze `/tp` that made that round unusual,
+    all ended at 29.6 s, so the trigger is still unknown. **Fix (structural, not a guess):** the
+    attack phase now also has a wall-clock deadline that the existing 10-tick safety task enforces,
+    next to the scheduled timer, and it logs a warning when it has to act. Two independent mechanisms
+    both end in the same idempotent `resolveRound(TIMEOUT, …)`, so the round can no longer hang even
+    if a task is lost again.
+
 ## 7. What is still not covered
 
 * **Human-client visuals (this includes the new crouch).** The live clients are protocol clients:
@@ -506,13 +583,19 @@ here because they are the evidence the live pass was worth it.
   `Clones: 4 (packets …, movement=MoveEntity(PosRot+Pos), equipment=true)` and clones move, rotate
   and carry equipment on every client.)
 * **Animation sync.** Crouching **is** mirrored since 1.2.1 (§5.7) — as a pose flag, not an
-  animation, which is how vanilla renders a sneaking player. Arm swings, walking and eating are
-  still not mirrored for clones, and the crouch was verified at the packet level, not by a human
-  watching the model.
+  animation, which is how vanilla renders a sneaking player. Since 1.2.2 the clone's **head yaw** and
+  its **arm swing** are mirrored too (`entity_head_rotation` and `animation` packets addressed to the
+  clone id, §5.8), which is the same data a vanilla client renders. Walking and eating animations are
+  still not mirrored, and all three were verified at the packet level — nobody watched the model, so
+  "the arm moves at the right moment on screen" remains an inference from correct packets.
 * **Performance under load.** 8 clients is the maximum the game allows and was tested; no profiling
   with 100+ spectators or multiple arenas was done.
 * **Folia / multi-region.** Not supported, not tested.
 * **Crash recovery mid-match** was tested only as "restart while idle" and via the journal code
   path; a `kill -9` in the middle of a round was not reproduced.
+* **The lost attack timer (§5.8).** A round that never ended was observed exactly once and never
+  reproduced; the state-derived deadline now guarantees that the round ends, but *why* the scheduled
+  task was lost is still unknown. If it ever happens again the server log says so explicitly
+  (`The attack timer did not fire for round N …`), which is the evidence that was missing here.
 * **Mannequin fallback visuals** (used only if the packet renderer is unavailable on a future Paper
   build) were not rendered on a live client; the code path compiles and the rule path is identical.
