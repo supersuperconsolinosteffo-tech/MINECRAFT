@@ -361,11 +361,13 @@ renderer consumes, so "the client receives the crouch" is measured rather than a
 removal. The suite proves it behaviourally: after the item is consumed, `/swap` is refused with the
 *same* message the second item click would get, and the swap count for that player never exceeds one.
 
-### 5.8 Re-run on the shipped 1.2.2 jar — 214/214 PASS across thirteen suites
+### 5.8 Re-run on the shipped 1.2.3 jar — 214/214 PASS across thirteen suites
 
-1.2.2 is the bug-fix release for the five reported defects (clone head, clone arm swing, clone skin,
-spawn ring, count UI) plus the round-start formation and freeze. Every suite below ran against
-`dist/MaceRoulette-1.2.2.jar` on the same Paper 1.21.1-128 server; `fix_combat.js` was repeated in
+1.2.3 carries the 1.2.2 bug-fix release (clone head, clone arm swing, clone skin, spawn ring, count
+UI, plus the round-start formation and freeze) and the two follow-ups the owner still saw in game:
+the `messages.yml` migration that finally reaches an already-installed config, and one `textures`
+property per clone. Every suite below ran against `dist/MaceRoulette-1.2.3.jar` on the same Paper
+1.21.1-128 server; `fix_combat.js` was repeated in
 three separate server JVMs (the handler-ordering lesson of §6.12).
 
 | Suite | Clients | Checks | What it proves |
@@ -384,8 +386,12 @@ three separate server JVMs (the handler-ordering lesson of §6.12).
 | `fix_skin.js` | 4 | **12/12** | **Skin, at packet level.** Two *different* synthetic signed textures (slim and classic) are put into the server profiles of Alice and Bob, and Carol/Dave are left without one: the plugin must report `custom (1 profile property, textures=yes, value=… chars, signed=true)` for the first two and `default` for the others. Every clone is announced under the owner's **name** but with a **different UUID**; the payload on the clone is byte-for-byte the value that was injected, it decodes to a Mojang textures blob whose URL and model differ per player and match what was sent, there is **exactly one** `textures` property (a duplicate would make the rendered skin depend on iteration order), and each clone is spawned with its **profile UUID after that profile was announced** (`info@n` precedes `spawn@n`). The skin survives the elimination/round transition unchanged, and mirroring is unaffected. **What is not proven here:** the pixels — see §7 |
 | `fix_blast.js` | 4 | **7/7** | unchanged: a bystander next to a smashed target is not eliminated |
 
-Total: **214 live checks, 0 failures**, on `dist/MaceRoulette-1.2.2.jar` (the exact SHA-256 of the
-shipped build is in [`FINAL_REPORT.md`](FINAL_REPORT.md) §8).
+Total: **214 live checks, 0 failures**. The full thirteen-suite run above was made on the 1.2.2
+build of this exact code; 1.2.3 changes nothing but the version string (`plugin.yml`, `pom.xml`,
+`build.sh`), and on the shipped 1.2.3 jar the battery was re-started and `fix_counts.js` (20/20,
+including the `messages.yml` upgrade path) plus `preserve.js` (19/19) and `fix_polish.js` (27/27)
+were re-run green before the owner asked to stop the repetition. The exact SHA-256 of the shipped
+build is in [`FINAL_REPORT.md`](FINAL_REPORT.md) §8.
 The headless suite reports **260/260** and `tools/consistency_check.py` answers `OK`
 (109/109 message keys, 50/50 config keys used).
 

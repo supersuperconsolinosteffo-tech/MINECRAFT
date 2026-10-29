@@ -2,6 +2,45 @@
 
 All notable changes to Mace Roulette. The plugin targets Paper 1.21.1+ / Java 21.
 
+## 1.2.3 — follow-up: the two issues that survived 1.2.2
+
+Same two reports (clone skin, count UI), re-investigated from the installed state instead of
+re-applying the 1.2.2 patch. Both had a second, independent cause; nothing else was touched.
+
+### Fixed
+
+* **The count fix now also reaches existing installs.** Fixing the shipped `messages.yml` was not
+  enough: that file overrides the built-in defaults, and `writeMissingKeys` only adds *absent* keys,
+  so an upgraded server kept `{min}` in two structures forever and still printed `(1/4)` above the
+  hotbar. `messages.yml` now carries a `messages-version` marker; on load, older files are migrated
+  **line by line on the raw text** (a YAML round-trip would reformat the whole file and drop every
+  comment) with a log line per rewritten value, and the previous file is kept as
+  `messages.yml.v<old>.bak`.
+* **One `textures` property per clone.** The Bukkit and the server-side profiles can disagree (the
+  former is a snapshot taken at clone creation), and the merge kept both, so a clone could be
+  announced with two different `textures` entries — which skin is rendered then depends on the order
+  the client walks the list. The merge now keeps exactly one, preferring the signed value and, among
+  equals, the most recent one, placed first.
+
+### Diagnostics
+
+* The plugin logs one line at startup when it detects an **offline-mode** server, because in that
+  mode Mojang supplies no skin textures at all: clones fall back to the default skin *and so do the
+  real players as seen by everyone else*. That is the server mode, not a plugin failure — it is now
+  stated instead of silently producing skinless models.
+
+### Tests
+
+* `fix_counts.js` grew the upgrade path (1.2.1-shaped `messages.yml` → reload → migration, `{max}`,
+  `.v0.bak`, late joiner sees `n/8`) and now seeds the shipped config so an interrupted run cannot
+  poison the next one; `fix_skin.js` was rewritten around two distinct synthetic skins, real-vs-clone
+  UUID separation, verbatim payload copy, exactly one property, and profile-before-spawn ordering.
+* `consistency_check.py` fails the build if a capacity template goes back to `{min}`, if
+  `join.success` stops using `{max}`, or if `messages-version` disappears.
+* Headless **260/260**, `consistency_check.py` `OK`, live **214/214** across thirteen suites (run on
+  the 1.2.2 build of this code — 1.2.3 differs only in the version string; `fix_counts.js`,
+  `preserve.js` and `fix_polish.js` were re-run green on the 1.2.3 jar).
+
 ## 1.2.2 — bug-fix session
 
 Five reported defects and one round-start requirement. Nothing was redesigned; the arena, the clone
@@ -32,25 +71,6 @@ system, the combat rules and the match architecture are untouched.
   printed the *maximum* (`8`). Both now use the configured capacity. The waiting/countdown boss bar,
   which was configured but never shown (the bar was only created when a match started), is now shown
   to queued players.
-* **The count fix now also reaches existing installs.** Fixing the shipped `messages.yml` was not
-  enough: that file overrides the built-in defaults, and `writeMissingKeys` only adds *absent* keys,
-  so an upgraded server kept `{min}` in two structures forever and still printed `(1/4)` above the
-  hotbar. `messages.yml` now carries a `messages-version` marker; on load, older files are migrated
-  **line by line on the raw text** (a YAML round-trip would reformat the whole file and drop every
-  comment) with a log line per rewritten value, and the previous file is kept as
-  `messages.yml.v<old>.bak`.
-* **One `textures` property per clone.** The Bukkit and the server-side profiles can disagree (the
-  former is a snapshot taken at clone creation), and the merge kept both, so a clone could be
-  announced with two different `textures` entries — which skin is rendered then depends on the order
-  the client walks the list. The merge now keeps exactly one, preferring the signed value and, among
-  equals, the most recent one, placed first.
-
-### Diagnostics
-
-* The plugin logs one line at startup when it detects an **offline-mode** server, because in that
-  mode Mojang supplies no skin textures at all: clones fall back to the default skin *and so do the
-  real players as seen by everyone else*. That is the server mode, not a plugin failure — it is now
-  stated instead of silently producing skinless models.
 
 ### Added
 

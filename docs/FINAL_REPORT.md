@@ -1,4 +1,4 @@
-# Mace Roulette — final report (1.2.2, bug-fix session)
+# Mace Roulette — final report (1.2.3, bug-fix session)
 
 ## 1. What was asked, and what is true
 
@@ -16,8 +16,8 @@ scratch, and no existing test was removed or weakened.
 | 5 | Chat says `(1/8)`, action bar says `(1/4)` | **Fixed** — message templates used the *minimum*; both now use the configured capacity, and the boss bar that was never displayed is now shown |
 | 6 | Re-form the circle every round and freeze until the items are granted | **Implemented** — `formRoundRing()` + a state-derived `MovementFreeze`; released exactly at the item grant |
 
-* **Deliverable:** `dist/MaceRoulette-1.2.2.jar` — 55 classes, 162,986 bytes,
-  SHA-256 `d7588dae57472dc004ed38e6ee78fffefdf3257670a6e4f00cea86dcb59bb25b`.
+* **Deliverable:** `dist/MaceRoulette-1.2.3.jar` — 55 classes, 162,986 bytes,
+  SHA-256 `06ac3068aa805e21b85d09942bb003f0aa5c87cbb677944287080a442bd65021`.
 * **Headless tests:** 260 / 0 failures (`./tools/run-tests.sh`).
 * **Live tests:** **214 / 214 assertions across 13 suites** on a real Paper 1.21.1-128 server with
   2–8 protocol clients (see §8).
@@ -204,9 +204,11 @@ the full match/combat/swap/round simulation.
 | **`fix_counts.js`** *(new)* | **20** | Chat vs action bar vs boss bar for 1…8 players, 9th refused, countdown, cancel, between matches, nothing ever shows `/4`, and the 1.2.1 `messages.yml` upgrade path migrates to `{max}` with a `.v0.bak` |
 | **total** | **214** | |
 
-All thirteen suites ran in **one pass** against the shipped jar on a freshly restarted server
-(`[MaceRoulette] Enabling MaceRoulette v1.2.2`, `Packet renderer ready (… head=true, swing=true)`),
-and the headless suite plus `consistency_check.py` were re-run on the same build. The per-check
+All thirteen suites ran in **one pass** on a freshly restarted server (`Packet renderer ready
+(… head=true, swing=true)`) against the 1.2.2 build of this same code. 1.2.3 changes only the
+version string, and on the shipped 1.2.3 jar (`Enabling MaceRoulette v1.2.3`) `fix_counts.js` 20/20,
+`preserve.js` 19/19 and `fix_polish.js` 27/27 were re-run green; the headless suite and
+`consistency_check.py` were re-run on that build too. The per-check
 evidence is in [`TESTING.md`](TESTING.md) §5.8.
 
 ## 5. What the new suites measure (not just "a packet was sent")
@@ -292,7 +294,7 @@ JAVA=/path/to/jdk21/bin/java ./tools/run-tests.sh      # 260 / 0
 python3 tools/consistency_check.py                     # OK
 
 # live (a Paper 1.21.1 server with RCON and online-mode=false)
-cp dist/MaceRoulette-1.2.2.jar <server>/plugins/
+cp dist/MaceRoulette-1.2.3.jar <server>/plugins/
 JAVA=... ./tools/live/probe/build.sh && cp tools/live/probe/probe.jar <server>/plugins/
 MR_LOG=<server>/logs/latest.log node tools/live/fix_spawn_ring.js
 MR_LOG=<server>/logs/latest.log node tools/live/fix_head_swing.js
@@ -305,9 +307,9 @@ MR_LOG=<server>/logs/latest.log node tools/live/fix_counts.js
 
 | | |
 |---|---|
-| Jar | `dist/MaceRoulette-1.2.2.jar` (55 classes, 162,986 bytes) |
-| SHA-256 | `d7588dae57472dc004ed38e6ee78fffefdf3257670a6e4f00cea86dcb59bb25b` |
-| Version | `1.2.2` (`plugin.yml`, `pom.xml`, `build.sh`) |
+| Jar | `dist/MaceRoulette-1.2.3.jar` (55 classes, 162,986 bytes) |
+| SHA-256 | `06ac3068aa805e21b85d09942bb003f0aa5c87cbb677944287080a442bd65021` |
+| Version | `1.2.3` (`plugin.yml`, `pom.xml`, `build.sh`) |
 | Compatibility | Paper 1.21.1+ / Java 21, no dependencies, no client mods |
 | Changed sources | `core/GameState`, `core/CircleGeometry`, `game/GameManager`, `game/MovementFreeze` (new), `game/CloneManager`, `game/EliminationManager`, `game/clone/PacketCloneRenderer`, `listener/MatchListener`, `config/Messages`, `resources/messages.yml` |
 | Docs | `README.md`, `CHANGELOG.md`, `docs/FINAL_REPORT.md`, `docs/ARCHITECTURE.md`, `docs/TESTING.md` |
