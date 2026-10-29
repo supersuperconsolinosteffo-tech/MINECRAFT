@@ -16,10 +16,10 @@ scratch, and no existing test was removed or weakened.
 | 5 | Chat says `(1/8)`, action bar says `(1/4)` | **Fixed** — message templates used the *minimum*; both now use the configured capacity, and the boss bar that was never displayed is now shown |
 | 6 | Re-form the circle every round and freeze until the items are granted | **Implemented** — `formRoundRing()` + a state-derived `MovementFreeze`; released exactly at the item grant |
 
-* **Deliverable:** `dist/MaceRoulette-1.2.2.jar` — 55 classes, 160,720 bytes,
-  SHA-256 `24d87274a93fdb6eb038a2450c0d4904a526bea3d6d1cd38ec78b4e43bad264f`.
+* **Deliverable:** `dist/MaceRoulette-1.2.2.jar` — 55 classes, 162,986 bytes,
+  SHA-256 `d7588dae57472dc004ed38e6ee78fffefdf3257670a6e4f00cea86dcb59bb25b`.
 * **Headless tests:** 260 / 0 failures (`./tools/run-tests.sh`).
-* **Live tests:** **204 / 204 assertions across 13 suites** on a real Paper 1.21.1-128 server with
+* **Live tests:** **214 / 214 assertions across 13 suites** on a real Paper 1.21.1-128 server with
   2–8 protocol clients (see §8).
 * **Server used:** Paper 1.21.1-128, JDK 21.0.8, RCON, mineflayer 4.39.0 clients.
 
@@ -38,9 +38,9 @@ raw protocol stream:
 |---|---|
 | 1 | Turning the owner by 90° changed the clone's **body** yaw (`MoveEntity` packet) but **no `entity_head_rotation` packet was ever sent for a clone** — the client kept the spawn-time head yaw, so the head stayed frozen while the body turned. |
 | 2 | `bot.swingArm()` produced a vanilla `animation` packet for the owner's real entity, but **no `animation` packet was ever addressed to a clone entity id**. |
-| 3 | Every clone was logged as `default (no textures property - the server is offline-mode)` even after a textures property was injected into the player's profile; the player-info entry for the clone carried **no properties at all**. |
+| 3 | Every clone was logged as `default (no textures property - the server is offline-mode)` even after a textures property was injected into the player's profile; the player-info entry for the clone carried **no properties at all**. Re-checked in the second pass: the profile is now announced with exactly **one** signed `textures` property and the clone's `spawn_entity` follows it — what remains unverifiable here is only the rendering (§6). |
 | 4 | With an even player count the clones landed exactly on other players' spawn points (players were spread at `2π/N`, clones at `Q = 2C − P`). |
-| 5 | `queue.waiting` / `bossbar.waiting` were rendered with `{min}` (4) while `join.success` used `{max}` (8): chat `(1/8)`, action bar `(1/4)`. |
+| 5 | `queue.waiting` / `bossbar.waiting` were rendered with `{min}` (4) while `join.success` used `{max}` (8): chat `(1/8)`, action bar `(1/4)`. Second pass, on an **installed** configuration: `chat 1/8 | action bar 1/4 | boss bar 1/4` — the shipped `messages.yml` overrides the built-in defaults and is never rewritten, so the template fix alone did not reach upgraded servers. |
 | 6 | Players were left wherever the previous round ended; nothing stopped them from walking during the selection. |
 
 ## 3. Root causes and fixes
@@ -112,8 +112,21 @@ Two independent defects, both real:
 used by both collectors, the merge and the diagnostics; plus a validation in `newProperty` that skips
 a property whose name is blank or whose value is empty, so a malformed profile can never break the
 player-info encoding again. The skin decision is logged once per clone with the reason
-(`custom (1 profile property, textures=yes, value=180 chars, signed=true)` /
+(`custom (1 profile property, textures=yes, value=504 chars, signed=true)` /
 `default (no textures property - the server is offline-mode)`).
+
+**Second pass — the chain was re-audited instead of re-patched.** Because the owner reported the
+clone still skinless, every step was measured again from the client's side rather than from the
+plugin's log, and one more defect was found in the merge: the two profile sources can hold
+**different** `textures` values (the Bukkit copy is a snapshot), and the merge kept *both*, so a
+clone could be announced with two `textures` properties. A client skins the model from the first
+entry it walks, so which skin appeared depended on list order — the worst kind of intermittent. The
+merge now emits exactly **one** `textures` entry, preferring the signed value and, among equals, the
+most recent one, and places it first. The remaining chain was verified unchanged and correct:
+profile UUID ≠ owner UUID, verbatim copy of the signed value, ADD_PLAYER announcement strictly
+**before** the clone's `spawn_entity`, and that packet carrying the same UUID. On an **offline-mode**
+server, however, no player — clone or human — has a server-side skin at all, so the default model is
+the correct output there; the plugin now says so at startup instead of leaving it a mystery.
 
 ### BUG 4 — spawn positions
 
@@ -152,6 +165,18 @@ While testing this, a second UI defect surfaced: the waiting/countdown **boss ba
 could never be seen — and could drift from the action bar unnoticed. Joining the queue now shows the
 bar with the same numbers, and leaving hides it again.
 
+**Second pass — the fix did not reach an installed server, and that is what the screenshot showed.**
+`messages.yml` is copied to the data folder once and overrides the built-in defaults;
+`writeMissingKeys` only ever *added* keys that were absent, so on an upgraded install the two
+capacity templates kept `{min}` forever and the action bar kept printing `(1/4)` while the chat line
+printed `(1/8)`. Reproduced deliberately by putting a 1.2.1-shaped `messages.yml` in place
+(`chat 1/8 | action bar 1/4 | boss bar 1/4`), which is exactly the reported pair. `Messages` now
+carries a `messages-version` marker; a file older than the template is migrated **line by line on the
+raw text** before it is parsed (parsing and re-saving the YAML reformats the whole file and deletes
+every comment — also measured), each rewritten value is logged, and the previous file is kept as
+`messages.yml.v<old>.bak`. `consistency_check.py` fails the build if a capacity template goes back to
+`{min}`, if `join.success` stops using `{max}`, or if the marker is missing.
+
 ## 4. Tests that prove it
 
 ### Headless (no server) — 260 / 0
@@ -160,7 +185,7 @@ bar with the same numbers, and leaving hides it again.
 player on a clone, minimum gap ≥ 2 blocks), the state-lock matrix, the message-capacity assertions and
 the full match/combat/swap/round simulation.
 
-### Live, on Paper 1.21.1-128 — 204 / 204
+### Live, on Paper 1.21.1-128 — 214 / 214
 
 | Suite | Checks | What it covers |
 |---|---|---|
@@ -171,13 +196,13 @@ the full match/combat/swap/round simulation.
 | `fix_wind.js` | 13 | Wind charge throwing, one per round, non-assassins get none |
 | `fix_swap_lifecycle.js` | 9 | Swap item: one use, drop denial, disconnect |
 | `fix_death.js` | 7 | No player death, elimination vectors |
-| `fix_skin.js` | 7 | Profile copy + player-info properties on the wire (synthetic signed texture) |
+| `fix_skin.js` | 12 | Profile copy, one signed `textures` property per clone, profile UUID ≠ owner UUID, profile announced **before** the spawn packet, decodable blob (slim/classic), survives the round transition |
 | `fix_blast.js` | 7 | Explosion never eliminates, exactly one announcement |
 | **`fix_spawn_ring.js`** *(new)* | **23** | 2N ring for 4/6/8 players, clones diametrically opposite, no overlap, re-formation after an elimination |
 | **`fix_head_swing.js`** *(new)* | **26** | Head left/right/up/down/rapid/idle/moving/crouching, packet-count ceiling, swing ×5/×10/moving/crouching, gameplay neutrality, real smash still works |
 | **`fix_freeze.js`** *(new)* | **24** | Walk/sprint/jump/knockback blocked, formation unchanged, release at the grant, disconnect during the freeze, attack timeout |
-| **`fix_counts.js`** *(new)* | **15** | Chat vs action bar vs boss bar for 1…8 players, 9th refused, countdown, cancel, between matches, nothing ever shows `/4` |
-| **total** | **204** | |
+| **`fix_counts.js`** *(new)* | **20** | Chat vs action bar vs boss bar for 1…8 players, 9th refused, countdown, cancel, between matches, nothing ever shows `/4`, and the 1.2.1 `messages.yml` upgrade path migrates to `{max}` with a `.v0.bak` |
+| **total** | **214** | |
 
 All thirteen suites ran in **one pass** against the shipped jar on a freshly restarted server
 (`[MaceRoulette] Enabling MaceRoulette v1.2.2`, `Packet renderer ready (… head=true, swing=true)`),
@@ -207,11 +232,19 @@ evidence is in [`TESTING.md`](TESTING.md) §5.8.
 
 ## 6. Limitations — what is *not* proven here
 
-1. **Skin appearance on screen.** The sandbox has an offline-mode server and no Mojang session, so a
-   real skin cannot exist. What *is* proven: a signed `textures` property injected into the player's
-   profile reaches the clone's `player_info_update` entry (4/4 entries, 180-char value, signed) and
-   the log reports it. A human should confirm on an online-mode server that the clone wears the
-   owner's actual skin.
+1. **Skin appearance on screen — the one unverified item of the two issues.** The sandbox has an
+   offline-mode server and no Mojang session, so a real skin cannot exist *for anyone* on it: the
+   real players are skinless too, which is why even a perfect clone shows the default skin there.
+   What *is* proven, end to end, with two different synthetic signed textures (slim and classic):
+   the value injected into the player's profile is copied **byte for byte** into the clone's profile,
+   the clone's profile UUID differs from the owner's UUID, the value decodes to a Mojang textures
+   blob with the expected skin URL and model, there is **exactly one** `textures` property (a
+   duplicate would make the rendered skin depend on list order), the profile is announced
+   (`player_info_update`, action ADD_PLAYER) **before** the clone's `spawn_entity`, and that spawn
+   packet carries the same UUID — asserted from the client side, per clone, not from the plugin's
+   own log. The plugin additionally prints a startup warning on offline-mode servers so the "why is
+   everything skinless" question answers itself. **Still to be confirmed by a human on an
+   online-mode server:** that the 64×64 texture is drawn on the model.
 2. **A human eyeball on the animation.** Head rotation and arm swing are verified as decoded packets
    with the correct values; nobody watched a GUI here. The client renders exactly these two packets,
    so the animation follows, but the honest statement is "the packets are right", not "I saw it".
@@ -272,8 +305,8 @@ MR_LOG=<server>/logs/latest.log node tools/live/fix_counts.js
 
 | | |
 |---|---|
-| Jar | `dist/MaceRoulette-1.2.2.jar` (55 classes, 160,720 bytes) |
-| SHA-256 | `24d87274a93fdb6eb038a2450c0d4904a526bea3d6d1cd38ec78b4e43bad264f` |
+| Jar | `dist/MaceRoulette-1.2.2.jar` (55 classes, 162,986 bytes) |
+| SHA-256 | `d7588dae57472dc004ed38e6ee78fffefdf3257670a6e4f00cea86dcb59bb25b` |
 | Version | `1.2.2` (`plugin.yml`, `pom.xml`, `build.sh`) |
 | Compatibility | Paper 1.21.1+ / Java 21, no dependencies, no client mods |
 | Changed sources | `core/GameState`, `core/CircleGeometry`, `game/GameManager`, `game/MovementFreeze` (new), `game/CloneManager`, `game/EliminationManager`, `game/clone/PacketCloneRenderer`, `listener/MatchListener`, `config/Messages`, `resources/messages.yml` |

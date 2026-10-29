@@ -62,6 +62,9 @@ public final class CloneManager {
         if (packetRenderer.initialise()) {
             renderer = packetRenderer;
             rendererStatus = "packets (fake players)";
+            // Tell the owner up front whether skins can work at all on this server (offline-mode
+            // servers have no Mojang textures), so a default skin is never mistaken for a bug.
+            packetRenderer.logSkinCapability();
             return;
         }
         if (mode.equals("packets")) {

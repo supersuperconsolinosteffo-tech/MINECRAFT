@@ -60,7 +60,16 @@ async function join(name) {
   const bot = attach(mineflayer.createBot({
     host: HOST, port: PORT, username: name, auth: 'offline', version: '1.21.1',
   }), name);
-  await new Promise((r) => bot.once('spawn', r));
+  // Never wait forever: a refused join (server full, whitelist, kick) must surface as an error in
+  // the suite instead of hanging it, which also made a misconfigured server look like a slow test.
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${name}: no spawn within 30s (join refused?)`)), 30000);
+    bot.once('spawn', () => { clearTimeout(timer); resolve(); });
+    bot.once('kicked', (reason) => {
+      clearTimeout(timer);
+      reject(new Error(`${name}: kicked during join: ${JSON.stringify(reason)}`));
+    });
+  });
   await sleep(200);
   return bot;
 }

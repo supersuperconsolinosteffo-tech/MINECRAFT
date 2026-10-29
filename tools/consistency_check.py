@@ -85,10 +85,48 @@ def main():
     # silently ignored at runtime, so an admin editing it would see no effect
     defaults = set(re.findall(r'DEFAULTS\.put\("([^"]+)"', read(
         os.path.join(SRC, 'dev', 'maceroulette', 'config', 'Messages.java'))))
-    unknown_messages = sorted(k for k in messages_yaml if k not in defaults)
+    # `messages-version` is file metadata written by the plugin, not a player facing message
+    unknown_messages = sorted(k for k in messages_yaml
+                              if k not in defaults and k != 'messages-version')
     if unknown_messages:
         problems.append('message keys in messages.yml that Messages.DEFAULTS does not register '
                         '(editing them would have no effect): ' + ', '.join(unknown_messages))
+
+    # ---- capacity placeholders: the queue text must never announce the start MINIMUM as the
+    # capacity again (1.2.1 shipped queue.waiting/bossbar.waiting with {min}, which is exactly the
+    # "chat says 1/8, action bar says 1/4" report). These two keys are how many players the queue
+    # can hold, so they have to use {max} and must not contain {min}.
+    messages_text = read(os.path.join(RES, 'messages.yml'))
+    capacity_keys = ['queue.waiting', 'bossbar.waiting']
+    for key in capacity_keys:
+        line = next((l for l in messages_text.splitlines()
+                     if l.strip().startswith(key + ':')), '')
+        if '{max}' not in line:
+            problems.append(f'{key} must use {{max}} so the UI shows the configured capacity, not the minimum')
+        if '{min}' in line:
+            problems.append(f'{key} must not use {{min}} (that is the start minimum, not the capacity)')
+    if 'join.success' not in messages_text or '{max}' not in next(
+            (l for l in messages_text.splitlines() if l.strip().startswith('join.success:')), ''):
+        problems.append('join.success must use {max} (chat has to agree with the action bar)')
+
+    # the messages-version marker is what lets an existing server migrate these templates
+    version_line = next((l for l in messages_text.splitlines()
+                         if l.strip().startswith('messages-version:')), '')
+    if not version_line:
+        problems.append('messages.yml must declare messages-version so old files can be migrated')
+    else:
+        try:
+            shipped_version = int(version_line.split(':', 1)[1].strip())
+        except ValueError:
+            shipped_version = -1
+        template_version = re.search(r'TEMPLATE_VERSION\s*=\s*(\d+)', read(
+            os.path.join(SRC, 'dev', 'maceroulette', 'config', 'Messages.java')))
+        if template_version and shipped_version < int(template_version.group(1)):
+            problems.append('messages.yml declares messages-version '
+                            + str(shipped_version) + ' but the code is at '
+                            + template_version.group(1))
+        if not template_version:
+            problems.append('Messages.java must declare TEMPLATE_VERSION')
 
     # permission nodes
     used_permissions = set()

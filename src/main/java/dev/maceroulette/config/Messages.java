@@ -3,6 +3,7 @@ package dev.maceroulette.config;
 import dev.maceroulette.util.Text;
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -17,6 +18,22 @@ import org.bukkit.plugin.java.JavaPlugin;
  * Missing keys fall back to the bundled defaults instead of showing "null".
  */
 public final class Messages {
+
+    /**
+     * Version of the message *templates* shipped in the jar.
+     *
+     * <p>Increased whenever a bundled default changes its meaning, so an existing
+     * {@code plugins/MaceRoulette/messages.yml} that was written by an older release can be migrated
+     * instead of silently keeping the old text forever. This is not cosmetic: 1.2.1 shipped
+     * {@code queue.waiting = "... ({current}/{min})"}, which made the action bar read
+     * {@code Waiting for players (1/4)} while the chat line (which always used {@code {max}}) read
+     * {@code (1/8)}. Upgrading the jar never rewrote that file, so the contradiction survived the
+     * 1.2.2 fix on every server that had already been started once.</p>
+     */
+    private static final int TEMPLATE_VERSION = 1;
+
+    /** Key that stores {@link #TEMPLATE_VERSION} inside messages.yml. */
+    private static final String VERSION_KEY = "messages-version";
 
     private static final Map<String, String> DEFAULTS = new LinkedHashMap<>();
 
@@ -149,6 +166,9 @@ public final class Messages {
         if (!file.exists()) {
             plugin.saveResource("messages.yml", false);
         }
+        // The migration works on the raw text so the owner keeps every comment and the original
+        // ordering of the file (a YAML round-trip would rewrite it as nested sections and drop them).
+        migrate(file);
         YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
         int overridden = 0;
         for (String key : yaml.getKeys(true)) {
@@ -159,6 +179,9 @@ public final class Messages {
             if (raw == null) {
                 continue;
             }
+            if (VERSION_KEY.equals(key)) {
+                continue; // file metadata, not a message
+            }
             if (!DEFAULTS.containsKey(key)) {
                 logger.warning("[messages] Unknown key '" + key + "' in messages.yml (ignored).");
                 continue;
@@ -168,6 +191,104 @@ public final class Messages {
         }
         logger.info("[messages] Loaded " + overridden + " custom message(s) of " + DEFAULTS.size() + " known keys.");
         writeMissingKeys(file, yaml);
+    }
+
+    /**
+     * Brings an existing messages.yml up to {@link #TEMPLATE_VERSION} without touching anything else.
+     *
+     * <p>Only templates that still match a <em>known broken default</em> are rewritten, the edit is
+     * made line by line so the owner keeps every comment and the file's ordering, each change is
+     * logged with its before/after text, and the previous file is kept as a {@code .bak}. A file the
+     * owner already customised away from that shape is left alone (with a warning when it still
+     * looks contradictory).</p>
+     */
+    private void migrate(File file) {
+        List<String> lines;
+        try {
+            lines = java.nio.file.Files.readAllLines(file.toPath(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            logger.warning("[messages] Could not read messages.yml for migration: " + ex.getMessage());
+            return;
+        }
+        int from = readVersion(lines);
+        if (from >= TEMPLATE_VERSION) {
+            return;
+        }
+        List<String> changes = new ArrayList<>();
+        if (from < 1) {
+            // 1.2.2 changed the capacity placeholder from the *minimum* to the *maximum*: with {min}
+            // the action bar and the boss bar announced a capacity of match.min-players (4) while the
+            // chat line announced match.max-players (8).
+            for (String key : List.of("queue.waiting", "bossbar.waiting")) {
+                for (int i = 0; i < lines.size(); i++) {
+                    String line = lines.get(i);
+                    String prefix = key + ":";
+                    if (!line.startsWith(prefix)) {
+                        continue;
+                    }
+                    String value = line.substring(prefix.length());
+                    if (!value.contains("{min}")) {
+                        continue;
+                    }
+                    if (value.contains("{max}")) {
+                        logger.warning("[messages] '" + key + "' uses both {min} and {max}: check that"
+                                + " the capacity shown to players is the intended one.");
+                        continue;
+                    }
+                    String migrated = value.replace("{min}", "{max}");
+                    lines.set(i, prefix + migrated);
+                    changes.add(key + ": " + value.trim() + " -> " + migrated.trim());
+                }
+            }
+        }
+        if (!changes.isEmpty()) {
+            backup(file, from);
+            for (String change : changes) {
+                logger.info("[messages] Migrated " + change);
+            }
+        }
+        String versionLine = VERSION_KEY + ": " + TEMPLATE_VERSION;
+        boolean replaced = false;
+        for (int i = 0; i < lines.size(); i++) {
+            if (lines.get(i).startsWith(VERSION_KEY + ":")) {
+                lines.set(i, versionLine);
+                replaced = true;
+            }
+        }
+        if (!replaced) {
+            lines.add(versionLine);
+        }
+        try {
+            java.nio.file.Files.write(file.toPath(), lines, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            logger.warning("[messages] Could not write the migrated messages.yml: " + ex.getMessage());
+        }
+    }
+
+    /** Reads {@code messages-version} from the raw file (0 when the file predates the marker). */
+    private int readVersion(List<String> lines) {
+        for (String line : lines) {
+            if (line.startsWith(VERSION_KEY + ":")) {
+                try {
+                    return Integer.parseInt(line.substring(VERSION_KEY.length() + 1).trim());
+                } catch (NumberFormatException ex) {
+                    return 0;
+                }
+            }
+        }
+        return 0;
+    }
+
+    /** Copies the pre-migration file next to itself so nothing the owner wrote is lost. */
+    private void backup(File file, int fromVersion) {
+        File backup = new File(file.getParentFile(), file.getName() + ".v" + fromVersion + ".bak");
+        try {
+            java.nio.file.Files.copy(file.toPath(), backup.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            logger.info("[messages] Previous messages.yml saved as " + backup.getName());
+        } catch (IOException ex) {
+            logger.warning("[messages] Could not back up messages.yml: " + ex.getMessage());
+        }
     }
 
     /** Adds keys that were introduced in newer versions so the file stays complete. */

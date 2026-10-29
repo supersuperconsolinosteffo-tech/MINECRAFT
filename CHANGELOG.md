@@ -32,6 +32,25 @@ system, the combat rules and the match architecture are untouched.
   printed the *maximum* (`8`). Both now use the configured capacity. The waiting/countdown boss bar,
   which was configured but never shown (the bar was only created when a match started), is now shown
   to queued players.
+* **The count fix now also reaches existing installs.** Fixing the shipped `messages.yml` was not
+  enough: that file overrides the built-in defaults, and `writeMissingKeys` only adds *absent* keys,
+  so an upgraded server kept `{min}` in two structures forever and still printed `(1/4)` above the
+  hotbar. `messages.yml` now carries a `messages-version` marker; on load, older files are migrated
+  **line by line on the raw text** (a YAML round-trip would reformat the whole file and drop every
+  comment) with a log line per rewritten value, and the previous file is kept as
+  `messages.yml.v<old>.bak`.
+* **One `textures` property per clone.** The Bukkit and the server-side profiles can disagree (the
+  former is a snapshot taken at clone creation), and the merge kept both, so a clone could be
+  announced with two different `textures` entries — which skin is rendered then depends on the order
+  the client walks the list. The merge now keeps exactly one, preferring the signed value and, among
+  equals, the most recent one, placed first.
+
+### Diagnostics
+
+* The plugin logs one line at startup when it detects an **offline-mode** server, because in that
+  mode Mojang supplies no skin textures at all: clones fall back to the default skin *and so do the
+  real players as seen by everyone else*. That is the server mode, not a plugin failure — it is now
+  stated instead of silently producing skinless models.
 
 ### Added
 

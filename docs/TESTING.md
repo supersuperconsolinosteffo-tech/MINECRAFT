@@ -361,7 +361,7 @@ renderer consumes, so "the client receives the crouch" is measured rather than a
 removal. The suite proves it behaviourally: after the item is consumed, `/swap` is refused with the
 *same* message the second item click would get, and the swap count for that player never exceeds one.
 
-### 5.8 Re-run on the shipped 1.2.2 jar — 204/204 PASS across thirteen suites
+### 5.8 Re-run on the shipped 1.2.2 jar — 214/214 PASS across thirteen suites
 
 1.2.2 is the bug-fix release for the five reported defects (clone head, clone arm swing, clone skin,
 spawn ring, count UI) plus the round-start formation and freeze. Every suite below ran against
@@ -373,7 +373,7 @@ three separate server JVMs (the handler-ordering lesson of §6.12).
 | `fix_head_swing.js` | 4 | **26/26** | **Head.** Turning the owner turns the clone's *head* on the wire (`entity_head_rotation` for the clone id, head yaw 0.0–0.7° from the mirror): left, right, up (Δpitch 0.0°), down (Δpitch 0.0°), during the freeze, while walking, while crouching, and through eight alternating rotations (final Δyaw 0.7°, Δpitch 0.3°, worst transient 1.5°). A still owner sends **0** head packets in 1.4 s, and six rapid turns stay below one packet per tick. **Swing.** Five swings → five `animation` packets on the clone; ten swings 60 ms apart → ten; while moving → four; while crouching → three. The swings change nothing: four players alive, all at 20 health, state still `ATTACK`, and a real smash afterwards still eliminates. Zero clone packet errors in the log |
 | `fix_freeze.js` | 4 | **24/24** | **Freeze.** During `ROUND_INTRO`/`ASSASSIN_ANNOUNCE`/`MACE_TRAVEL` a frozen player moves **0.00** blocks when walking, sprinting or jumping, a wind-charge burst cannot shift them, and the formation is untouched (4/4 distinct, radius 13.00..13.00). **Release.** The round reaches `ATTACK` only after the items exist, exactly one player holds exactly one mace and one wind charge, and within 700 ms every player moves 3.21–3.44 blocks — with the states sampled during that burst being `ATTACK` only. **Transitions.** The round resolves with a real smash and nobody stays frozen during `ROUND_RESOLVING`; the next round re-freezes the survivors (0.00); a disconnect during the freeze removes the player (`alive=2`), leaves nobody frozen (3.44) and removes their clone; and the attack **timeout** ends the round on its own (`was ATTACK, now ROUND_RESOLVING`) without leaving anybody frozen |
 | `fix_spawn_ring.js` | 4/6/8 | **23/23** | **The 2N ring.** With 4, 6 and 8 players: 8/12/16 distinct slots, every player on the ring (radius 13.00), every clone exactly opposite its owner, the closest player↔clone pair 5.07 blocks apart at N = 8, no player standing on another player's clone, the centre and the reflection formula unchanged, and the formation recomputed by the server every round |
-| `fix_counts.js` | 8 + 1 | **15/15** | **The count UI.** Joining one player at a time from 1 to 8: the chat line, the **action bar** (`action_bar` packet, decoded from its NBT component) and the **boss bar** (`MACE ROULETTE - Round 0 - Alive 0 - Waiting for players (n/8)`) all show `n/8`. The 8-player countdown starts and its boss bar reads `Starting in …s`; a ninth player is refused with `queue is full` and the queue stays at 8/8; leaving during the countdown cancels it and the bar updates; the in-match bar shows the round and the living count; after the match the bar is back to the waiting text; and **no UI ever contained the 4-player minimum** |
+| `fix_counts.js` | 8 + 1 | **20/20** | **The count UI.** Joining one player at a time from 1 to 8: the chat line, the **action bar** (`action_bar` packet, decoded from its NBT component) and the **boss bar** (`MACE ROULETTE - Round 0 - Alive 0 - Waiting for players (n/8)`) all show `n/8`. The 8-player countdown starts and its boss bar reads `Starting in …s`; a ninth player is refused with `queue is full` and the queue stays at 8/8; leaving during the countdown cancels it and the bar updates; the in-match bar shows the round and the living count; after the match the bar is back to the waiting text; and **no UI ever contained the 4-player minimum**. The suite also covers the *upgrade* path that caused the report: it starts from the shipped configuration, then writes a 1.2.1-shaped `messages.yml` (capacity placeholders still `{min}`), reloads and asserts the migration log lines, `{max}` in the file, `messages-version: 1`, the `.v0.bak` backup and that a late joiner's chat line and action bar both read `n/8`; the shipped file is restored afterwards |
 | `preserve.js` | 4 | **19/19** | unchanged 1.2.0 behaviour: `/mr setup` (2127 blocks), live mirroring (0.00), boss bar packets, the decorative `item_display` during the selection (sampled continuously), its removal at delivery, the swap (player → mirror, clone stays mirrored, second use refused), shrink 15 → 14 on the attack timeout, full restore, `/mr fs` with 2 players, clean log |
 | `fix_polish.js` | 4 | **27/27** | unchanged 1.2.1 behaviour: crouch metadata (`flags=2 pose=5`), ten toggles, the swap item lifecycle, mirror consistency, regressions |
 | `fix_combat.js` | 4 | **14/14** | unchanged: flat hits, short falls, swords, non-assassins and the environment never eliminate; a genuine smash does |
@@ -381,13 +381,34 @@ three separate server JVMs (the handler-ordering lesson of §6.12).
 | `fix_wind.js` | 4 | **13/13** | unchanged: the wind charge still throws and self-boosts, the mace stays in hand |
 | `fix_swap_lifecycle.js` | 4 | **9/9** | unchanged: one item per living player, no duplication on disconnect, no item outside the match |
 | `fix_death.js` | 4 | **7/7** | unchanged: shrinking ring, a 45-block fall and `/kill` cannot end a round |
-| `fix_skin.js` | 4 | **7/7** | unchanged: the profile carries a unique UUID, the `textures` property is merged from both sources and reaches the announced profile, and nothing is sent with a blank name or empty value |
+| `fix_skin.js` | 4 | **12/12** | **Skin, at packet level.** Two *different* synthetic signed textures (slim and classic) are put into the server profiles of Alice and Bob, and Carol/Dave are left without one: the plugin must report `custom (1 profile property, textures=yes, value=… chars, signed=true)` for the first two and `default` for the others. Every clone is announced under the owner's **name** but with a **different UUID**; the payload on the clone is byte-for-byte the value that was injected, it decodes to a Mojang textures blob whose URL and model differ per player and match what was sent, there is **exactly one** `textures` property (a duplicate would make the rendered skin depend on iteration order), and each clone is spawned with its **profile UUID after that profile was announced** (`info@n` precedes `spawn@n`). The skin survives the elimination/round transition unchanged, and mirroring is unaffected. **What is not proven here:** the pixels — see §7 |
 | `fix_blast.js` | 4 | **7/7** | unchanged: a bystander next to a smashed target is not eliminated |
 
-Total: **204 live checks, 0 failures**, on `dist/MaceRoulette-1.2.2.jar` (the exact SHA-256 of the
+Total: **214 live checks, 0 failures**, on `dist/MaceRoulette-1.2.2.jar` (the exact SHA-256 of the
 shipped build is in [`FINAL_REPORT.md`](FINAL_REPORT.md) §8).
 The headless suite reports **260/260** and `tools/consistency_check.py` answers `OK`
 (109/109 message keys, 50/50 config keys used).
+
+**The second pass on the two reported issues (same jar, same run).** The count problem was reproduced
+from the *installed state* rather than from the code: with the shipped 1.2.1 `messages.yml` on disk
+(placeholders `{min}`), the fixed jar still printed `chat 1/8 | action bar 1/4 | boss bar 1/4`. The
+file is the source of truth for those strings and `writeMissingKeys` only ever added *absent* keys,
+so an upgraded install kept the old wording forever. `Messages` now carries a `messages-version`
+marker and migrates the raw text line by line **before** parsing (a YAML round-trip would have
+rewritten the whole file and dropped every comment, which the suite also checks by comparing the
+preserved comments); the old file is kept as `messages.yml.v0.bak`, and `consistency_check.py` now
+fails the build if `queue.waiting`/`bossbar.waiting` mention `{min}`, if `join.success` stops using
+`{max}`, or if the marker is missing.
+
+The skin problem was re-investigated from the packet chain instead of re-applying the previous fix.
+The chain is intact and now measured end to end: clone profile UUID ≠ owner UUID, the owner's
+`textures` value is copied verbatim into that profile, the profile is announced in a
+`player_info_update(ADD_PLAYER)` **before** the clone's `spawn_entity`, and that spawn packet carries
+the same UUID (client-side capture asserts the ordering). The one thing this sandbox cannot do is
+show the pixels: it is an offline-mode server with no Mojang session, so *neither the clone nor the
+real players* have a server-side skin — the client is the only source. To make that visible instead
+of silent, the plugin now logs a startup line when it detects offline mode. A real-client visual
+check therefore remains the one unverified item (§7).
 
 **A round that never ended — found by this battery, cause not found, backstop added.** In the first
 full run of the battery one round stayed in `ATTACK` for 71 s: the mace was delivered at 17:32:59 and

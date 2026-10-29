@@ -31,8 +31,16 @@ public final class Probe extends JavaPlugin implements Listener {
                 Class<?> propertyClass = Class.forName("com.mojang.authlib.properties.Property");
                 Object property = propertyClass.getConstructor(String.class, String.class, String.class)
                         .newInstance("textures", args.length > 1 ? args[1] : "dGVzdA==", "probe-signature");
-                properties.getClass().getMethod("put", Object.class, Object.class)
-                        .invoke(properties, "textures", property);
+                // PropertyMap.put(String, Property) *replaces* the value; the generic
+                // Multimap.put(Object, Object) only adds a second entry, which no real Mojang
+                // profile ever has (and which made the clone carry two conflicting textures).
+                java.lang.reflect.Method put;
+                try {
+                    put = properties.getClass().getMethod("put", String.class, propertyClass);
+                } catch (NoSuchMethodException ignored) {
+                    put = properties.getClass().getMethod("put", Object.class, Object.class);
+                }
+                put.invoke(properties, "textures", property);
                 Object current = properties.getClass().getMethod("get", Object.class)
                         .invoke(properties, "textures");
                 log("injected textures property for " + p.getName() + " -> " + current);

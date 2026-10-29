@@ -22,6 +22,15 @@ const CONFIG = '/tmp/mcrun/plugins/MaceRoulette/config.yml';
   await rcon.cmd('maceroulette setup');
   await sleep(1600);
 
+  // Start from the configuration the plugin ships, not from whatever a previous (interrupted) run
+  // left behind: the suite edits min-players and a stale edit made a later run restore *that* file.
+  const SHIPPED_CONFIG = fs.readFileSync(
+    '/home/user/MINECRAFT/src/main/resources/config.yml', 'utf8');
+  fs.writeFileSync(CONFIG, SHIPPED_CONFIG);
+  await sleep(300);
+  await rcon.cmd('maceroulette reload');
+  await sleep(1200);
+
   const info = async () => L.clean(await rcon.cmd('maceroulette info'));
   const queueOf = async () => {
     const m = /Queue: (\d+)\/(\d+)/.exec(await info());
@@ -191,10 +200,19 @@ const CONFIG = '/tmp/mcrun/plugins/MaceRoulette/config.yml';
     afterLeave.size === 3, `${afterLeave.size}/${afterLeave.max}`);
 
   // ============================================================ B. THE SHIPPED CONFIGURATION
-  fs.writeFileSync(CONFIG, original);
+  fs.writeFileSync(CONFIG, SHIPPED_CONFIG);
   await sleep(300);
+  const mark = L.markLog(); // the plugin reports the configuration it loaded on every (re)load
   await rcon.cmd('maceroulette reload');
   await sleep(1200);
+  {
+    const cfg = fs.readFileSync(CONFIG, 'utf8');
+    const fileOk = /min-players:\s*4(\s|$)/.test(cfg);
+    const running = /Players: (\d+)-(\d+)/.exec(L.logSinceMark(mark)) || [];
+    L.record('the shipped configuration is back in effect (minimum 4, maximum 8)',
+      fileOk && running[1] === '4' && running[2] === '8',
+      `file min-players=4: ${fileOk} | running: ${running[1] || '?'}-${running[2] || '?'}`);
+  }
 
   L.resetChat();
   actionBars.length = 0;
@@ -256,8 +274,74 @@ const CONFIG = '/tmp/mcrun/plugins/MaceRoulette/config.yml';
       [...bad.slice(0, 2), ...badBars.slice(0, 2)].join(' | ') || 'none found');
   }
 
+  // ============================================================ E. UPGRADING AN EXISTING SERVER
+  // The reported screenshot was taken on a server that had been started with an older release:
+  // the jar was upgraded but plugins/MaceRoulette/messages.yml was not, so queue.waiting still said
+  // {min} and the action bar below the chat line "(1/8)" read "(1/4)". This section reproduces that
+  // exact file and proves the plugin now migrates it on start/reload.
+  {
+    const MESSAGES = '/tmp/mcrun/plugins/MaceRoulette/messages.yml';
+    const shipped = fs.readFileSync(MESSAGES, 'utf8');
+    // rebuild the 1.2.1 file: capacity placeholders back to {min}, and no version marker
+    const legacy = shipped
+      .split('\n')
+      .filter((line) => !line.startsWith('messages-version:'))
+      .map((line) => (line.startsWith('queue.waiting:') || line.startsWith('bossbar.waiting:')
+        ? line.replace('{max}', '{min}') : line))
+      .join('\n');
+    fs.writeFileSync(MESSAGES, legacy);
+    const markBefore = L.markLog();
+    await rcon.cmd('maceroulette reload');
+    await sleep(1400);
+
+    const migrations = L.logSinceMark(markBefore).split('\n')
+      .filter((line) => line.includes('[messages] Migrated'));
+    L.record('an old messages.yml is migrated on reload (the screenshot scenario)',
+      migrations.some((l) => l.includes('queue.waiting')) && migrations.some((l) => l.includes('bossbar.waiting')),
+      migrations.map((l) => l.slice(l.indexOf('[messages]'))).join(' | ') || 'no migration logged');
+
+    const after = fs.readFileSync(MESSAGES, 'utf8');
+    const queueLine = after.split('\n').find((l) => l.startsWith('queue.waiting:')) || '';
+    const bossLine = after.split('\n').find((l) => l.startsWith('bossbar.waiting:')) || '';
+    L.record('the migrated file uses {max} for the capacity and keeps the version marker',
+      queueLine.includes('{max}') && !queueLine.includes('{min}')
+        && bossLine.includes('{max}') && !bossLine.includes('{min}')
+        && /^messages-version:\s*1$/m.test(after),
+      `${queueLine.trim()} / ${bossLine.trim()}`);
+
+    const backups = fs.existsSync(MESSAGES + '.v0.bak');
+    L.record('the previous messages.yml is kept as a .bak', backups,
+      backups ? 'messages.yml.v0.bak' : 'missing');
+
+    // and the UI really shows the capacity, on a client that joins after the migration
+    const late = await L.join(EXTRA);
+    watchActionBar(late);
+    await sleep(400);
+    actionBars.length = 0;
+    L.resetChat();
+    late.chat('/mr join');
+    const lateChat = await L.waitChat(/You joined the queue \((\d+)\/(\d+)\)/, 8000);
+    let lateBar = null;
+    for (let i = 0; i < 25 && !lateBar; i++) {
+      lateBar = /Waiting for players \((\d+)\/(\d+)\)/.exec(actionBars.join(' | '));
+      if (!lateBar) await sleep(100);
+    }
+    L.record('after the migration the action bar agrees with the chat line (no 1/4 anymore)',
+      !!lateChat && !!lateBar && `${lateChat[1]}/${lateChat[2]}` === `${lateBar[1]}/${lateBar[2]}`
+        && lateBar[2] === '8',
+      `chat=${lateChat ? lateChat[0] : 'none'} bar=${lateBar ? lateBar[0] : 'none'}`);
+    late.quit();
+    await sleep(400);
+    // restore the shipped file so the rest of the battery sees a clean install
+    fs.writeFileSync(MESSAGES, shipped);
+    await rcon.cmd('maceroulette reload');
+    await sleep(1200);
+  }
+
   // make sure the temporary configuration edit never survives the suite
-  fs.writeFileSync(CONFIG, original);
+  fs.writeFileSync(CONFIG, SHIPPED_CONFIG);
+  await rcon.cmd('maceroulette reload');
+  await sleep(1200);
 
   for (const b of Object.values(bots)) { try { b.quit(); } catch (e) { /* gone */ } }
   await sleep(700);

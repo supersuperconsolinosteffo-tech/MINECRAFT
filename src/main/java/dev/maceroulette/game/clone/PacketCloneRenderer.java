@@ -623,7 +623,32 @@ public final class PacketCloneRenderer implements CloneRenderer {
                 merged.put(key, property);
             }
         }
-        return new ArrayList<>(merged.values());
+        // A profile must carry at most one `textures` value: the client skins the model from the
+        // first one it finds and ignores the rest, so a second entry with a different value (the two
+        // profile sources can disagree - the Bukkit copy is a snapshot, the GameProfile is live)
+        // would make which skin gets rendered depend on iteration order. Keep the signed one, and
+        // among equals the most recent, i.e. the value the server currently holds.
+        List<Object[]> result = new ArrayList<>();
+        Object[] textures = null;
+        for (Object[] property : merged.values()) {
+            if (!"textures".equals(property[0])) {
+                result.add(property);
+                continue;
+            }
+            if (textures == null) {
+                textures = property;
+                continue;
+            }
+            boolean haveSignature = propertySignature(textures[1]) != null;
+            boolean candidateSignature = propertySignature(property[1]) != null;
+            if (candidateSignature || !haveSignature) {
+                textures = property;
+            }
+        }
+        if (textures != null) {
+            result.add(0, textures); // first, so a client that stops at the first entry sees it
+        }
+        return result;
     }
 
     /** Short, log friendly description of the copied texture payload (never the whole base64). */
@@ -1143,6 +1168,28 @@ public final class PacketCloneRenderer implements CloneRenderer {
         }
         clones.clear();
         active.set(false);
+    }
+
+    /**
+     * Explains skin capability once at startup.
+     *
+     * <p>A clone can only wear the owner's skin if the server actually has texture data for that
+     * player, and an offline-mode server never does: without a Mojang session there is no
+     * {@code textures} property, for the real player as much as for the clone, so every client
+     * renders the default skin for that player. The player looking at their own body still sees
+     * their own skin (their client knows its own session profile), which makes it look as if only
+     * the clone is wrong - so this is logged explicitly instead of leaving the owner guessing.</p>
+     */
+    public void logSkinCapability() {
+        if (plugin.getServer().getOnlineMode()) {
+            plugin.getLogger().info("[clones] Server is online-mode: players' Mojang skin textures are"
+                    + " available and are copied onto every clone profile.");
+            return;
+        }
+        plugin.getLogger().warning("[clones] Server is OFFLINE-MODE: Mojang provides no skin textures,"
+                + " so clones use the default skin - and so does the real player as seen by everyone"
+                + " else. This is the server mode, not a plugin failure; set online-mode=true (or"
+                + " front the server with a proxy that forwards textures) for real skins.");
     }
 
     private void sendToAll(Object packet) {

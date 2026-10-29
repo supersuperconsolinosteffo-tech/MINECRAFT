@@ -3,6 +3,10 @@
 #  Colour codes use '&'. Placeholders use {name} and are documented per key in the README.
 #  Missing keys are added automatically with their default value on the next start.
 # ---------------------------------------------------------------------------------------------
+#  messages-version is written by the plugin: when a bundled default changes its meaning, an
+#  existing file is migrated on start (a .bak of the previous file is kept next to it).
+# ---------------------------------------------------------------------------------------------
+messages-version: 1
 
 # --- prefix ---
 prefix: "&8[&b&lMACE&f&lROULETTE&8] &7"

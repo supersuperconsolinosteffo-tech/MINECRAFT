@@ -1,13 +1,41 @@
-// Skin pipeline: does a profile property on the real player reach the clone's player-info entry?
-// Offline servers have no Mojang textures, so a *synthetic* property is injected by the probe
-// plugin. This proves the copy+announce path works; it cannot prove how a skin looks on screen.
+// Skin pipeline, end to end at the protocol level.
+//
+// What a vanilla client does to put a skin on a player entity:
+//   1. it keeps the profile from ClientboundPlayerInfoUpdatePacket (ADD_PLAYER) keyed by UUID,
+//   2. it spawns the entity with ClientboundAddEntityPacket, whose UUID must be that same UUID,
+//   3. it resolves the skin from the profile's `textures` property it stored in step 1.
+// So if the clone's profile carries the owner's exact textures value, and the entity carries the
+// clone profile's UUID, the client has everything it needs to render the owner's skin.
+//
+// This suite proves all three steps on the wire, for two players with *different* synthetic skins.
+// It cannot prove how the skin looks on screen - there is no rendering client in this environment -
+// and it says so in docs/TESTING.md.
 const L = require('./lib');
 
 const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
-// {"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/<hash>"}}}
-const TEXTURE = Buffer.from(JSON.stringify({
-  textures: { SKIN: { url: 'http://textures.minecraft.net/texture/0000000000000000000000000000000000000000000000000000000000000000' } },
-})).toString('base64');
+
+/** A realistic Mojang textures payload (SKIN + slim model + CAPE), base64 encoded. */
+function skinPayload(hash, model) {
+  return Buffer.from(JSON.stringify({
+    timestamp: Date.now(),
+    profileId: '069a79f444e94726a5befca90e38aaf5',
+    profileName: 'Notch',
+    textures: {
+      SKIN: { url: `http://textures.minecraft.net/texture/${hash}`, metadata: { model } },
+      CAPE: { url: 'http://textures.minecraft.net/texture/2340c0e03dd24a11b15a8b33c2a7e9e32abb2051b2481d0ba7defd635ca7a933' },
+    },
+  })).toString('base64');
+}
+const ALICE_SKIN = skinPayload('292009a4925b58f02c77dadc3f4d54b46a9150f2e9f7d1b0ac6eb1b2e4d6e0b1', 'slim');
+const BOB_SKIN = skinPayload('b8e5cd3a2e6a2b0d6b1e0d0f1c2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c', 'classic');
+
+const decode = (value) => {
+  try { return JSON.parse(Buffer.from(value, 'base64').toString('utf8')); } catch (e) { return null; }
+};
+const skinOf = (b64) => {
+  const json = decode(b64 || '');
+  return json && json.textures && json.textures.SKIN ? json.textures.SKIN : null;
+};
 
 (async () => {
   const rcon = L.rcon();
@@ -24,23 +52,38 @@ const TEXTURE = Buffer.from(JSON.stringify({
   for (const n of NAMES) bots[n] = await L.join(n);
   await L.sleep(900);
 
-  // capture every player-info entry the client sees, before the clones are announced
-  const seen = [];
+  // Everything the clients are told about a profile, plus the spawn packets, in arrival order.
+  const entries = [];   // { name, uuid, props: [{name, value, signature}], seq }
+  const spawns = [];    // { entityId, uuid, type, seq }
+  const events = [];    // ordered markers: 'info:<uuid>' / 'spawn:<entityId>'
+  let seq = 0;
   for (const n of NAMES) {
     bots[n]._client.on('player_info', (packet) => {
       for (const entry of packet.data || []) {
-        const name = entry.player && entry.player.name;
-        const props = (entry.player && entry.player.properties) || [];
-        seen.push({ name, uuid: entry.uuid, props: props.map((p) => p.name) });
+        const profile = entry.player || {};
+        const props = (profile.properties || []).map((p) => ({
+          name: p.name, value: p.value, signature: p.signature,
+        }));
+        entries.push({ name: profile.name, uuid: entry.uuid, props, seq: seq++ });
+        events.push(`info:${entry.uuid}`);
       }
+    });
+    bots[n]._client.on('spawn_entity', (packet) => {
+      if (packet.entityId < 2000000) return;
+      spawns.push({ entityId: packet.entityId, uuid: packet.objectUUID, type: packet.type, seq: seq++ });
+      events.push(`spawn:${packet.entityId}`);
     });
   }
 
   const before = L.markLog();
-  await rcon.cmd(`addskin Alice ${TEXTURE}`);
+  await rcon.cmd(`addskin Alice ${ALICE_SKIN}`);
+  await L.sleep(400);
+  await rcon.cmd(`addskin Bob ${BOB_SKIN}`);
   await L.sleep(700);
-  const injected = L.logSinceMark(before).includes('injected textures property for Alice');
-  L.record('the test injected a textures property into Alice\'s server-side profile', injected);
+  const injected = L.logSinceMark(before);
+  L.record('two players got different synthetic skins injected into their server profiles',
+    injected.includes('injected textures property for Alice')
+      && injected.includes('injected textures property for Bob'), 'Alice + Bob');
 
   L.resetChat();
   for (const n of NAMES) bots[n].chat('/mr join');
@@ -51,45 +94,137 @@ const TEXTURE = Buffer.from(JSON.stringify({
   await L.sleep(3500);
 
   const skinLog = L.logSinceMark(before).split('\n').filter((l) => l.includes('[clones] skin for'));
-  const aliceLine = skinLog.find((l) => l.includes('skin for Alice'));
-  L.record('the plugin reports Alice\'s clone as having a custom skin',
-    // the diagnostic line must show one signed texture property carrying the injected 180-char value
-    !!aliceLine
-      && /custom \(1 profile propert(y|ies), textures=yes, value=180 chars, signed=true\)/
-        .test(aliceLine),
-    aliceLine ? aliceLine.slice(aliceLine.indexOf('[clones]')) : 'no line');
-  L.record('players without a skin are reported as default (not an error)',
-    skinLog.filter((l) => l.includes('skin for') && !l.includes('Alice')).every((l) => /default \(no textures property/.test(l)),
-    skinLog.filter((l) => l.includes('skin for') && !l.includes('Alice')).length + ' other(s)');
+  const line = (who) => (skinLog.find((l) => l.includes('skin for ' + who)) || '')
+    .replace(/^.*\[clones\]/, '[clones]');
+  L.record('the plugin reports both clones as carrying a custom skin',
+    /custom \(1 profile property, textures=yes, value=\d+ chars, signed=true\)/.test(line('Alice'))
+      && /custom \(1 profile property, textures=yes, value=\d+ chars, signed=true\)/.test(line('Bob')),
+    `Alice: ${line('Alice') || 'none'} | Bob: ${line('Bob') || 'none'}`);
+  L.record('players without a skin are still reported as default (not an error)',
+    ['Carol', 'Dave'].every((n) => /default \(no textures property/.test(line(n))),
+    `Carol: ${line('Carol') || 'none'} | Dave: ${line('Dave') || 'none'}`);
 
-  // what did the clients actually receive? The real player keeps her own UUID, the clone gets a
-  // fresh random one, so the two entries can be told apart.
-  // The real player's UUID comes from the server log ("UUID of player Alice is ...").
-  const joinLine = /UUID of player Alice is ([0-9a-f-]{36})/.exec(L.logSinceMark(testStart) || '');
-  const realUuid = joinLine ? joinLine[1] : null;
-  const aliceEntries = seen.filter((s) => s.name === 'Alice');
-  const uuids = [...new Set(aliceEntries.map((s) => s.uuid))];
-  const cloneEntries = aliceEntries.filter((s) => s.uuid !== realUuid);
-  L.record('the clone is a separate profile from the real player (own UUID)',
-    !!realUuid && uuids.length > 0 && !uuids.includes(realUuid),
-    `real=${realUuid} clone entries=${uuids.join(', ')}`);
-  L.record('the clone of Alice is announced with the textures property on the wire',
-    cloneEntries.length > 0 && cloneEntries.some((s) => s.props.includes('textures')),
-    `${cloneEntries.length} clone entries, ` +
-      `${cloneEntries.filter((s) => s.props.includes('textures')).length} with textures`);
-  const bobEntries = seen.filter((s) => s.name === 'Bob');
-  L.record('a player without a skin is announced without a textures property',
-    bobEntries.length > 0 && bobEntries.every((s) => !s.props.includes('textures')),
-    `${bobEntries.length} Bob entries: ` + JSON.stringify(bobEntries.slice(-1)));
+  // ---- the real players' own announcements: the reference payload we must reproduce exactly
+  const joinLog = L.logSinceMark(testStart);
+  const realUuid = {};
+  for (const n of NAMES) {
+    const m = new RegExp(`UUID of player ${n} is ([0-9a-f-]{36})`).exec(joinLog);
+    realUuid[n] = m ? m[1] : null;
+  }
+  /** The newest player_info entry for this name announced under its *real* server UUID. */
+  const realEntry = (name) => entries.filter((e) => e.name === name && e.uuid === realUuid[name]).pop();
+  /**
+   * The clone's profile entry: the server announces the clone under the player's name but with a
+   * UUID the player never had. Every clone is announced that way, whether or not it has textures,
+   * so the entry is selected on the UUID alone (entries that carry properties win when a later
+   * UPDATE_LISTED packet repeats the profile without them).
+   */
+  const cloneEntry = (name) => {
+    const candidates = entries.filter((e) => e.name === name && e.uuid !== realUuid[name]);
+    const withProps = candidates.filter((e) => e.props.length > 0);
+    return (withProps.length ? withProps : candidates).pop();
+  };
 
-  // the clone itself must still be positioned/mirrored correctly (unchanged behaviour)
-  const assassin = await L.waitChat(/THE MACE HAS CHOSEN (\w+)!/, 40000);
-  const viewer = assassin ? assassin[1] : 'Alice';
+  L.record('the clone is announced as its own profile (a UUID the player does not have)',
+    NAMES.every((n) => !!realUuid[n]) && !!cloneEntry('Alice') && !!cloneEntry('Bob')
+      && cloneEntry('Alice').uuid !== cloneEntry('Bob').uuid,
+    NAMES.map((n) => `${n} real=${realUuid[n]} clone=${(cloneEntry(n) || {}).uuid || '-'}`).join(' '));
+
+  const aliceCloneSkin = cloneEntry('Alice') ? skinOf(cloneEntry('Alice').props.find((p) => p.name === 'textures').value) : null;
+  const bobCloneSkin = cloneEntry('Bob') ? skinOf(cloneEntry('Bob').props.find((p) => p.name === 'textures').value) : null;
+  L.record('the clone payload is a decodable Mojang textures blob with the right skin URL',
+    !!aliceCloneSkin && aliceCloneSkin.url.endsWith(JSON.parse(Buffer.from(ALICE_SKIN, 'base64'))
+      .textures.SKIN.url.split('/').pop())
+      && !!bobCloneSkin && bobCloneSkin.url !== aliceCloneSkin.url,
+    `Alice: ${aliceCloneSkin ? aliceCloneSkin.url.slice(-16) : 'none'}`
+      + ` | Bob: ${bobCloneSkin ? bobCloneSkin.url.slice(-16) : 'none'} (different: `
+      + `${!!aliceCloneSkin && !!bobCloneSkin && aliceCloneSkin.url !== bobCloneSkin.url})`);
+
+  L.record('the skin model (slim/classic) is preserved',
+    !!aliceCloneSkin && aliceCloneSkin.metadata && aliceCloneSkin.metadata.model === 'slim'
+      && !!bobCloneSkin && bobCloneSkin.metadata && bobCloneSkin.metadata.model === 'classic',
+    `Alice model=${aliceCloneSkin && aliceCloneSkin.metadata && aliceCloneSkin.metadata.model}`
+      + ` Bob model=${bobCloneSkin && bobCloneSkin.metadata && bobCloneSkin.metadata.model}`);
+
+  // The strongest non-visual statement available: the payload on the clone is exactly the payload
+  // that was put into the player's server-side profile - nothing is re-signed, re-encoded or lost.
+  //
+  // On an offline-mode server the *real* player's profile is announced at login, long before the
+  // synthetic texture is injected, and the server never re-announces it - so there is no "real"
+  // entry carrying textures to compare against here. On an online-mode server the texture is part
+  // of the login profile and that comparison becomes possible, so it is done whenever an entry with
+  // textures exists for the player's own UUID.
+  const cloneTexValue = (name) => {
+    const clone = cloneEntry(name);
+    return clone ? (clone.props.find((p) => p.name === 'textures') || {}).value : null;
+  };
+  const aliceValue = cloneTexValue('Alice');
+  const bobValue = cloneTexValue('Bob');
+  L.record('the clone payload is exactly the textures value that is in the player profile',
+    aliceValue === ALICE_SKIN && bobValue === BOB_SKIN,
+    `Alice identical=${aliceValue === ALICE_SKIN} (${(aliceValue || '').length} chars), `
+      + `Bob identical=${bobValue === BOB_SKIN} (${(bobValue || '').length} chars)`);
+  const realTexEntry = ['Alice', 'Bob'].map((n) => ({ n, entry: realEntry(n) }))
+    .filter((x) => x.entry && x.entry.props.some((p) => p.name === 'textures'));
+  L.record('where the server announces a texture for the real player, the clone carries the same value',
+    realTexEntry.length === 0 || realTexEntry.every((x) => cloneTexValue(x.n)
+      === x.entry.props.find((p) => p.name === 'textures').value),
+    realTexEntry.length === 0
+      ? 'no real-player texture announced (offline-mode profile is fixed at login) - checked on the injected value instead'
+      : realTexEntry.map((x) => `${x.n}: identical=` + (cloneTexValue(x.n)
+        === x.entry.props.find((p) => p.name === 'textures').value)).join(' '));
+
+  // ---- the client-side link: spawn UUID == profile UUID, and the profile arrives first
+  const cloneSpawn = (name) => {
+    const entry = cloneEntry(name);
+    if (!entry) return null;
+    return spawns.find((s) => s.uuid === entry.uuid) || null;
+  };
+  const linked = NAMES.map((n) => {
+    const entry = cloneEntry(n);
+    const spawn = cloneSpawn(n);
+    if (!entry || !spawn) return { n, ok: false, why: entry ? 'no matching spawn UUID' : 'no profile' };
+    const infoAt = events.indexOf(`info:${entry.uuid}`);
+    const spawnAt = events.indexOf(`spawn:${spawn.entityId}`);
+    return { n, ok: infoAt >= 0 && spawnAt >= 0 && infoAt < spawnAt, why: `info@${infoAt} spawn@${spawnAt}` };
+  });
+  L.record('every clone entity is spawned with its profile UUID, after that profile was announced',
+    linked.every((l) => l.ok), linked.map((l) => `${l.n}:${l.ok ? 'ok' : l.why}`).join(' '));
+
+  // ---- the skin survives the round transitions (the clone is repositioned, not re-created)
+  const chosen = await L.waitChat(/THE MACE HAS CHOSEN (\w+)!/, 40000);
+  const assassin = chosen ? chosen[1] : 'Alice';
+  const victim = NAMES.find((n) => n !== assassin && n !== 'Alice') || NAMES.find((n) => n !== assassin);
+  await L.waitChat(/YOU HAVE THE MACE/, 30000);
+  await L.sleep(600);
+  const aliceCloneBefore = cloneEntry('Alice');
+  await L.smash(rcon, bots[assassin], bots[victim]);
+  await L.waitChat(new RegExp(`${victim} was eliminated by the`), 12000);
+  const nextRound = await L.waitChat(/THE MACE HAS CHOSEN (\w+)!/, 60000);
+  await L.waitChat(/YOU HAVE THE MACE/, 30000);
+  await L.sleep(700);
+  const aliceCloneAfter = cloneEntry('Alice');
+  L.record('a new round starts after the elimination', !!nextRound,
+    nextRound ? nextRound[1] : 'no next round');
+  {
+    const before = aliceCloneBefore ? (aliceCloneBefore.props.find((p) => p.name === 'textures') || {}).value : null;
+    const after = aliceCloneAfter ? (aliceCloneAfter.props.find((p) => p.name === 'textures') || {}).value : null;
+    L.record('the clone still carries the owner\'s skin in the next round',
+      !!aliceCloneAfter && after === ALICE_SKIN && after === before,
+      aliceCloneAfter ? `uuid ${aliceCloneAfter.uuid} value identical=${after === ALICE_SKIN}`
+        + ` unchanged=${after === before}` : 'no clone profile after the round change');
+  }
+
+  // ---- unchanged behaviour: the clone is still mirrored
+  const watcher = NAMES.find((n) => n !== assassin) || 'Carol';
   const real = bots.Alice.entity.position;
-  const clone = Object.values(bots[viewer].entities).find((e) => e.username === 'Alice' && e.id !== bots.Alice.entity.id);
+  const clone = Object.values(bots[watcher].entities)
+    .find((e) => e.username === 'Alice' && e.id !== bots.Alice.entity.id);
   L.record('the clone is still mirrored at Q = 2C - P',
-    !!clone && Math.abs(clone.position.x - (1 - real.x)) < 1.2 && Math.abs(clone.position.z - (1 - real.z)) < 1.2,
-    clone ? `clone ${clone.position.x.toFixed(1)},${clone.position.z.toFixed(1)} vs q ${(1 - real.x).toFixed(1)},${(1 - real.z).toFixed(1)}` : 'no clone');
+    !!clone && Math.abs(clone.position.x - (1 - real.x)) < 1.2
+      && Math.abs(clone.position.z - (1 - real.z)) < 1.2,
+    clone ? `clone ${clone.position.x.toFixed(1)},${clone.position.z.toFixed(1)}`
+      + ` vs q ${(1 - real.x).toFixed(1)},${(1 - real.z).toFixed(1)}` : 'no clone');
 
   await rcon.cmd('maceroulette stop');
   await L.sleep(1500);
