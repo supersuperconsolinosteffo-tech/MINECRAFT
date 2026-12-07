@@ -1,0 +1,53 @@
+name: MaceRoulette
+version: 1.2.4
+main: dev.maceroulette.MaceRoulettePlugin
+api-version: '1.21'
+description: Mirrored-clone mace elimination minigame (4-8 players, one mace, one chance).
+authors: [Mace Roulette Team]
+website: https://github.com/
+folia-supported: false
+# SkinsRestorer is optional: when it is installed the clone skin comes from its player skins
+# (the same skin the player is actually wearing). Without it the plugin uses the player's own
+# signed profile textures. It is never a hard dependency.
+softdepend: [SkinsRestorer]
+
+commands:
+  maceroulette:
+    description: Mace Roulette main command (join, leave, info, admin setup).
+    aliases: [mr, mace]
+    usage: /maceroulette help
+  swap:
+    description: Swap places with your mirrored clone. One use per match.
+    usage: /swap
+
+permissions:
+  maceroulette.play:
+    description: Allows joining and leaving the Mace Roulette queue.
+    default: true
+  maceroulette.swap:
+    description: Allows using /swap during a match.
+    default: true
+  maceroulette.admin:
+    description: Grants every administrative Mace Roulette command.
+    default: op
+    children:
+      maceroulette.admin.start: true
+      maceroulette.admin.forcestart: true
+      maceroulette.admin.stop: true
+      maceroulette.admin.reload: true
+      maceroulette.admin.setup: true
+  maceroulette.admin.start:
+    description: Force-start a match.
+    default: op
+  maceroulette.admin.forcestart:
+    description: Start a match even with fewer players than match.min-players requires.
+    default: op
+  maceroulette.admin.stop:
+    description: Stop the running match and clean up.
+    default: op
+  maceroulette.admin.reload:
+    description: Reload config.yml and messages.yml.
+    default: op
+  maceroulette.admin.setup:
+    description: Configure arena/lobby locations and generate or reset the world.
+    default: op

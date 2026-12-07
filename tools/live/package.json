@@ -1,0 +1,20 @@
+{
+  "name": "maceroulette-live-tests",
+  "version": "1.2.0",
+  "private": true,
+  "description": "Live protocol-client regression suites for the Mace Roulette plugin (Paper 1.21.1)",
+  "license": "ISC",
+  "scripts": {
+    "wind": "node fix_wind.js",
+    "combat": "node fix_combat.js",
+    "match": "node fix_match.js",
+    "preserve": "node preserve.js",
+    "death": "node fix_death.js",
+    "skin": "node fix_skin.js",
+    "control": "node vanilla.js",
+    "blast": "node fix_blast.js"
+  },
+  "dependencies": {
+    "mineflayer": "^4.39.0"
+  }
+}

@@ -1,0 +1,23 @@
+# build output (rebuild with ./build.sh)
+build/
+target/
+
+# editor / OS noise
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# local server test folders
+run/
+server/
+
+# python bytecode
+__pycache__/
+*.pyc
+
+# live test artifacts
+tools/live/node_modules
+tools/live/node_modules/
+tools/live/probe/out/
+tools/live/probe/probe.jar

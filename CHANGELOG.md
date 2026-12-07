@@ -1,0 +1,258 @@
+# Changelog
+
+All notable changes to Mace Roulette. The plugin targets Paper 1.21.1+ / Java 21.
+
+## 1.2.3 — follow-up: the two issues that survived 1.2.2
+
+Same two reports (clone skin, count UI), re-investigated from the installed state instead of
+re-applying the 1.2.2 patch. Both had a second, independent cause; nothing else was touched.
+
+### Fixed
+
+* **The count fix now also reaches existing installs.** Fixing the shipped `messages.yml` was not
+  enough: that file overrides the built-in defaults, and `writeMissingKeys` only adds *absent* keys,
+  so an upgraded server kept `{min}` in two structures forever and still printed `(1/4)` above the
+  hotbar. `messages.yml` now carries a `messages-version` marker; on load, older files are migrated
+  **line by line on the raw text** (a YAML round-trip would reformat the whole file and drop every
+  comment) with a log line per rewritten value, and the previous file is kept as
+  `messages.yml.v<old>.bak`.
+* **One `textures` property per clone.** The Bukkit and the server-side profiles can disagree (the
+  former is a snapshot taken at clone creation), and the merge kept both, so a clone could be
+  announced with two different `textures` entries — which skin is rendered then depends on the order
+  the client walks the list. The merge now keeps exactly one, preferring the signed value and, among
+  equals, the most recent one, placed first.
+
+### Diagnostics
+
+* The plugin logs one line at startup when it detects an **offline-mode** server, because in that
+  mode Mojang supplies no skin textures at all: clones fall back to the default skin *and so do the
+  real players as seen by everyone else*. That is the server mode, not a plugin failure — it is now
+  stated instead of silently producing skinless models.
+
+### Tests
+
+* `fix_counts.js` grew the upgrade path (1.2.1-shaped `messages.yml` → reload → migration, `{max}`,
+  `.v0.bak`, late joiner sees `n/8`) and now seeds the shipped config so an interrupted run cannot
+  poison the next one; `fix_skin.js` was rewritten around two distinct synthetic skins, real-vs-clone
+  UUID separation, verbatim payload copy, exactly one property, and profile-before-spawn ordering.
+* `consistency_check.py` fails the build if a capacity template goes back to `{min}`, if
+  `join.success` stops using `{max}`, or if `messages-version` disappears.
+* Headless **260/260**, `consistency_check.py` `OK`, live **214/214** across thirteen suites (run on
+  the 1.2.2 build of this code — 1.2.3 differs only in the version string; `fix_counts.js`,
+  `preserve.js` and `fix_polish.js` were re-run green on the 1.2.3 jar).
+
+## 1.2.2 — bug-fix session
+
+Five reported defects and one round-start requirement. Nothing was redesigned; the arena, the clone
+system, the combat rules and the match architecture are untouched.
+
+### Fixed
+
+* **The clone's head now follows the owner's look direction** (left/right, up/down, rapid turns, while
+  moving, while crouching). The body yaw already arrived in the move packet, but no
+  `ClientboundRotateHeadPacket` was ever sent, so the client kept the spawn-time head yaw. Root cause
+  of *both* this and the missing arm swing: the packet builder verified its own buffer with
+  `FriendlyByteBuf.copy()`, which resolves to netty's `AbstractByteBuf.copy()` and returns a plain
+  `ByteBuf` without `readVarInt()` — the check failed on every call and both features were silently
+  disabled at runtime. The verification now reads a `duplicate()` of the backing buffer.
+* **The clone reproduces the owner's arm swing** (one `ClientboundAnimatePacket` per real swing),
+  including rapid swings, while moving and while crouching. Purely visual: no damage, no hit
+  detection, no attempt spent, no round-state change. A real smash afterwards still eliminates.
+* **The clone wears the owner's skin.** Two real causes: the Bukkit-API property copy short-circuited
+  the server-side `GameProfile` copy, and authlib 6's `Property` exposes record accessors
+  (`name()/value()/signature()`), so reading `getName()/getValue()/getSignature()` produced nameless,
+  valueless properties. Both sources are now merged (signed copies preferred) through a
+  version-agnostic accessor. A malformed property is skipped instead of being sent — sending one made
+  the `player_info_update` encoding throw and **disconnected every client**.
+* **Spawn positions**: one alternating ring of `2N` slots (`2π/(2N)`), players on N consecutive slots,
+  clones diametrically opposite. Before, players were spread at `2π/N`, so with an even player count
+  every clone landed exactly on another player's spawn.
+* **Count UI**: `queue.waiting` and `bossbar.waiting` printed the *minimum* (`4`) while the chat line
+  printed the *maximum* (`8`). Both now use the configured capacity. The waiting/countdown boss bar,
+  which was configured but never shown (the bar was only created when a match started), is now shown
+  to queued players.
+
+### Added
+
+* **Round-start formation**: every round recomputes the 2N circle for the current living count,
+  teleports the survivors onto it and recreates/updates their clones before the mace selection starts.
+* **Round-start freeze**: players cannot walk, sprint, jump or be knocked around from the formation
+  until the mace **and** the wind charge are in the assassin's inventory; movement is released exactly
+  at that moment. The lock is derived from the state machine (`ROUND_INTRO`, `ASSASSIN_ANNOUNCE`,
+  `MACE_TRAVEL`), so no code path can forget to clear it, and a 10-tick safety sweep plus
+  `releaseAll()` on every exit path guarantee nobody stays frozen. Plugin teleports, the mace
+  animation and clone updates are unaffected.
+* **A hung round can no longer stay hung**: the attack phase now carries a wall-clock deadline next to
+  the scheduled timer, enforced by the existing 10-tick safety task (which already re-derives the
+  movement freeze from the state machine). One round in the first full 1.2.2 battery stayed in
+  `ATTACK` for 71 s without an elimination, a timeout or any log line, and never reproduced in six
+  replays; both mechanisms now call the same idempotent `resolveRound(TIMEOUT, …)`, and the safety
+  task logs `The attack timer did not fire for round N …` when it has to step in.
+* New live suites `fix_spawn_ring.js` (23), `fix_head_swing.js` (26), `fix_freeze.js` (24) and
+  `fix_counts.js` (15). Headless suite grew from 222 to **260** assertions.
+* Suites fixed while running the final battery (test defects, not plugin defects): a stale packet
+  listener in `fix_head_swing.js` that counted every swing twice once the viewer changed, an
+  inventory sample taken in the same millisecond as the grant and a hard-coded "the quitter is Carol"
+  assumption in `fix_freeze.js`, a display sample taken outside the ~4 s window in which the
+  decoration exists in `preserve.js`, and a hard-coded "four players are alive" in
+  `fix_head_swing.js` that is wrong in a round that continues with three. `fix_counts.js` now also asserts the **boss bar** and the
+  **action bar** on every count 1…8, not only their texts.
+
+## 1.2.1 — polish release
+
+Two requested gameplay refinements, verified on a live Paper 1.21.1-128 server. No existing system was
+rewritten; the arena, cloning, mace flight, smash rule, round loop and cleanup are untouched.
+
+### Added
+
+* **Clones now mirror crouching.** A sneaking owner's clone sneaks, stands up when they do, and keeps
+  up through rapid toggling. It is sent as the same synched-entity-data a vanilla client uses for its
+  own player — entity data key `0` (`DATA_SHARED_FLAGS_ID`) with bit `0x02` and key `6`
+  (`DATA_POSE`) with `Pose.CROUCHING` (5) / `Pose.STANDING` (0) — in a single
+  `ClientboundSetEntityDataPacket`, only when the state changes. Purely visual: the clone is a
+  client-side fake entity, so it has no hitbox, collision, damage or player-state effect, and clone
+  hit detection (swing ray-cast) is unchanged. New pure class `core/ClonePose` + 8 headless
+  assertions (including 100 rapid toggles).
+* **The swap is now an item.** Every living player who still owns their swap receives a
+  **`CLONE SWAP`** (`ECHO_SHARD` by default, `swap.item-material` to change it) in hotbar slot 8,
+  named and with lore explaining the right-click, when the ability becomes available. Right-clicking
+  it calls the **existing** `SwapManager.requestSwap` — the same method `/swap` uses. It is removed
+  the moment it is used, on elimination, on leave/disconnect and at match end. Because the item is
+  recognised by its persistent-data tag rather than its material, a lookalike item can never swap;
+  dropping and pickups are refused, and the grant is count-based so it cannot stack.
+
+### Changed
+
+* `/swap` is kept (admins, habits, older docs) but obeys **exactly the same one-use-per-match
+  rule** — it is refused with the same message once the item has been used, and both paths share one
+  entry point, so there are not two swap systems.
+* `messages.yml` gains `item.swap.name`, `item.swap.lore` and `item.swap.drop-denied` (109 keys in
+  total; dropping the swap now says "You cannot drop the swap - it belongs to the match." instead of
+  the mace message).
+* `plugin.yml`'s `version:` is now stamped from `build.sh`'s `VERSION` when the jar is packaged, so a
+  stale literal can no longer make the plugin report the wrong version.
+* The live suites turn the bot with a rotation that is actually transmitted and drop the attacker onto
+  the victim with several swings during the fall (`tools/live/lib.js`). `mineflayer`'s
+  `lookAt(point, true)` marks the rotation as sent without sending it, which made server-side ray-casts
+  (mirror hits) fail at random — a test artifact, not a plugin bug, but it had been hiding the real
+  evidence.
+
+### Fixed
+
+* **Rendered clones drifted away from their mirror (found while chasing a flaky live check).** On
+  1.21.x the only position packet a fake player can use is the *relative* move packet, and the code
+  advanced the "last sent" reference only when the entity was spawned. Every packet therefore
+  carried the total offset since the spawn, and the client added each delta to what it already had:
+  the rendered clone ran away from the true mirror as soon as its owner moved (measured live: the
+  clone was **21 blocks off after a 4-block walk**, and it kept growing). The reference position and
+  angles now advance with every packet. Server-side mirroring, hit detection and swap were never
+  affected — this was a rendering bug — and the new check in `fix_polish.js` walks a player and
+  asserts the rendered clone stays on `Q = 2C − P` (error 0.00).
+* **Crouch mirroring was impossible on 1.21.1 at first.** `Entity.DATA_SHARED_FLAGS_ID` and
+  `Entity.DATA_POSE` are `protected`, so `Class#getField` failed (and `getField` never sees them);
+  the lookup now walks declared fields up the hierarchy. `SynchedEntityData$DataValue` is a record
+  whose 1.21.1 constructor is `(int id, EntityDataSerializer, T)`, not the accessor-based shape of
+  later builds, which made every construction attempt fail with
+  `IllegalArgumentException: argument type mismatch`. The value is now built from the constructor's
+  own parameter types, so it works on either shape, and if neither exists crouch mirroring degrades
+  to one warning instead of an exception.
+
+### Tests and docs
+
+* Headless suite: **222 assertions, 0 failures** (`clone crouch pose` 8, `configuration validation`
+  now 23).
+* Live release run on the shipped 1.2.1 jar: **115/115** checks — new `fix_polish.js` (26: crouch
+  transitions, 10 rapid toggles, mirror intact, no cross-talk, crouch across a round change, swap item
+  by right-click, consumption, second click inert, `/swap` refusal, drop refusal, elimination, match
+  end) and new `fix_swap_lifecycle.js` (9: one item per living player, left-click inert, other slots
+  inert, mid-round disconnect, no duplication on rejoin, out-of-match refusal, no item after
+  `/mr stop`), plus a full re-run of the 1.2.0 suites (80: wind charge 13, smash rule 14, consecutive
+  matches 13, preservation 19, death vectors 7, skin 7, blast 7).
+* **Honest limitation:** the crouch is proven on the **wire** (a second client receives
+  `flags=2` + `pose=5`), not by a human watching the crouched model; no vanilla client was available
+  to eyeball it. Skin fidelity and all other visuals remain uninspected by a human.
+* Reproducible build: `MaceRoulette-1.2.1.jar`, 54 classes, 153,078 bytes,
+  SHA-256 `84eee94e4e2acdfaf7fa82a6dcc5d8ba14a06fbede4c82edc254bc9cc674caf4`.
+* `docs/TESTING.md` §5.7 + §6.13–§6.14, `docs/FINAL_REPORT.md`, `docs/ARCHITECTURE.md` (new "Clone
+  pose" section), `docs/CONFIGURATION.md`, `docs/SETUP.md`, `README.md` and `tools/live/README.md`
+  updated.
+
+## 1.2.0 — bugfix release
+
+Three live-behaviour defects found while playing on a real Paper 1.21.1-128 server.
+
+### Fixed
+
+* **The wind charge could not be thrown.** The interaction listener cancelled every block
+  interaction to protect the arena. Paper answers a cancelled interaction with
+  `InteractionResult.FAIL`, and `FAIL` (unlike `PASS`) suppresses vanilla's `useOn → PASS → use()`
+  fallback chain — which is exactly how a wind charge is thrown when the player clicks a block
+  (the throw arrives as a follow-up `USE_ITEM` packet, not from the block interaction itself).
+  The assassin's interaction during `ATTACK` is now left completely untouched; everyone else is
+  still cancelled as before, so arena protection and every state check are intact.
+  Live: `fix_wind.js` **13/13** — the charge launches, has real knockback, is consumed, cannot be
+  duplicated, and the mace is retained.
+* **Any mace hit eliminated the target.** The rule is *a living opponent may only be eliminated by a
+  genuine mace smash*. The decision now lives in a pure, unit-tested `CombatRules` class: the
+  attacker must be the assassin, in `ATTACK`, with an unspent attempt and a mace in hand; the victim
+  a living opponent; the cause a direct melee hit; and the hit must be a real smash — the server's
+  `minecraft:mace_smash` damage type when available (1.21.2+), otherwise vanilla's own predicate on
+  server-tracked state (`fallDistance > 1.5` and not elytra-flying). Damage *magnitude* is never
+  used as evidence. A refused hit is cancelled with feedback and costs nothing.
+  Live: `fix_combat.js` **14/14**, and two consecutive matches won with smashes only
+  (`fix_match.js` **13/13**).
+* **Clone skin property copy hardened (fidelity still unverified).** The fake player profile now
+  copies every profile property from the real player explicitly and logs what it found
+  (`skin for X: custom (N profile properties, textures=yes)` / `default (no textures property …)`).
+  Live: `fix_skin.js` **7/7** — a synthetic `textures` property reaches the clone's own profile under
+  its own UUID on the wire, skinless players report `default` without an error, and the mirror is
+  untouched. **Skin fidelity needs a human on an online-mode server**: the test server is
+  offline-mode and has no skin textures at all.
+
+### Fixed after the first "green" run — event priority
+
+* **The smash rule could stop working after a server restart.** `onDamageByEntity` (decides the
+  smash) and `onDamage` (protects participants by cancelling melee damage) were both at
+  `EventPriority.HIGH`. Bukkit does not define the order of two handlers at the same priority — it
+  follows the JVM's method-scan order — and it differed between two server starts: the same jar
+  scored 14/14 in one process and 11/14 in the next, with every smash silently cancelled. The
+  protection handler now runs at `HIGHEST`, so "decide first, protect second" is explicit and
+  deterministic. Proven by running the combat suite in **three separate server JVMs** (14/14 each).
+
+### Hardened (no behaviour change intended)
+
+* Environmental damage is cancelled for the whole match, including the inter-round shrink; falling
+  off the arena is handled by the void check, not by damage.
+* `causeOf` maps only `PROJECTILE` to the projectile cause — magic (and every other environmental
+  cause) can never eliminate anyone.
+* `combat.allow-foreign-damage` now only softens `ENTITY_ATTACK` from outside the match and can never
+  be lethal.
+
+### Tests and docs
+
+* Headless suite: **209 assertions, 0 failures** (new `combat rules` group: 27 assertions).
+* Live re-run on the shipped jar: **108/108** checks across seven suites and **three separate
+  server processes** (wind charge 13, smash-only elimination 14 ×3 JVMs, consecutive full matches 13,
+  collateral-regression preservation 19, death vectors 7, smash-explosion bystander 7, skin plumbing
+  7) on Paper 1.21.1-128 with 4 protocol clients each.
+* `docs/TESTING.md`: new §5.6 with the per-suite evidence, §6.9–§6.11 with the root cause of each
+  fix, and an expanded "not covered" list. `docs/ARCHITECTURE.md`, `docs/CONFIGURATION.md`,
+  `docs/FINAL_REPORT.md`, `README.md` and `docs/SETUP.md` updated to match.
+* Regression suites are now **in the repository** under `tools/live/` (with the throw-away
+  diagnostic plugin used for server-side evidence), so the live evidence can be reproduced.
+* Reproducible build: `MaceRoulette-1.2.0.jar`, 53 classes, 147,722 bytes,
+  SHA-256 `a0486341fbe1277e4911498bb37043b5288bc02281376bc6551785b31678b44c`.
+
+## 1.1.0
+
+* New admin command `/maceroulette forcestart` (alias `/mr fs`): starts a match with as few as two
+  players, ignoring the normal minimum, behind `maceroulette.admin` and a config flag. Plain
+  `start` keeps honouring the minimum.
+* The version banner now reads the real plugin version instead of a hard-coded string.
+* A refused start no longer empties the queue.
+
+## 1.0.0
+
+* First complete release: mirrored clones (`Q = 2C − P`), one assassin per round, a flying mace,
+  exactly one attempt, shrinking circular arena, generated lobby and arena with full block
+  restoration, `/swap`, configuration and message catalogue, 4–8 players, spectating and cleanup.

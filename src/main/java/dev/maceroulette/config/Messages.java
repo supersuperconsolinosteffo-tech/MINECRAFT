@@ -1,0 +1,356 @@
+package dev.maceroulette.config;
+
+import dev.maceroulette.util.Text;
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.logging.Logger;
+import net.kyori.adventure.text.Component;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.plugin.java.JavaPlugin;
+
+/**
+ * Every player facing string is configurable through {@code messages.yml}.
+ * Missing keys fall back to the bundled defaults instead of showing "null".
+ */
+public final class Messages {
+
+    /**
+     * Version of the message *templates* shipped in the jar.
+     *
+     * <p>Increased whenever a bundled default changes its meaning, so an existing
+     * {@code plugins/MaceRoulette/messages.yml} that was written by an older release can be migrated
+     * instead of silently keeping the old text forever. This is not cosmetic: 1.2.1 shipped
+     * {@code queue.waiting = "... ({current}/{min})"}, which made the action bar read
+     * {@code Waiting for players (1/4)} while the chat line (which always used {@code {max}}) read
+     * {@code (1/8)}. Upgrading the jar never rewrote that file, so the contradiction survived the
+     * 1.2.2 fix on every server that had already been started once.</p>
+     */
+    private static final int TEMPLATE_VERSION = 1;
+
+    /** Key that stores {@link #TEMPLATE_VERSION} inside messages.yml. */
+    private static final String VERSION_KEY = "messages-version";
+
+    private static final Map<String, String> DEFAULTS = new LinkedHashMap<>();
+
+    static {
+        DEFAULTS.put("prefix", "&8[&b&lMACE&f&lROULETTE&8] &7");
+        DEFAULTS.put("join.success", "&aYou joined the queue &7({current}/{max})&a.");
+        DEFAULTS.put("join.full", "&cThe queue is full.");
+        DEFAULTS.put("join.running", "&cA match is already running - wait for the next one.");
+        DEFAULTS.put("join.eliminated", "&cYou were eliminated in the current match.");
+        DEFAULTS.put("join.already", "&eYou are already in the queue.");
+        DEFAULTS.put("leave.success", "&eYou left the queue.");
+        DEFAULTS.put("leave.not-in", "&cYou are not in the queue.");
+        DEFAULTS.put("leave.running", "&cYou cannot leave while the match is running.");
+        DEFAULTS.put("queue.waiting", "&7Waiting for players &8(&f{current}/{max}&8)");
+        DEFAULTS.put("countdown.start", "&bMatch starting in &f{seconds}s &7- &f{current}&7 players ready.");
+        DEFAULTS.put("countdown.tick", "&7Starting in &f{seconds}&7...");
+        DEFAULTS.put("countdown.cancelled", "&cNot enough players - countdown cancelled.");
+        DEFAULTS.put("match.start", "&b&lMACE ROULETTE &8- &f{players} players&7. One mace. One chance.");
+        DEFAULTS.put("round.title", "&b&lROUND {round}");
+        DEFAULTS.put("round.subtitle", "&7Arena radius &f{radius}");
+        DEFAULTS.put("round.choosing", "&e&lTHE MACE IS CHOOSING...");
+        DEFAULTS.put("round.chosen", "&eTHE MACE HAS CHOSEN &f&l{player}&e!");
+        DEFAULTS.put("round.chosen-self-title", "&e&lTHE MACE HAS CHOSEN YOU");
+        DEFAULTS.put("round.chosen-self-subtitle", "&7One strike. Make it count.");
+        DEFAULTS.put("round.delivered", "&a&lYOU HAVE THE MACE");
+        DEFAULTS.put("round.delivered-others", "&7The mace is in &f{player}&7's hands.");
+        DEFAULTS.put("round.attack-begins", "&cStrike now! &7One attempt only.");
+        DEFAULTS.put("round.timeout", "&7The attempt expired - &cTHE ATTACK FAILED");
+        DEFAULTS.put("round.hit-clone", "&7That was a mirror image - &cTHE ATTACK FAILED");
+        DEFAULTS.put("round.failed", "&cTHE ATTACK FAILED");
+        DEFAULTS.put("round.failed-generic", "&7The mace returned to the center of the arena.");
+        DEFAULTS.put("round.success", "&f{victim} &7was eliminated by the &cMace&7!");
+        DEFAULTS.put("round.interference", "&cOnly the chosen player may fight this round.");
+        DEFAULTS.put("round.wrong-item", "&cThe Mace is your only weapon this round.");
+        DEFAULTS.put("round.drop-denied", "&cYou cannot drop the mace - the attempt is spent.");
+        DEFAULTS.put("item.swap.drop-denied", "&cYou cannot drop the swap - it belongs to the match.");
+        DEFAULTS.put("round.wind-charge", "&bWind charge spent. &7The mace is still yours.");
+        DEFAULTS.put("round.needs-smash", "&7A flat hit does nothing - &ejump and &f&lSMASH &eonto them.");
+        DEFAULTS.put("round.revived", "&7You were put back on your feet - &conly a mace smash eliminates&7.");
+        DEFAULTS.put("swap.used", "&d&lSWAP! &7You exchanged places with your mirror image.");
+        DEFAULTS.put("swap.already", "&cYou already used your swap this match.");
+        DEFAULTS.put("swap.denied-state", "&cYou cannot swap right now.");
+        DEFAULTS.put("swap.eliminated", "&cEliminated players cannot swap.");
+        DEFAULTS.put("swap.not-participant", "&cYou are not in the active match.");
+        DEFAULTS.put("swap.disabled", "&cSwaps are disabled on this server.");
+        DEFAULTS.put("swap.too-close", "&eYou are standing at the arena center - there is no mirror to swap with.");
+        DEFAULTS.put("swap.ready", "&5SWAP: &aREADY");
+        DEFAULTS.put("swap.used-bar", "&5SWAP: &cUSED");
+        DEFAULTS.put("eliminated.broadcast", "&c{player} &7was eliminated. &f{remaining} &7remain.");
+        DEFAULTS.put("eliminated.title", "&c&lELIMINATED");
+        DEFAULTS.put("eliminated.subtitle", "&7You are now spectating.");
+        DEFAULTS.put("eliminated.hint", "&7Stay in spectator mode - you return to the lobby when the match ends.");
+        DEFAULTS.put("spectator.hint", "&7You are spectating. You return to the lobby when the match ends.");
+        DEFAULTS.put("arena.shrinking", "&bThe arena is shrinking...");
+        DEFAULTS.put("arena.shrunk", "&bArena radius: &f{radius}");
+        DEFAULTS.put("arena.min-radius", "&bThe arena reached its minimum size.");
+        DEFAULTS.put("win.title", "&6&lVICTORY");
+        DEFAULTS.put("win.subtitle", "&f{player} &7wins!");
+        DEFAULTS.put("win.broadcast", "&6&l{player} WINS MACE ROULETTE!");
+        DEFAULTS.put("win.you", "&6You won Mace Roulette!");
+        DEFAULTS.put("match.end", "&7Returning to the lobby...");
+        DEFAULTS.put("match.cancelled", "&cThe match was cancelled.");
+        DEFAULTS.put("match.aborted", "&cThe match ended unexpectedly and was cleaned up.");
+        DEFAULTS.put("match.forced-start", "&eForced start: &f{current} &eplayer(s) &7(the usual minimum is {min})&e.");
+        DEFAULTS.put("error.generic", "&cSomething went wrong - see the server console.");
+        DEFAULTS.put("error.no-world", "&cWorld &f{world} &cis not loaded.");
+        DEFAULTS.put("admin.no-permission", "&cYou do not have permission to do that.");
+        DEFAULTS.put("admin.players-not-enough", "&cAt least &f{min} &cplayers are required to start (now: &f{current}&c).");
+        DEFAULTS.put("admin.started", "&aMatch started.");
+        DEFAULTS.put("admin.force-started", "&aMatch force-started with &f{current}&a player(s) &7(match.min-players is {min})&a.");
+        DEFAULTS.put("admin.force-needs-two", "&cA match needs at least &f{min} &cplayers - there is nobody to eliminate otherwise.");
+        DEFAULTS.put("admin.no-players", "&cNobody is queued. Players must &f/maceroulette join&c first.");
+        DEFAULTS.put("admin.too-many-players", "&cToo many players queued (&f{current}&c, maximum &f{max}&c).");
+        DEFAULTS.put("admin.stopped", "&cMatch stopped and cleaned up.");
+        DEFAULTS.put("admin.reload-ok", "&aConfiguration and messages reloaded.");
+        DEFAULTS.put("admin.setlobby", "&aLobby location set to your position.");
+        DEFAULTS.put("admin.setcenter", "&aArena center set to &f{x}, {y}, {z}&a (world &f{world}&a).");
+        DEFAULTS.put("admin.arena-built", "&aArena generated with radius &f{radius}&a.");
+        DEFAULTS.put("admin.arena-reset", "&aArena restored to its original state.");
+        DEFAULTS.put("admin.lobby-built", "&aLobby generated at the configured location.");
+        DEFAULTS.put("admin.lobby-disabled", "&eLobby generation is disabled (lobby.build: false in config.yml).");
+        DEFAULTS.put("admin.setup", "&aSetup complete: arena and lobby generated.");
+        DEFAULTS.put("admin.setup-busy", "&cCannot do that while a match is running.");
+        DEFAULTS.put("admin.no-arena", "&cArena is not built yet - run &f/maceroulette setup&c.");
+        DEFAULTS.put("info.header", "&8&m-----&r &b&lMACE ROULETTE &8&m-----");
+        DEFAULTS.put("info.lines", "&7State: &f{state}|&7Queue: &f{queue}|&7Alive: &f{alive}|&7Round: &f{round}|&7Arena radius: &f{radius}|&7Clones: &f{clones}|&7Center: &f{x}, {y}, {z} ({world})|&7Lobby: &f{lx}, {ly}, {lz} ({lworld})");
+        DEFAULTS.put("info.footer", "&8&m---------------------------");
+        DEFAULTS.put("bossbar.generic", "&b&lMACE ROULETTE &8- &7Round &f{round} &8- &7Alive &f{alive} &8- &7{phase}");
+        DEFAULTS.put("bossbar.waiting", "Waiting for players ({current}/{max})");
+        DEFAULTS.put("bossbar.countdown", "Starting in {seconds}s");
+        DEFAULTS.put("bossbar.attack", "{player} holds the Mace");
+        DEFAULTS.put("bossbar.transition", "Next round...");
+        DEFAULTS.put("item.mace.name", "&c&lMACE OF FATE");
+        DEFAULTS.put("item.mace.lore", "&7One strike.|&7One elimination.|&8The mace chose you.");
+        DEFAULTS.put("item.wind.name", "&b&lWIND CHARGE");
+        DEFAULTS.put("item.wind.lore", "&7Leap into the air.|&8One use only.");
+        DEFAULTS.put("item.swap.name", "&d&lCLONE SWAP");
+        DEFAULTS.put("item.swap.lore", "&7Right-click to trade places with your mirror.|&7Your clone takes your old spot.|&8One use per match.");
+        DEFAULTS.put("item.compass.name", "&a&lJOIN MACE ROULETTE");
+        DEFAULTS.put("item.compass.lore", "&7Right-click to join the queue.");
+        DEFAULTS.put("lobby.joined-via-compass", "&aJoining the queue...");
+        DEFAULTS.put("sign.lobby-1", "&b&lMACE ROULETTE");
+        DEFAULTS.put("sign.lobby-2", "&7/maceroulette join");
+        DEFAULTS.put("sign.rules-1", "&eONE MACE");
+        DEFAULTS.put("sign.rules-2", "&7Only the chosen");
+        DEFAULTS.put("sign.rules-3", "&7player may strike.");
+        DEFAULTS.put("sign.swap-1", "&dONE SWAP");
+        DEFAULTS.put("sign.swap-2", "&7/swap once");
+        DEFAULTS.put("sign.swap-3", "&7per match.");
+        DEFAULTS.put("sign.clone-1", "&7Mirrors follow");
+        DEFAULTS.put("sign.clone-2", "&7their player.");
+        DEFAULTS.put("admin.usage", "&7Usage: &f/maceroulette &7<join|leave|start|forcestart|stop|reload|setcenter|setlobby|setup|buildarena|resetarena|buildlobby|info>");
+        DEFAULTS.put("admin.unknown-subcommand", "&cUnknown subcommand &f{arg}&c.");
+    }
+
+    private final JavaPlugin plugin;
+    private final Logger logger;
+    private final Map<String, String> values = new LinkedHashMap<>(DEFAULTS);
+
+    public Messages(JavaPlugin plugin) {
+        this.plugin = plugin;
+        this.logger = plugin.getLogger();
+    }
+
+    /** Loads messages.yml, creating it from resources on first use. */
+    public void load() {
+        values.clear();
+        values.putAll(DEFAULTS);
+        File file = new File(plugin.getDataFolder(), "messages.yml");
+        if (!file.exists()) {
+            plugin.saveResource("messages.yml", false);
+        }
+        // The migration works on the raw text so the owner keeps every comment and the original
+        // ordering of the file (a YAML round-trip would rewrite it as nested sections and drop them).
+        migrate(file);
+        YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
+        int overridden = 0;
+        for (String key : yaml.getKeys(true)) {
+            if (yaml.isConfigurationSection(key)) {
+                continue;
+            }
+            Object raw = yaml.get(key);
+            if (raw == null) {
+                continue;
+            }
+            if (VERSION_KEY.equals(key)) {
+                continue; // file metadata, not a message
+            }
+            if (!DEFAULTS.containsKey(key)) {
+                logger.warning("[messages] Unknown key '" + key + "' in messages.yml (ignored).");
+                continue;
+            }
+            values.put(key, String.valueOf(raw));
+            overridden++;
+        }
+        logger.info("[messages] Loaded " + overridden + " custom message(s) of " + DEFAULTS.size() + " known keys.");
+        writeMissingKeys(file, yaml);
+    }
+
+    /**
+     * Brings an existing messages.yml up to {@link #TEMPLATE_VERSION} without touching anything else.
+     *
+     * <p>Only templates that still match a <em>known broken default</em> are rewritten, the edit is
+     * made line by line so the owner keeps every comment and the file's ordering, each change is
+     * logged with its before/after text, and the previous file is kept as a {@code .bak}. A file the
+     * owner already customised away from that shape is left alone (with a warning when it still
+     * looks contradictory).</p>
+     */
+    private void migrate(File file) {
+        List<String> lines;
+        try {
+            lines = java.nio.file.Files.readAllLines(file.toPath(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            logger.warning("[messages] Could not read messages.yml for migration: " + ex.getMessage());
+            return;
+        }
+        int from = readVersion(lines);
+        if (from >= TEMPLATE_VERSION) {
+            return;
+        }
+        List<String> changes = new ArrayList<>();
+        if (from < 1) {
+            // 1.2.2 changed the capacity placeholder from the *minimum* to the *maximum*: with {min}
+            // the action bar and the boss bar announced a capacity of match.min-players (4) while the
+            // chat line announced match.max-players (8).
+            for (String key : List.of("queue.waiting", "bossbar.waiting")) {
+                for (int i = 0; i < lines.size(); i++) {
+                    String line = lines.get(i);
+                    String prefix = key + ":";
+                    if (!line.startsWith(prefix)) {
+                        continue;
+                    }
+                    String value = line.substring(prefix.length());
+                    if (!value.contains("{min}")) {
+                        continue;
+                    }
+                    if (value.contains("{max}")) {
+                        logger.warning("[messages] '" + key + "' uses both {min} and {max}: check that"
+                                + " the capacity shown to players is the intended one.");
+                        continue;
+                    }
+                    String migrated = value.replace("{min}", "{max}");
+                    lines.set(i, prefix + migrated);
+                    changes.add(key + ": " + value.trim() + " -> " + migrated.trim());
+                }
+            }
+        }
+        if (!changes.isEmpty()) {
+            backup(file, from);
+            for (String change : changes) {
+                logger.info("[messages] Migrated " + change);
+            }
+        }
+        String versionLine = VERSION_KEY + ": " + TEMPLATE_VERSION;
+        boolean replaced = false;
+        for (int i = 0; i < lines.size(); i++) {
+            if (lines.get(i).startsWith(VERSION_KEY + ":")) {
+                lines.set(i, versionLine);
+                replaced = true;
+            }
+        }
+        if (!replaced) {
+            lines.add(versionLine);
+        }
+        try {
+            java.nio.file.Files.write(file.toPath(), lines, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            logger.warning("[messages] Could not write the migrated messages.yml: " + ex.getMessage());
+        }
+    }
+
+    /** Reads {@code messages-version} from the raw file (0 when the file predates the marker). */
+    private int readVersion(List<String> lines) {
+        for (String line : lines) {
+            if (line.startsWith(VERSION_KEY + ":")) {
+                try {
+                    return Integer.parseInt(line.substring(VERSION_KEY.length() + 1).trim());
+                } catch (NumberFormatException ex) {
+                    return 0;
+                }
+            }
+        }
+        return 0;
+    }
+
+    /** Copies the pre-migration file next to itself so nothing the owner wrote is lost. */
+    private void backup(File file, int fromVersion) {
+        File backup = new File(file.getParentFile(), file.getName() + ".v" + fromVersion + ".bak");
+        try {
+            java.nio.file.Files.copy(file.toPath(), backup.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            logger.info("[messages] Previous messages.yml saved as " + backup.getName());
+        } catch (IOException ex) {
+            logger.warning("[messages] Could not back up messages.yml: " + ex.getMessage());
+        }
+    }
+
+    /** Adds keys that were introduced in newer versions so the file stays complete. */
+    private void writeMissingKeys(File file, YamlConfiguration yaml) {
+        boolean changed = false;
+        for (Map.Entry<String, String> entry : DEFAULTS.entrySet()) {
+            if (!yaml.isSet(entry.getKey())) {
+                yaml.set(entry.getKey(), entry.getValue());
+                changed = true;
+            }
+        }
+        if (changed) {
+            try {
+                yaml.save(file);
+            } catch (IOException ex) {
+                logger.warning("[messages] Could not update messages.yml: " + ex.getMessage());
+            }
+        }
+    }
+
+    public String raw(String key) {
+        return values.getOrDefault(key, "&c<missing message: " + key + ">");
+    }
+
+    /** Applies {placeholders} to a message and prepends the prefix. */
+    public Component prefixed(String key, String... placeholders) {
+        return Text.of(raw("prefix") + apply(raw(key), placeholders));
+    }
+
+    public Component component(String key, String... placeholders) {
+        return Text.of(apply(raw(key), placeholders));
+    }
+
+    public String text(String key, String... placeholders) {
+        return apply(raw(key), placeholders);
+    }
+
+    public List<Component> lines(String key) {
+        String value = raw(key);
+        if (value == null || value.isEmpty()) {
+            return List.of();
+        }
+        return Text.of(List.of(value.split("\\|")));
+    }
+
+    /** Replaces {name} tokens. Pairs are given as name, value, name, value, ... */
+    public static String apply(String template, String... pairs) {
+        if (template == null) {
+            return "";
+        }
+        String out = template;
+        for (int i = 0; i + 1 < pairs.length; i += 2) {
+            out = out.replace("{" + pairs[i] + "}", pairs[i + 1] == null ? "" : pairs[i + 1]);
+        }
+        return out;
+    }
+
+    public static Map<String, String> defaults() {
+        return DEFAULTS;
+    }
+
+    public static String defaultFor(String key) {
+        return DEFAULTS.get(key.toLowerCase(Locale.ROOT));
+    }
+}
