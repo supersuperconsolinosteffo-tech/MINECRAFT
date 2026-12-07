@@ -383,6 +383,15 @@ const DEG = 180 / Math.PI;
       // against the count it started with instead of assuming four.
       const aliveBefore = Number((/Alive: (\d+)/.exec(L.clean(await rcon.cmd('maceroulette info')))
         || [])[1]);
+      // The swing tests are about the *animation*, not about hitting anything. But the server also
+      // treats an arm swing by the assassin as an attack attempt: if a mirrored clone happens to be
+      // in the swing ray and no real player is in front of it, MatchListener.onSwing() resolves the
+      // round as a clone hit and the assassin is eliminated - which made this suite flaky
+      // ("nobody is hurt" failing with full health on everyone). Point the assassin at empty sky so
+      // no body box is in reach, and the swings stay purely visual, which is what is being tested.
+      await L.lookAt(bot, new Vec3(bot.entity.position.x, bot.entity.position.y + 40,
+        bot.entity.position.z));
+      await sleep(300);
       resetSwings();
       for (let i = 0; i < 5; i++) { bot.swingArm('right'); await sleep(130); }
       await sleep(350);

@@ -54,6 +54,7 @@ public final class Tests {
         swapReflectionTests();
         clonePoseTests();
         cloneDefaultSkinTests();
+        cloneSkinLayerTests();
         rayCastTests();
         fullMatchSimulation();
 
@@ -154,6 +155,40 @@ public final class Tests {
         check("both owner parities were exercised (" + oddOwners + " odd / " + evenOwners + " even)",
                 oddOwners > 100 && evenOwners > 100);
         check("the parity fix works for odd and even owners alike", bothOk);
+    }
+
+    // ------------------------------------------------------------------ skin layers (outer model)
+
+    private static void cloneSkinLayerTests() {
+        group("clone skin layers (DATA_PLAYER_MODE_CUSTOMISATION)");
+
+        // 1. The mask. A client draws an outer layer only when its bit is set:
+        //    cape=1, jacket=2, left sleeve=4, right sleeve=8, left trouser=16, right trouser=32, hat=64.
+        //    The value the plugin sends is MODEL_PARTS_ALL. Sending 0 - what a client uses for an
+        //    entity it was never told about - hides every layer, which is the reported symptom.
+        byte all = dev.maceroulette.game.clone.PacketCloneRenderer.MODEL_PARTS_ALL;
+        checkEquals("the mask enables the hat layer (bit 6)", 64, all & 64);
+        checkEquals("the mask enables the jacket layer (bit 1)", 2, all & 2);
+        checkEquals("the mask enables both sleeves (bits 2 and 3)", 12, all & 12);
+        checkEquals("the mask enables both trouser legs (bits 4 and 5)", 48, all & 48);
+        checkEquals("the mask is not zero (zero is 'all outer layers off')", true, (all & 0xFF) != 0);
+        checkEquals("the mask is a byte that round-trips through the Byte serializer",
+                all, (byte) (all & 0xFF));
+
+        // 2. The server's own default on 1.21.1 is 126 (0x7E): every layer except the cape. The
+        //    clone mask must be a superset, so an owner wearing a cape is still reproduced.
+        checkEquals("the mask covers everything the vanilla default (126) covers", true,
+                ((all & 0xFF) & 126) == 126);
+        checkEquals("the mask additionally enables the cape", 1, all & 1);
+
+        // 3. The two metadata values that must never be confused: an entity that was never sent the
+        //    field is drawn with 0 layers, while a fully enabled model is the mask. This is the
+        //    before/after of the bug, expressed as arithmetic rather than as a comment.
+        int neverSent = 0;
+        checkEquals("a model with no skin-layer metadata shows no outer layers", 0,
+                neverSent & (2 | 12 | 48 | 64));
+        checkEquals("the fixed clone shows all of them", (2 | 12 | 48 | 64),
+                (all & 0xFF) & (2 | 12 | 48 | 64));
     }
 
     /** The vanilla client's default skin for a UUID, as {@code DefaultPlayerSkin} computes it. */

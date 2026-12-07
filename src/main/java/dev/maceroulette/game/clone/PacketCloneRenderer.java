@@ -62,6 +62,9 @@ public final class PacketCloneRenderer implements CloneRenderer {
     private Class<?> dataValueClass;
     private Object sharedFlagsAccessor;
     private Object poseAccessor;
+    private Object modelPartsAccessor;
+    private boolean modelPartsSupported = false;
+    private boolean modelPartsFailureLogged = false;
     private Object standingPose;
     private Object crouchingPose;
     private boolean poseSupported = false;
@@ -178,6 +181,7 @@ public final class PacketCloneRenderer implements CloneRenderer {
         // These accessors are protected in the server jar, so they are read with setAccessible.
         sharedFlagsAccessor = Reflect.staticFieldAny(entityClass, "DATA_SHARED_FLAGS_ID");
         poseAccessor = Reflect.staticFieldAny(entityClass, "DATA_POSE");
+        resolveModelParts();
         standingPose = poseConstant(poseClass, ClonePose.POSE_STANDING);
         crouchingPose = poseConstant(poseClass, ClonePose.POSE_CROUCHING);
         boolean usable = sharedFlagsAccessor != null && poseAccessor != null
@@ -188,6 +192,151 @@ public final class PacketCloneRenderer implements CloneRenderer {
                     + " standing=" + (standingPose != null) + " crouching=" + (crouchingPose != null));
         }
         return usable;
+    }
+
+    /**
+     * Resolves {@code DATA_PLAYER_MODE_CUSTOMISATION} - the metadata field that tells a client which
+     * of a player model's <em>outer layers</em> to draw (cape, jacket, both sleeves, both trouser
+     * legs, hat).
+     *
+     * <p>This is the difference between a clone that looks like its owner and one that only looks
+     * roughly like them. A real player's entity carries this field from the moment it exists, with
+     * the value the client chose in "Skin Customization". A clone is not a server entity, so unless
+     * the plugin sends the field explicitly the client keeps whatever a brand-new player entity
+     * starts with - zero, i.e. every outer layer hidden. The base skin still shows (it comes from
+     * the profile), which is exactly the reported symptom: same skin, fewer details.</p>
+     *
+     * <p>The index is read from the server's own accessor at runtime instead of being hardcoded
+     * (it is 17 on 1.21.1, but that is not something to bake in), and both the "all layers" value
+     * and the server's default are taken from the class itself so the semantics cannot drift.</p>
+     */
+    private void resolveModelParts() {
+        Class<?> playerClass = Reflect.cls("net.minecraft.world.entity.player.Player");
+        if (playerClass == null) {
+            return;
+        }
+        Object accessor = Reflect.staticFieldAny(playerClass, "DATA_PLAYER_MODE_CUSTOMISATION");
+        // The field is EntityDataAccessor<Byte>: the value on the wire is a byte, and sending an
+        // Integer makes the packet fail to encode and drops every client in the round. The type is
+        // therefore checked here, not assumed, and the value is always a Byte below.
+        if (accessor != null && !isByteAccessor(accessor)) {
+            plugin.getLogger().warning("[clones] DATA_PLAYER_MODE_CUSTOMISATION is not a Byte "
+                    + "accessor on this server build; clone skin layers are not sent.");
+            accessor = null;
+        }
+        modelPartsAccessor = accessor;
+        modelPartsSupported = accessor != null && setEntityDataClass != null && dataValueClass != null;
+        if (!modelPartsSupported) {
+            plugin.getLogger().log(Level.FINE, "[clones] skin-layer metadata unavailable: accessor="
+                    + (modelPartsAccessor != null));
+        }
+    }
+
+    /**
+     * The skin-customisation flag bits, as a client-side bit set of the player model's outer
+     * layers: cape, jacket, left sleeve, right sleeve, left trouser leg, right trouser leg, hat.
+     * {@code 0x7F} is all seven. The server's own default on 1.21.1 is {@code 0x7E} (all but the
+     * cape, an int constant); the clone uses all seven so an owner wearing a cape is reproduced too.
+     *
+     * <p>This is a {@code byte} because the metadata field is {@code EntityDataAccessor<Byte>} and
+     * the value goes through the Byte serializer.</p>
+     */
+    public static final byte MODEL_PARTS_ALL = (byte) 0x7F;
+
+    /**
+     * True when this accessor is backed by the {@code Byte} serializer - i.e. the value has to be a
+     * {@code Byte} or packet encoding fails. Read from the accessor's own {@code serializer} field
+     * rather than its generic declaration, which erasure can hide.
+     */
+    private static boolean isByteAccessor(Object accessor) {
+        Object serializer = Reflect.call(accessor, "serializer");   // public in some versions
+        if (serializer == null) {
+            try {
+                java.lang.reflect.Field f = accessor.getClass().getDeclaredField("serializer");
+                f.setAccessible(true);
+                serializer = f.get(accessor);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        Class<?> serializers = Reflect.cls("net.minecraft.network.syncher.EntityDataSerializers");
+        Object byteSerializer = serializers == null ? null
+                : Reflect.staticFieldAny(serializers, "BYTE");
+        // Identity against EntityDataSerializers.BYTE. The serializer instance is a singleton, so
+        // this is exact - and it is the only reliable test: EntityDataSerializer exposes a
+        // StreamCodec, not the wrapped value type, so "what type does it carry" is not queryable.
+        return byteSerializer != null && byteSerializer == serializer;
+    }
+
+    /**
+     * Sends the clone's outer-layer flags, so a client draws the same hat/jacket/sleeves/trousers
+     * the owner's own entity has. Sent right after the spawn packet (a client that has not received
+     * this field paints the model with every outer layer off) and again after a re-spawn, since a
+     * client rebuilds the entity with default metadata.
+     *
+     * <p>The value mirrors the owner's own entity metadata when it can be read, so a player who
+     * turned layers off in their client is reproduced faithfully rather than being forced back to
+     * "everything on". Falls back to {@link #modelPartsAll} when the owner's entity is unavailable.</p>
+     */
+    private void sendModelPartsIfChanged(Player owner, Clone clone) {
+        if (!modelPartsSupported || !clone.spawned) {
+            return;
+        }
+        int wanted = ownerModelParts(owner);
+        if (clone.modelParts != null && clone.modelParts == wanted) {
+            return;
+        }
+        try {
+            Object value = dataValue(modelPartsAccessor, (byte) (wanted & 0xFF));
+            if (value == null) {
+                disableModelParts("metadata value could not be built: " + lastPoseError);
+                return;
+            }
+            Object packet = Reflect.newInstance(setEntityDataClass, clone.entityId, List.of(value));
+            if (packet == null) {
+                disableModelParts("ClientboundSetEntityDataPacket constructor not found");
+                return;
+            }
+            sendToAll(packet);
+            clone.modelParts = wanted;
+        } catch (Throwable t) {
+            disableModelParts(t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
+    }
+
+    /**
+     * Reads the owner's own skin-customisation byte straight off their entity metadata, which is
+     * what their client sent and therefore what every other client is already drawing for them.
+     * Returns {@link #modelPartsAll} if it cannot be read.
+     */
+    private int ownerModelParts(Player owner) {
+        try {
+            Object handle = craftHandle(owner);
+            Object values = handle == null ? null : Reflect.call(handle, "getEntityData");
+            Object accessor = modelPartsAccessor;
+            if (values != null && accessor != null) {
+                Object got = Reflect.call(values, "get", accessor);
+                if (got instanceof Integer bits) {
+                    return bits;
+                }
+                if (got instanceof Number number) {
+                    return number.intValue();
+                }
+            }
+        } catch (Throwable t) {
+            plugin.getLogger().log(Level.FINE, "[clones] could not read owner skin layers: "
+                    + t.getMessage());
+        }
+        return MODEL_PARTS_ALL & 0xFF;
+    }
+
+    private void disableModelParts(String reason) {
+        if (!modelPartsFailureLogged) {
+            modelPartsFailureLogged = true;
+            plugin.getLogger().warning("[clones] Skin-layer metadata could not be sent ("
+                    + reason + "); clones will render without their hat/jacket/sleeves/trousers.");
+        }
+        modelPartsSupported = false;
     }
 
     private static Object poseConstant(Class<?> poseClass, String name) {
@@ -515,6 +664,8 @@ public final class PacketCloneRenderer implements CloneRenderer {
         String lastEquipment = "";
         /** Last sneak state sent to the clients; {@code null} forces a resend after a respawn. */
         Boolean sneaking;
+        /** Last skin-customisation byte (outer layers) sent; {@code null} forces a resend. */
+        Integer modelParts;
         /** Last head yaw byte sent; {@code null} forces a resend after a respawn. */
         Byte lastHeadYaw;
 
@@ -1091,7 +1242,9 @@ public final class PacketCloneRenderer implements CloneRenderer {
         sendToAll(packet);
         clone.spawned = true;
         clone.sneaking = null; // a (re)spawned entity starts with default metadata: send the pose
+        clone.modelParts = null; // ditto for the outer skin layers: a fresh entity has none
         clone.lastHeadYaw = null; // the spawn packet carries the head yaw, but re-assert it
+        sendModelPartsIfChanged(owner, clone);
         sendPoseIfChanged(owner, clone);
         sendHeadIfChanged(clone, loc.getYaw());
         clone.lastX = loc.getX();
@@ -1488,6 +1641,57 @@ public final class PacketCloneRenderer implements CloneRenderer {
      * a broken texture copy. The line names the effective source, whether a signature was present,
      * the model, and whether the clone's fallback default matches the owner's.</p>
      */
+    /** Renders a skin-customisation byte as the layer names a client would draw. */
+    private static String bits(int value) {
+        StringBuilder sb = new StringBuilder(Integer.toBinaryString(value));
+        sb.append(" [");
+        String[] names = {"cape", "jacket", "left sleeve", "right sleeve",
+                "left trouser", "right trouser", "hat"};
+        boolean first = true;
+        for (int i = 0; i < names.length; i++) {
+            if ((value & (1 << i)) != 0) {
+                if (!first) {
+                    sb.append(", ");
+                }
+                sb.append(names[i]);
+                first = false;
+            }
+        }
+        return sb.append(first ? "none" : "").append("]").toString();
+    }
+
+    /**
+     * The player model a profile's skin declares: {@code slim} (Alex) or {@code default} (Steve).
+     * Read out of the base64 texture payload, which is where the client reads it from - the model
+     * is not a separate field on the wire.
+     */
+    private static String modelOf(Object profile) {
+        try {
+            Object properties = Reflect.call(profile, "getProperties");
+            Object list = properties == null ? null : Reflect.call(properties, "get", "textures");
+            if (!(list instanceof Iterable<?> iterable)) {
+                return "no textures";
+            }
+            for (Object property : iterable) {
+                Object value = Reflect.call(property, "getValue");
+                if (!(value instanceof String base64)) {
+                    continue;
+                }
+                String json = new String(java.util.Base64.getDecoder().decode(base64),
+                        java.nio.charset.StandardCharsets.UTF_8);
+                int at = json.indexOf("\"model\":\"");
+                if (at >= 0) {
+                    int start = at + 9;
+                    return json.substring(start, json.indexOf('"', start));
+                }
+                return "default";
+            }
+        } catch (Throwable ignored) {
+            // a malformed or absent payload is reported as unknown rather than failing the command
+        }
+        return "?";
+    }
+
     public List<String> skinReport() {
         List<String> out = new ArrayList<>();
         for (Clone clone : clones.values()) {
@@ -1498,9 +1702,26 @@ public final class PacketCloneRenderer implements CloneRenderer {
             String state = textures == null
                     ? "NO textures -> client paints its default " + fallback
                     : "signed textures (" + textures.length() + " chars) -> client paints the skin";
+            // Outer layers: what the client was told to draw, next to what the owner draws.
+            String layers;
+            if (!modelPartsSupported) {
+                layers = "skin layers: NOT SENT (clones render without hat/jacket/sleeves/trousers)";
+            } else {
+                int sent = clone.modelParts == null ? -1 : clone.modelParts;
+                int owners = owner == null ? -1 : ownerModelParts(owner);
+                layers = "skin layers: clone=" + (sent < 0 ? "pending" : bits(sent))
+                        + (owners < 0 ? "" : " owner=" + bits(owners))
+                        + (sent >= 0 && owners >= 0 && sent != owners ? " MISMATCH" : "");
+            }
+            // The signed texture the client actually received, and the model it implies.
+            String model = clone.gameProfile == null ? "?" : modelOf(clone.gameProfile);
+            String ownerModel = owner == null ? "?" : modelOf(Reflect.call(owner, "getPlayerProfile"));
             out.add(clone.name + ": " + state
                     + " | fallback matches owner: "
                     + (fallback.equals(ownerFallback) ? "yes" : "NO")
+                    + " | model: " + model
+                    + (ownerModel.equals("?") ? "" : " owner=" + ownerModel)
+                    + " | " + layers
                     + " | source: " + skinSource.label());
             if (owner != null && textures == null) {
                 out.add("  " + clone.name + ": why no textures -> "
