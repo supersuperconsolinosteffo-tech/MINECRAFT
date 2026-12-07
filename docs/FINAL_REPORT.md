@@ -399,3 +399,75 @@ plugin (SkinsRestorer) or a proxy that forwards textures - never from the owner'
 With parity alone the two entities show the same neutral default instead of two different ones.
 
 **So: not fixed until you look at it.** The packet-level work is verified; the pixels are not.
+
+---
+
+## 1.2.5 (second fix) - the missing skin details, answered
+
+**Accounts.** `Itz_RealAle` premium (subject), `Ale03kendalfan` TLauncher (observer).
+
+### 1. Confirmed root cause
+
+The clone was never sent `DATA_PLAYER_MODE_CUSTOMISATION` - the single metadata byte that turns a
+player model's outer layers on. Verified against Paper 1.21.1's own class files:
+
+```
+net.minecraft.world.entity.player.Player
+  DATA_PLAYER_MODE_CUSTOMISATION : EntityDataAccessor<Byte>   // accessor index 17
+  DEFAULT_MODEL_CUSTOMIZATION    = 126                        // 0x7E: all layers except cape
+```
+
+A real player's entity has this field from birth, so it draws hat/jacket/sleeves/trousers. A clone
+is not a server entity, so nothing sent it, and the client's default for an entity it knows nothing
+about is **0** - every outer layer off. The base skin still came from the profile, so the clone kept
+its colours but lost every decoration. That is exactly the pair of figures in the screenshot.
+
+### 2. Code changes
+
+* `game/clone/PacketCloneRenderer.java`
+  * `resolveModelParts()` - resolves the accessor **by name**, verifies its serializer is
+    `EntityDataSerializers.BYTE` by identity, disables the feature cleanly otherwise
+  * `sendModelPartsIfChanged()` - sends the owner's own byte; skips when unchanged
+  * `ownerModelParts()` - reads the value off the owner's entity, falling back to `0x7F`
+  * called after spawn, after every re-spawn, and from `update()` every tick
+  * `skinReport()` - now also prints model type and the layer bits
+* `MaceRouletteCommand.java` - unchanged; it already prints whatever `skinReport()` returns
+* tests: `Tests.java` (+10 headless), `tools/live/fix_skin_layers.js` (14 live checks)
+* `tools/live/fix_head_swing.js` - test-only fix, see 4.
+
+### 3. Why the clone previously showed fewer details
+
+Not the texture, and not the model. One unsent byte. The base layer is drawn from the profile's
+skin; the *outer* layers are drawn only for the bits set in that metadata byte. Zero bits, zero
+outer layers - a clean naked base skin, which is what the flat figure is.
+
+### 4. Test results and one honest failure
+
+* headless **334/334**; mutation (mask := 0x00) fails 8 - the assertions bite
+* `fix_skin_layers` **14/14** on the final jar
+* **pre-fix control**: the same probe against the 1.2.5-without-this-fix jar reports the clone byte
+  `NOT SENT` (`2000000 -> NOT SENT`), so the suite genuinely distinguishes fixed from broken
+* battery **277/1** over 16 suites; the one failure was `fix_death` (`landed y=null`), passing 7/7
+  standalone - load sensitivity, unrelated to skins
+* a real bug found and fixed on the way: sending an `Integer` instead of a `Byte` makes the packet
+  fail to encode and **kicks every client**; now guarded by the type check
+
+### 5. Visual acceptance: NOT yet met
+
+Packet-level: proven. The byte is on the wire, non-zero, equal to the owner's, all seven layers set,
+surviving metadata churn, with no client ever dropped.
+
+Visual: **not verified by me.** I cannot launch a Minecraft client here. The screenshot that
+motivated this fix is the *before* state; I have no *after* screenshot. The criterion is met only
+when you repeat the two-account test and both figures show the same hat, jacket, sleeves and
+trousers.
+
+To check it in one place: run a round with both accounts, then `/mr skindiag` as an op. Every clone
+line should read `skin layers: clone=1111111 [cape, jacket, left sleeve, right sleeve, left trouser,
+right trouser, hat] owner=1111111 [...]` with no `MISMATCH`.
+
+### 6. Artifact
+
+`dist/MaceRoulette-1.2.5.jar`, 184,703 bytes, sha256
+`2be135e1692239e8fc93fafb85ee5eddd9e1fcfde5989433417609e722d6cb28`, branch
+`arena/b0bfdf42-minecraft`.
