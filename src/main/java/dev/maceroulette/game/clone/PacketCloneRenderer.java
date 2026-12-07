@@ -1287,6 +1287,7 @@ public final class PacketCloneRenderer implements CloneRenderer {
                 && Math.abs(clone.lastPitch - mirrored.getPitch()) < 1.0f) {
             sendEquipmentIfChanged(owner, clone);
             sendPoseIfChanged(owner, clone);
+            sendModelPartsIfChanged(owner, clone);
             return;
         }
         Object packet = buildMovePacket(clone, mirrored);
@@ -1314,6 +1315,7 @@ public final class PacketCloneRenderer implements CloneRenderer {
         sendHeadIfChanged(clone, mirrored.getYaw());
         sendEquipmentIfChanged(owner, clone);
         sendPoseIfChanged(owner, clone);
+        sendModelPartsIfChanged(owner, clone);
     }
 
     private boolean hasAbsoluteTeleportConstructor() {

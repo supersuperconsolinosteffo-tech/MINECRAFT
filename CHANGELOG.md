@@ -2,6 +2,68 @@
 
 All notable changes to Mace Roulette. The plugin targets Paper 1.21.1+ / Java 21.
 
+## 1.2.5 (second fix) - clone skin *layers*: hat, jacket, sleeves, trousers
+
+Reported after the texture fix landed: from the TLauncher client the clone's **base** skin matched
+the premium player's, but the clone was missing the skin's decorative layers - hat, jacket, sleeves,
+trouser trim - while the real player showed all of them. Screenshot: two `Itz_RealAle` figures, one
+flat, one with the gold/cyan detailing and a visibly offset outer layer.
+
+### Root cause
+
+A player model's outer layers are enabled by one entity metadata field:
+
+```java
+// net.minecraft.world.entity.player.Player (Paper 1.21.1)
+DATA_PLAYER_MODE_CUSTOMISATION : EntityDataAccessor<Byte>   // accessor index 17
+DEFAULT_MODEL_CUSTOMIZATION = 126                           // 0x7E = every layer except the cape
+```
+
+A real player's entity carries it from the moment it exists. A **packet-only clone is not a server
+entity**, so nothing ever sent it, and a client paints an entity it was never told about with the
+new-entity default: **0, i.e. every outer layer hidden**. The base skin still renders because it
+comes from the profile - which is exactly the symptom: same skin, fewer details.
+
+### Fixed
+
+* The accessor is resolved **by name** at startup (no hardcoded index) and is only used after
+  verifying it is backed by `EntityDataSerializers.BYTE` (compared by identity - `EntityDataSerializer`
+  exposes a `StreamCodec`, not the wrapped type, so "what type does it carry" cannot be queried).
+* The clone is sent **the owner's own byte**, read from the owner's entity metadata, so a player who
+  switched layers off in their client is reproduced faithfully instead of being forced to "all on".
+  Falls back to `0x7F` (all seven) when the owner's value cannot be read.
+* Sent immediately after the spawn packet, again after every re-spawn (a client rebuilds the entity
+  with default metadata), and re-checked every update tick so a mid-round change is picked up.
+* If the accessor is missing or is not a Byte accessor, the feature logs once and disables itself -
+  never sending a value the serializer cannot encode.
+
+> **A wrong value type here is worse than the bug.** Sending an `Integer` makes
+> `ClientboundSetEntityDataPacket` fail to encode and **kicks every client in the round**. That was
+> hit during development and is now guarded by the type check above and by a regression assertion.
+
+### `/mr skindiag` now also reports
+
+model type (`slim`/`default`) for the clone and the owner, the layer bits sent vs the owner's
+(`clone=1111111 [cape, jacket, ...]`), and `MISMATCH` if they differ.
+
+### Tests
+
+* headless **334/334** (+10): mask bits, byte round-trip, superset of the vanilla default 126.
+  Mutation-verified - setting the mask to `0x00` fails 8 of them.
+* live **`fix_skin_layers.js` 14/14**, asserted on decoded packet bytes: the byte is present, is not
+  zero, equals the owner's, every one of the seven layers is on, it survives a crouch, no client is
+  kicked, and `skindiag` agrees. A **pre-fix control run** of the same probe shows the byte was
+  simply `NOT SENT` for clones (`2000000 -> NOT SENT`) while real players had it - so the test is
+  known to fail on the old build rather than merely passing on the new one.
+
+### Also fixed: a `fix_head_swing` flake (test, not plugin)
+
+`MatchListener.onSwing()` treats the assassin's arm swing as an attack attempt: if a mirrored clone
+is in the swing ray and no real player is in front, it resolves the round as `HIT_CLONE` and the
+assassin is eliminated. The suite swung without controlling what the assassin faced, which produced
+intermittent `alive 4->3` with everyone at full health. The suite now points the assassin at open sky
+before the swing tests: 3 consecutive clean runs (26/26).
+
 ## 1.2.5 — clone skins: match the owner's fallback, and make the client's choice visible
 
 Reported: from an SP/TLauncher client, a premium player (`Itz_RealAle`) and their clone showed two

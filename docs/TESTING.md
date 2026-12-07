@@ -406,6 +406,36 @@ property, both entities show a neutral default - matching, but not the owner's s
 prints which case is in force per clone. Only a human on a real client can confirm the rendered
 result, and both client types must be checked.
 
+### 5.8d 1.2.5 — clone skin layers (the "missing details" report)
+
+**Symptom.** Base skin matched, but the clone lacked the owner's hat, jacket, sleeves and trouser
+trim. Two similar figures, one flat, one detailed; the real player was the detailed one.
+
+**Root cause.** `DATA_PLAYER_MODE_CUSTOMISATION` (accessor 17, `EntityDataAccessor<Byte>`) enables a
+player model's outer layers. A real entity has it from birth; a packet-only clone does not exist on
+the server, so it was never sent and clients used the new-entity default `0` - every layer hidden.
+The base skin comes from the profile, so it still rendered.
+
+**The type matters more than the value.** The field is a `Byte`. Sending an `Integer` makes
+`ClientboundSetEntityDataPacket` fail to encode and **drops every client in the round** - observed,
+not theorised. The accessor is therefore resolved by name and its serializer compared by identity to
+`EntityDataSerializers.BYTE` before use; if that fails, the feature disables itself.
+
+| Test | Where | Result |
+|---|---|---|
+| mask bits, byte round-trip, superset of vanilla 126 | headless | +10 (334 total) |
+| mutation: mask := 0x00 | headless | 8 failures (caught) |
+| `fix_skin_layers.js` | live | 14/14 |
+| pre-fix control (same probe, old jar) | live | clone byte `NOT SENT` - the suite would fail |
+| full battery (16 suites) | live | 277 passed / 1 failed |
+
+The single battery failure was `fix_death` (`landed y=null`), which passes 7/7 standalone; it is the
+same load-sensitivity described above, not related to skins.
+
+**What is still not proven: the pixels.** A decoded `127` on the wire means the client *was told* to
+draw every outer layer. It does not prove the client drew them. That requires a human on a real
+client, from both client types.
+
 ### 5.8b 1.2.4 root-cause pass — 249/249 across fourteen suites, one server, no restart
 
 `1.2.4` is the root-cause pass on the three reported issues. Everything below ran as **one ordered
