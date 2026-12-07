@@ -22,12 +22,12 @@ WAITING → COUNTDOWN → STARTING (teleport + arena + clones) → ROUND_INTRO
 | **Hard dependencies** | none (Adventure ships with Paper) |
 | **Folia** | not supported (`folia-supported: false`) |
 | **Players** | 4–8 (default min 4, max 8), each with exactly one clone |
-| **Deliverable** | `dist/MaceRoulette-1.2.4.jar` (61 classes, 180,888 bytes) |
+| **Deliverable** | `dist/MaceRoulette-1.2.5.jar` (61 classes, 182,286 bytes) |
 | **Package** | `dev.maceroulette` |
 
 ## Install
 
-1. Copy `dist/MaceRoulette-1.2.4.jar` into your server's `plugins/` folder.
+1. Copy `dist/MaceRoulette-1.2.5.jar` into your server's `plugins/` folder.
 2. Restart the server (or `/reload confirm` on a test server).
 3. Put yourself where the lobby should be and run `/maceroulette setlobby`, then stand where the
    arena centre should be and run `/maceroulette setcenter`.
@@ -121,12 +121,12 @@ Full reference: **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)**.
 
 ## Build from source
 
-The compiled plugin is committed at `dist/MaceRoulette-1.2.4.jar`. To rebuild:
+The compiled plugin is committed at `dist/MaceRoulette-1.2.5.jar`. To rebuild:
 
 ```bash
 JAVA=/path/to/java21/bin/java ./build.sh          # compiles src/main/java + packages dist/*.jar
-JAVA=/path/to/java21/bin/java ./tools/run-tests.sh # 313 headless assertions, no server needed
-python3 tools/verify_jar.py dist/MaceRoulette-1.2.4.jar dev.maceroulette.MaceRoulettePlugin
+JAVA=/path/to/java21/bin/java ./tools/run-tests.sh # 324 headless assertions, no server needed
+python3 tools/verify_jar.py dist/MaceRoulette-1.2.5.jar dev.maceroulette.MaceRoulettePlugin
 python3 tools/consistency_check.py                 # config/messages/permissions cross-check
 ```
 

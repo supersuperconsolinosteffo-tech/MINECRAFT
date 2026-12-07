@@ -48,7 +48,7 @@ The startup line tells you exactly what happened:
 
 ## 2. Install
 
-1. Copy `dist/MaceRoulette-1.2.4.jar` into `plugins/`.
+1. Copy `dist/MaceRoulette-1.2.5.jar` into `plugins/`.
 2. Start the server. On first start the plugin writes:
    * `plugins/MaceRoulette/config.yml`
    * `plugins/MaceRoulette/messages.yml`

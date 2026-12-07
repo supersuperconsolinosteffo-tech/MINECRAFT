@@ -361,10 +361,43 @@ renderer consumes, so "the client receives the crouch" is measured rather than a
 removal. The suite proves it behaviourally: after the item is consumed, `/swap` is refused with the
 *same* message the second item click would get, and the swap count for that player never exceeds one.
 
+### 5.8c 1.2.5 — clone fallback skins (the premium/SP mismatch)
+
+**Symptom.** From an SP/TLauncher client, the premium player `Itz_RealAle` rendered as one default
+skin while their clone rendered as a *different* default skin; the same scene looked correct from
+the premium client. `Ale03kendalfan` (SP) matched their own clone and was never the problem.
+
+**Root cause, read out of the decompiled client.** With no `textures` property a client calls
+`net.minecraft.client.resources.DefaultPlayerSkin#getDefaultSkin(UUID)`:
+
+```java
+private static boolean isSlimSkin(UUID playerUUID) { return (playerUUID.hashCode() & 1) == 1; }
+```
+
+so the fallback is **alex when the UUID hash is odd, steve when it is even** - chosen entirely
+client-side. Clones were announced under `UUID.randomUUID()`, whose parity is independent of the
+owner's, so about half of all clones fell back to the opposite default.
+
+**Fixed** by `cloneProfileId(owner)`: the clone's UUID stays random, unique and distinct from the
+owner's, but one bit is flipped so its `hashCode()` parity matches. Verified by 2000 randomised
+draws in the headless suite and by three mutations (restoring `randomUUID()` fails 3 checks).
+
+| Test | Where | Checks |
+|---|---|---|
+| parity rule, v4 shape, uniqueness, fallback consequence | headless | +11 (324 total) |
+| `fix_skin_fallback.js` | live | 13/13 |
+| regression battery (15 suites) | live | 265/265 after the `preserve` fix |
+
+**What is still not proven: the pixels.** Parity guarantees the owner and the clone *fall back to the
+same default*; it cannot give the clone a real skin. If the clone receives no signed `textures`
+property, both entities show a neutral default - matching, but not the owner's skin. `/mr skindiag`
+prints which case is in force per clone. Only a human on a real client can confirm the rendered
+result, and both client types must be checked.
+
 ### 5.8b 1.2.4 root-cause pass — 249/249 across fourteen suites, one server, no restart
 
 `1.2.4` is the root-cause pass on the three reported issues. Everything below ran as **one ordered
-battery** (`fix_rootcause` first, then the thirteen suites) against `dist/MaceRoulette-1.2.4.jar`
+battery** (`fix_rootcause` first, then the thirteen suites) against `dist/MaceRoulette-1.2.5.jar`
 (SHA-256 `ea9dfd07…37b6`) on Paper 1.21.1-128 with JDK 21.0.13, **without restarting the server** —
 which is what exposed the last bug.
 
@@ -427,7 +460,7 @@ before the assassin is chosen.
 1.2.3 carries the 1.2.2 bug-fix release (clone head, clone arm swing, clone skin, spawn ring, count
 UI, plus the round-start formation and freeze) and the two follow-ups the owner still saw in game:
 the `messages.yml` migration that finally reaches an already-installed config, and one `textures`
-property per clone. Every suite below ran against `dist/MaceRoulette-1.2.4.jar` on the same Paper
+property per clone. Every suite below ran against `dist/MaceRoulette-1.2.5.jar` on the same Paper
 1.21.1-128 server; `fix_combat.js` was repeated in
 three separate server JVMs (the handler-ordering lesson of §6.12).
 

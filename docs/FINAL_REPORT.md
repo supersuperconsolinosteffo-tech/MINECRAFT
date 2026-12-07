@@ -16,7 +16,7 @@ scratch, and no existing test was removed or weakened.
 | 5 | Chat says `(1/8)`, action bar says `(1/4)` | **Fixed** — message templates used the *minimum*; both now use the configured capacity, and the boss bar that was never displayed is now shown |
 | 6 | Re-form the circle every round and freeze until the items are granted | **Implemented** — `formRoundRing()` + a state-derived `MovementFreeze`; released exactly at the item grant |
 
-* **Deliverable:** `dist/MaceRoulette-1.2.4.jar` — 61 classes, 180,888 bytes,
+* **Deliverable:** `dist/MaceRoulette-1.2.5.jar` — 61 classes, 182,286 bytes,
   SHA-256 `ea9dfd07cf3003448da7c4e73ce4e2ef0e74a9c931f41751607d5946521c37b6`.
 * **Headless tests:** 313 / 0 failures (`./tools/run-tests.sh`).
 * **Live tests:** **249 / 249 assertions across 14 suites**, run as one ordered battery on a single
@@ -332,7 +332,7 @@ MR_LOG=<server>/logs/latest.log node tools/live/fix_counts.js
 
 | | |
 |---|---|
-| Jar | `dist/MaceRoulette-1.2.4.jar` (61 classes, 180,888 bytes) |
+| Jar | `dist/MaceRoulette-1.2.5.jar` (61 classes, 182,286 bytes) |
 | SHA-256 | `06ac3068aa805e21b85d09942bb003f0aa5c87cbb677944287080a442bd65021` |
 | Version | `1.2.4` (`plugin.yml`, `pom.xml`, `build.sh`) |
 | Compatibility | Paper 1.21.1+ / Java 21, no dependencies, no client mods |

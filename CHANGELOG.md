@@ -2,6 +2,54 @@
 
 All notable changes to Mace Roulette. The plugin targets Paper 1.21.1+ / Java 21.
 
+## 1.2.5 — clone skins: match the owner's fallback, and make the client's choice visible
+
+Reported: from an SP/TLauncher client, a premium player (`Itz_RealAle`) and their clone showed two
+**different** skins, while the same scene looked correct from the premium client.
+
+### Root cause (established before any code changed)
+
+A client does not draw "the default skin" when a profile has no `textures` property. It calls the
+vanilla `DefaultPlayerSkin.getDefaultSkin(uuid)`, which picks between the two defaults **by UUID**:
+
+```java
+private static boolean isSlimSkin(UUID playerUUID) {
+    return (playerUUID.hashCode() & 1) == 1;   // -> alex, else steve
+}
+```
+
+That is a client-side decision the server cannot influence. Clones were announced under
+`UUID.randomUUID()`, whose parity is independent of the owner's, so roughly half of all clones fell
+back to the *other* default skin than their owner. The two default skins are visibly different
+(orange-haired slim model vs brown-haired classic), which is exactly what the screenshot shows.
+
+### Fixed
+
+* **`cloneProfileId()`** keeps the clone's UUID random and unique - it must stay different from the
+  owner's, or the client would merge the two profiles - but forces its `hashCode()` parity to match
+  the owner's by flipping one bit. The id stays a valid v4 UUID.
+* **A contradiction is now logged** if a resolved signed skin fails to land on the clone profile
+  (the other way this can look: clone shows a default while the real player shows the real skin).
+* **`/maceroulette skindiag`** reports, per clone, what a client will paint and why: signed textures
+  or "NO textures -> client paints its default X", whether that matches the owner, the source, and
+  the lookup detail when nothing was found. A screenshot cannot distinguish these cases; this can.
+
+### Limitation this does not remove
+
+Parity only makes the two fall back *to the same default*. A clone that received **no** textures
+still shows a default skin - it just matches now. Making the clone wear the owner's real skin
+requires a signed `textures` property, which an offline-mode server can only obtain from a skin
+plugin (SkinsRestorer) or a proxy that forwards textures, never from the owner's own client. Run
+`/mr skindiag` during a round to see which case applies.
+
+### Tests
+
+* headless 324/324 (11 new checks for the parity rule, uniqueness, v4 shape and the client's
+  fallback consequence; mutation-verified - restoring `randomUUID()` fails 3 of them)
+* `tools/live/fix_skin_fallback.js` 13/13: owner/clone fallback match for both parities, a textured
+  owner (premium case), a skin-plugin-supplied skin, profile/entity UUID linking, `skindiag` output
+* `preserve.js`: waits for `WAITING` before starting and picks the swap subject by aliveness
+
 ## 1.2.4 — root-cause pass: clone skins, queue capacity, randomised formation
 
 The three reported issues were reproduced first, then fixed at the cause. No working system was
