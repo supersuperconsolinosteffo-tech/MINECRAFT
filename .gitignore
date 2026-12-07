@@ -21,3 +21,7 @@ tools/live/node_modules
 tools/live/node_modules/
 tools/live/probe/out/
 tools/live/probe/probe.jar
+
+# test-only plugin build output (rebuild with tools/live/probe/build.sh)
+tools/live/probe/fakeskinsrestorer/out/
+tools/live/probe/fakeskinsrestorer/fake-skinsrestorer.jar
