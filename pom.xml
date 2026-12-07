@@ -17,7 +17,7 @@
 
     <groupId>dev.maceroulette</groupId>
     <artifactId>mace-roulette</artifactId>
-    <version>1.2.4</version>
+    <version>1.2.5</version>
     <packaging>jar</packaging>
     <name>MaceRoulette</name>
     <description>Mirrored-clone mace elimination minigame for Paper 1.21.4+</description>

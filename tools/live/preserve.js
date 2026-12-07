@@ -20,6 +20,20 @@ const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
     /Setup complete/.test(setupReply) && /Built circular arena/.test(setupLog),
     setupReply.split('\n').slice(0, 2).join(' '));
 
+  // Wait until the server is really idle before joining. A previous run of this suite (or the
+  // suite before it in the battery) can still be inside its round-transition delay; joining during
+  // that window made the match inherit a half-finished round, which showed up as phantom mirror /
+  // display / delivery failures in whichever run happened to be unlucky.
+  const stateNow = async () => {
+    const m = /State: (\w+)/.exec(L.clean(await rcon.cmd('maceroulette info')));
+    return m ? m[1] : 'UNKNOWN';
+  };
+  for (let i = 0; i < 40 && (await stateNow()) !== 'WAITING'; i++) {
+    await L.sleep(500);
+  }
+  L.record('the server is idle (WAITING) before the match starts',
+    (await stateNow()) === 'WAITING', await stateNow());
+
   const bots = {};
   const bars = [];
   for (const n of NAMES) bots[n] = await L.join(n);
@@ -29,6 +43,7 @@ const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
   await L.sleep(800);
   L.resetChat();
   bots.Alice.chat('/mr start');
+  const matchMark = L.markLog();
   const started = await L.waitChat(/MACE ROULETTE - 4 players/, 45000);
   L.record('a 4-player match still starts', !!started, started ? started[0] : 'no start');
 
@@ -93,16 +108,31 @@ const NAMES = ['Alice', 'Bob', 'Carol', 'Dave'];
     seenChosen ? seenChosen[1] : 'none');
 
   // ---- /swap: once, mirror stays consistent
+  //
+  // The player who swaps must still be IN the round; otherwise the swap is refused (or succeeds and
+  // the round is already over), and the three checks below report a mirror failure that is really
+  // "this player was not in a state where a swap means anything".
+  //
+  // Note it is NOT enough to test "standing on the ring": this suite deliberately pushes every
+  // player 15% outward to prove the clone keeps mirroring a moving owner, so by this point they are
+  // all slightly outside it. Aliveness is what matters, and the server states it in the round chat.
   const assassin = seenChosen[1];
-  const other = NAMES.find((n) => n !== assassin);
-  const beforeSwapPlayer = { ...bots[other].entity.position };
-  const cloneBefore = cloneOf('Alice', other);
+  // Only this match counts: the log still holds every earlier suite's eliminations.
+  const eliminated = new Set((L.logSinceMark(matchMark).match(/\w+ was eliminated\./g) || [])
+    .map((s) => s.split(' ')[0]));
+  const candidates = NAMES.filter((n) => n !== assassin && !eliminated.has(n));
+  const other = candidates[0];
+  L.record('/swap is tested on a player who is still in the round', !!other,
+    other ? `${other} (eliminated so far: ${[...eliminated].join(',') || 'nobody'})`
+      : `only the assassin ${assassin} is left - the round state leaked, not a swap bug`);
+  const beforeSwapPlayer = other ? { ...bots[other].entity.position } : { x: 0, z: 0 };
+  const cloneBefore = other ? cloneOf(assassin, other) : null;
   const beforeSwapClone = cloneBefore ? { ...cloneBefore.position } : null;
   L.resetChat();
-  bots[other].chat('/swap');
-  const swapped = await L.waitChat(/exchanged places with your mirror/, 8000);
+  if (other) bots[other].chat('/swap');
+  const swapped = other ? await L.waitChat(/exchanged places with your mirror/, 8000) : null;
   await L.sleep(1500);
-  const afterPlayer = bots[other].entity.position;
+  const afterPlayer = other ? bots[other].entity.position : { x: 0, z: 0 };
   L.record('/swap still works', !!swapped, swapped ? swapped[0] : 'no message');
   L.record('/swap puts the player where the clone was',
     beforeSwapClone && Math.hypot(afterPlayer.x - beforeSwapClone.x, afterPlayer.z - beforeSwapClone.z) < 1.5,

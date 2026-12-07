@@ -1,5 +1,5 @@
 name: MaceRoulette
-version: 1.2.4
+version: 1.2.5
 main: dev.maceroulette.MaceRoulettePlugin
 api-version: '1.21'
 description: Mirrored-clone mace elimination minigame (4-8 players, one mace, one chance).

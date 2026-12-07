@@ -102,6 +102,13 @@ public final class CloneManager {
                 : "n/a (" + rendererName() + ")";
     }
 
+    /** One line per live clone: what a client will draw, and why. Used by /mr skindiag. */
+    public java.util.List<String> skinReport() {
+        return renderer instanceof PacketCloneRenderer packets
+                ? packets.skinReport()
+                : java.util.List.of("n/a (" + rendererName() + ")");
+    }
+
     /** True when the optional SkinsRestorer integration is active. */
     public boolean skinPluginActive() {
         return renderer instanceof PacketCloneRenderer packets && packets.skinPluginActive();

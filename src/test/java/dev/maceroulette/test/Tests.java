@@ -53,6 +53,7 @@ public final class Tests {
         messageTests();
         swapReflectionTests();
         clonePoseTests();
+        cloneDefaultSkinTests();
         rayCastTests();
         fullMatchSimulation();
 
@@ -63,6 +64,101 @@ public final class Tests {
         if (failed > 0) {
             System.exit(1);
         }
+    }
+
+    /**
+     * The client-side fallback rule, reproduced exactly as the vanilla client implements it:
+     * {@code net.minecraft.client.resources.DefaultPlayerSkin#isSlimSkin} is
+     * {@code (uuid.hashCode() & 1) == 1}, returning the alex texture when true and steve otherwise.
+     *
+     * <p>A client only consults this when the profile carries no {@code textures} property, which is
+     * the normal case on an offline-mode server. If the clone's UUID has a different parity from its
+     * owner's, the two entities then render <em>different</em> default skins on every such client -
+     * the reported bug. These tests pin the parity rule and the fix that enforces it.</p>
+     */
+    private static void cloneDefaultSkinTests() {
+        group("clone fallback skins (client DefaultPlayerSkin parity)");
+
+        // 1. The rule itself, on fixed inputs. hash = (int)(hilo >> 32) ^ (int)hilo.
+        checkEquals("a UUID with an odd hashCode is drawn as alex",
+                "alex", defaultSkinFor(new UUID(0L, 1L)));
+        checkEquals("a UUID with an even hashCode is drawn as steve",
+                "steve", defaultSkinFor(new UUID(0L, 2L)));
+        checkEquals("hashCode() of a UUID is (int)(hilo>>32) ^ (int)hilo",
+                (int) (((0x0123456789ABCDEFL ^ 0x1122334455667788L) >> 32)
+                        ^ (0x0123456789ABCDEFL ^ 0x1122334455667788L)),
+                new UUID(0x0123456789ABCDEFL, 0x1122334455667788L).hashCode());
+
+        // 2. The fix: whatever UUID comes out, its parity matches the owner's. Repeated because the
+        //    id is random; 2000 draws make a chance pass impossible (~2^-2000).
+        java.util.Random rng = new java.util.Random(20260127L);
+        int mismatches = 0;
+        int duplicates = 0;
+        java.util.Set<UUID> ids = new java.util.HashSet<>();
+        for (int i = 0; i < 2000; i++) {
+            UUID owner = new UUID(rng.nextLong(), rng.nextLong());
+            UUID clone = dev.maceroulette.game.clone.PacketCloneRenderer.cloneProfileId(owner);
+            if ((owner.hashCode() & 1) != (clone.hashCode() & 1)) {
+                mismatches++;
+            }
+            if (!ids.add(clone) || clone.equals(owner)) {
+                duplicates++;
+            }
+        }
+        checkEquals("the clone profile id always has its owner's default-skin parity", 0, mismatches);
+        checkEquals("clone profile ids stay unique and different from the owner's", 0, duplicates);
+
+        // 3. The ids must remain usable as profile ids: v4-shaped, RFC variant, and the fix must not
+        //    simply copy the owner's UUID (that would merge the two profiles client-side).
+        UUID owner = UUID.fromString("c9c2f7e4-6e0f-4c8f-9a1e-6a2f0b7d3c11");
+        boolean v4 = true;
+        boolean variant = true;
+        boolean differs = true;
+        for (int i = 0; i < 500; i++) {
+            UUID clone = dev.maceroulette.game.clone.PacketCloneRenderer.cloneProfileId(owner);
+            // version nibble of the most significant half is bits 12..15
+            v4 &= ((clone.getMostSignificantBits() >> 12) & 0xF) == 4;
+            variant &= ((clone.getLeastSignificantBits() >> 62) & 0x3) == 2; // 10xx
+            differs &= !clone.equals(owner);
+        }
+        check("clone profile ids stay valid v4 UUIDs after the parity fix", v4);
+        check("clone profile ids keep the RFC 4122 variant bits", variant);
+        check("a clone never reuses its owner's UUID (the profiles must stay distinct)", differs);
+
+        // 4. The consequence a client sees: for the SAME owner, the real entity and the clone now
+        //    resolve to the same fallback skin. Before the fix this was a coin flip.
+        boolean sameOnEveryDraw = true;
+        for (int i = 0; i < 500; i++) {
+            UUID o = new UUID(rng.nextLong(), rng.nextLong());
+            UUID c = dev.maceroulette.game.clone.PacketCloneRenderer.cloneProfileId(o);
+            sameOnEveryDraw &= defaultSkinFor(o).equals(defaultSkinFor(c));
+        }
+        check("owner and clone always fall back to the SAME default skin", sameOnEveryDraw);
+
+        // 5. Guard against a "fix" that only works for half the owners by pinning both branches:
+        //    owners that hash odd and owners that hash even must both be handled.
+        int oddOwners = 0;
+        int evenOwners = 0;
+        boolean bothOk = true;
+        for (int i = 0; i < 500; i++) {
+            UUID o = new UUID(rng.nextLong(), rng.nextLong());
+            UUID c = dev.maceroulette.game.clone.PacketCloneRenderer.cloneProfileId(o);
+            if ((o.hashCode() & 1) == 1) {
+                oddOwners++;
+                bothOk &= (c.hashCode() & 1) == 1;
+            } else {
+                evenOwners++;
+                bothOk &= (c.hashCode() & 1) == 0;
+            }
+        }
+        check("both owner parities were exercised (" + oddOwners + " odd / " + evenOwners + " even)",
+                oddOwners > 100 && evenOwners > 100);
+        check("the parity fix works for odd and even owners alike", bothOk);
+    }
+
+    /** The vanilla client's default skin for a UUID, as {@code DefaultPlayerSkin} computes it. */
+    private static String defaultSkinFor(UUID uuid) {
+        return (uuid.hashCode() & 1) == 1 ? "alex" : "steve";
     }
 
     // ------------------------------------------------------------------ tiny assert framework

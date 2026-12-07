@@ -19,7 +19,8 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
 
     private static final List<String> PLAYER_SUBCOMMANDS = List.of("help", "join", "leave", "info");
     private static final List<String> ADMIN_SUBCOMMANDS = List.of("start", "forcestart", "stop", "reload",
-            "setcenter", "setlobby", "setup", "buildarena", "resetarena", "buildlobby", "removelobby");
+            "setcenter", "setlobby", "setup", "buildarena", "resetarena", "buildlobby", "removelobby",
+            "skindiag");
 
     private final MaceRoulettePlugin plugin;
 
@@ -50,6 +51,7 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             case "buildlobby" -> buildLobby(sender);
             case "removelobby" -> removeLobby(sender);
             case "info" -> info(sender);
+            case "skindiag" -> skinDiag(sender);
             case "help" -> sendUsage(sender);
             default -> {
                 sender.sendMessage(plugin.messages().prefixed("admin.unknown-subcommand", "arg", sub));
@@ -269,6 +271,28 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
     }
 
     // ------------------------------------------------------------------ info
+
+    /**
+     * Explains, per clone, whether the clients received a real skin or a fallback default - and
+     * which default. This is the command to run when two players "look different on one screen":
+     * a screenshot cannot tell a missing texture from a different one, this can.
+     */
+    private void skinDiag(CommandSender sender) {
+        if (!requireAdmin(sender, "skindiag")) {
+            return;
+        }
+        sender.sendMessage(plugin.messages().component("info.header"));
+        sender.sendMessage(dev.maceroulette.util.Text.of("&eHow a client paints a player:"));
+        sender.sendMessage(dev.maceroulette.util.Text.of(
+                "&7  signed textures on the profile &8-> &7the real skin"));
+        sender.sendMessage(dev.maceroulette.util.Text.of(
+                "&7  no textures at all &8-> &7the client's own default for that UUID"));
+        sender.sendMessage(dev.maceroulette.util.Text.of(
+                "&7  (vanilla picks it by uuid.hashCode() & 1: alex if odd, else steve)"));
+        for (String line : plugin.clones().skinReport()) {
+            sender.sendMessage(dev.maceroulette.util.Text.of("&f" + line));
+        }
+    }
 
     private void info(CommandSender sender) {
         ConfigModel cfg = plugin.config();

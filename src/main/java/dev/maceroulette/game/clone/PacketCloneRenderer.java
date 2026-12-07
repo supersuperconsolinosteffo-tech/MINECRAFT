@@ -533,7 +533,7 @@ public final class PacketCloneRenderer implements CloneRenderer {
         try {
             Object handle = craftHandle(owner);
             Object realProfile = handle == null ? null : Reflect.call(handle, "getGameProfile");
-            UUID profileId = UUID.randomUUID();
+            UUID profileId = cloneProfileId(owner.getUniqueId());
             Object profile = buildProfile(owner, realProfile, profileId);
             if (profile == null) {
                 status = "could not build a game profile";
@@ -723,6 +723,46 @@ public final class PacketCloneRenderer implements CloneRenderer {
      * default skin) there is nothing to copy and the client renders a default Steve/Alex - which is
      * correct, not a bug. The outcome is logged once per clone so this is never a guess.</p>
      */
+    /**
+     * A profile id for the clone that makes the client fall back to the <em>same</em> default skin
+     * as its owner.
+     *
+     * <p>Why this matters. When a client has no {@code textures} property for a player - which is
+     * always the case on an offline-mode server, and is the case for anyone whose skin the server
+     * could not resolve - it does not draw "the default skin": it draws
+     * {@code DefaultPlayerSkin.getDefaultSkin(uuid)}, and vanilla picks between the two defaults by
+     * UUID parity:</p>
+     *
+     * <pre>isSlimSkin(uuid) = (uuid.hashCode() &amp; 1) == 1   // -&gt; alex, else steve</pre>
+     *
+     * <p>That is a <em>client-side</em> decision; the server has no say in it. A clone announced
+     * under {@code UUID.randomUUID()} therefore renders alex-or-steve at random, independent of its
+     * owner - so the real player and their clone show two different skins on every client that has
+     * to fall back. That was the reproduced bug: a premium player rendered as steve while their
+     * clone rendered as alex, on an offline-mode observer's screen.</p>
+     *
+     * <p>The fix keeps the clone's UUID random (it must stay a UUID the player does not have, or the
+     * client would merge the two profiles) but forces its parity to match the owner's. Only the
+     * low bit of the least significant half changes, so the id stays a valid, unique, v4-shaped
+     * UUID.</p>
+     *
+     * <p>Note the limitation this cannot remove: the two defaults are still <em>defaults</em>. If
+     * the observer receives no textures for the owner at all, both entities show the same neutral
+     * skin rather than the owner's real one. Making the clone wear the real skin needs a signed
+     * {@code textures} property, which an offline-mode server can only get from a skin plugin
+     * (SkinsRestorer) or a proxy that forwards textures - never from the owner's own client.</p>
+     */
+    public static UUID cloneProfileId(UUID owner) {
+        UUID candidate = UUID.randomUUID();
+        if ((owner.hashCode() & 1) == (candidate.hashCode() & 1)) {
+            return candidate;
+        }
+        // Flip the lowest bit of the least significant half: hashCode() = (int)(hilo >> 32) ^ (int)hilo,
+        // so toggling the lowest bit of `lsb` toggles exactly the lowest bit of the hash - parity.
+        return new UUID(candidate.getMostSignificantBits(),
+                candidate.getLeastSignificantBits() ^ 1L);
+    }
+
     private Object buildProfile(Player owner, Object realProfile, UUID profileId) {
         try {
             Class<?> profileClass = Class.forName("com.mojang.authlib.GameProfile");
@@ -771,6 +811,16 @@ public final class PacketCloneRenderer implements CloneRenderer {
                     : skin.detail();
             skinSource = skin.hasSkin() ? skin.source() : SkinSource.NONE;
             plugin.getLogger().info("[clones] skin for " + owner.getName() + ": " + skinStatus);
+            // A contradiction worth shouting about: the resolver handed out a signed texture but the
+            // clone's profile ended up without one. The client then paints a default skin for the
+            // clone while the real player (whose profile does carry the texture) paints the real
+            // skin - exactly the "the clone does not match its owner" report.
+            if (!hasTexture && skin.hasSkin()) {
+                plugin.getLogger().warning("[clones] CONTRADICTION: " + owner.getName()
+                        + " has a signed skin (" + skin.property().describe()
+                        + ") but the clone profile ended up without it - clients will show a"
+                        + " default skin for the clone and the real skin for the player.");
+            }
             return profile;
         } catch (Throwable t) {
             plugin.getLogger().log(Level.FINE, "[clones] profile copy failed", t);
@@ -1427,6 +1477,47 @@ public final class PacketCloneRenderer implements CloneRenderer {
     /** Exposed for diagnostics: how many clones this renderer currently owns. */
     public int cloneCount() {
         return clones.size();
+    }
+
+    /**
+     * One line per clone explaining what a client can and cannot paint, for {@code /mr skindiag}.
+     *
+     * <p>This exists because the difference between "the client received the owner's signed
+     * textures and will draw them" and "the client received nothing and made up a default skin"
+     * is invisible in a screenshot - two players showing different default skins look exactly like
+     * a broken texture copy. The line names the effective source, whether a signature was present,
+     * the model, and whether the clone's fallback default matches the owner's.</p>
+     */
+    public List<String> skinReport() {
+        List<String> out = new ArrayList<>();
+        for (Clone clone : clones.values()) {
+            Player owner = plugin.getServer().getPlayer(clone.owner);
+            String textures = currentTexture(clone.gameProfile);
+            String fallback = (clone.profileId.hashCode() & 1) == 1 ? "alex (slim)" : "steve (classic)";
+            String ownerFallback = (clone.owner.hashCode() & 1) == 1 ? "alex (slim)" : "steve (classic)";
+            String state = textures == null
+                    ? "NO textures -> client paints its default " + fallback
+                    : "signed textures (" + textures.length() + " chars) -> client paints the skin";
+            out.add(clone.name + ": " + state
+                    + " | fallback matches owner: "
+                    + (fallback.equals(ownerFallback) ? "yes" : "NO")
+                    + " | source: " + skinSource.label());
+            if (owner != null && textures == null) {
+                out.add("  " + clone.name + ": why no textures -> "
+                        + skins.resolve(owner, liveProfileOf(owner), Reflect.call(owner, "getPlayerProfile"))
+                                .detail());
+            }
+        }
+        if (out.isEmpty()) {
+            out.add("no clones right now - run this during a round");
+        }
+        return out;
+    }
+
+    /** The server-side {@code GameProfile} of a player, or {@code null}. */
+    private Object liveProfileOf(Player player) {
+        Object handle = craftHandle(player);
+        return handle == null ? null : Reflect.call(handle, "getGameProfile");
     }
 
     public EnumSet<?> actions() {
