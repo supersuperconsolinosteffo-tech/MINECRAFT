@@ -338,3 +338,64 @@ MR_LOG=<server>/logs/latest.log node tools/live/fix_counts.js
 | Compatibility | Paper 1.21.1+ / Java 21, no dependencies, no client mods |
 | Changed sources | `core/GameState`, `core/CircleGeometry`, `game/GameManager`, `game/MovementFreeze` (new), `game/CloneManager`, `game/EliminationManager`, `game/clone/PacketCloneRenderer`, `listener/MatchListener`, `config/Messages`, `resources/messages.yml` |
 | Docs | `README.md`, `CHANGELOG.md`, `docs/FINAL_REPORT.md`, `docs/ARCHITECTURE.md`, `docs/TESTING.md` |
+
+---
+
+## 1.2.5 — the clone skins mismatch (premium vs SP client)
+
+**Accounts.** `Ale03kendalfan` = SP/TLauncher (the observer). `Itz_RealAle` = premium (the subject).
+`Ale03kendalfan`'s own player and clone already matched and were never part of the defect.
+
+### 1. Why the two default skins differed on the SP client
+
+Because the clone had no textures and the client picked its fallback from the *clone's own UUID*.
+Vanilla does not have one neutral "default skin"; `DefaultPlayerSkin.getDefaultSkin(uuid)` chooses
+between two, keyed on the UUID:
+
+```java
+private static boolean isSlimSkin(UUID u) { return (u.hashCode() & 1) == 1; }  // alex : steve
+```
+
+Clones were announced under `UUID.randomUUID()` - parity unrelated to the owner - so about half the
+clones landed on the opposite default. Two different default skins for one player, decided
+entirely inside the client.
+
+### 2. Why the premium client looked correct
+
+Two candidate explanations, and I could not separate them from your screenshots alone:
+
+* **textures were delivered** to that viewer, so neither entity ever consulted a default; or
+* the premium client **still had valid skin data cached** for the owner from other servers, and
+  applied it.
+
+Both produce a correct picture. `/mr skindiag` distinguishes them: it reports whether each clone
+profile carries a signed `textures` property *at this moment*, so a run on the premium client will
+say which one it is.
+
+### 3. Server-side, client-side, or the interaction
+
+The interaction, but the *variance* is client-side. Which skin exists is a server-side fact (a signed
+`textures` property on the profile). Which fallback gets painted for a profile without one is a
+client-side decision made from the UUID. The bug lived in the gap: the server handed out a random
+UUID and never considered what a client would do with it.
+
+### 4. Is a reliable fix possible without breaking premium or TLauncher users
+
+Yes, for the part that is actually under server control, and it is now in place. The clone UUID stays
+random, unique and distinct from the owner's - required, or the client merges the two profiles - but
+one bit is flipped so its `hashCode()` parity matches the owner's. Both entities then fall back to
+the same default, deterministically, on every client. Nothing about premium rendering changes: when
+textures are present the fallback is never consulted.
+
+### 5. What is guaranteed, and what is not
+
+Guaranteed and tested: owner and clone agree on the fallback (2000 randomised draws headless, both
+parities live, mutation-verified); clone UUIDs stay unique and valid v4; the profile→entity link is
+intact; a resolved or plugin-supplied texture reaches the clone byte for byte.
+
+Not guaranteed, and outside what the plugin can do alone: that the clone wears the owner's *real*
+skin. That needs a signed `textures` property, which an offline-mode server can only get from a skin
+plugin (SkinsRestorer) or a proxy that forwards textures - never from the owner's own game client.
+With parity alone the two entities show the same neutral default instead of two different ones.
+
+**So: not fixed until you look at it.** The packet-level work is verified; the pixels are not.
