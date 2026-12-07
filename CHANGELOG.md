@@ -2,6 +2,39 @@
 
 All notable changes to Mace Roulette. The plugin targets Paper 1.21.1+ / Java 21.
 
+## 1.2.4 — root-cause pass: clone skins, queue capacity, randomised formation
+
+The three reported issues were reproduced first, then fixed at the cause. No working system was
+rewritten: the clone mirror, the arena, the combat rules and the swap are unchanged.
+
+### Fixed
+
+* **A clone kept a skin the player no longer had.** The skin resolver remembered its answer for
+  thirty seconds. On a match that is longer than half a minute, a skin changed through the skin
+  plugin - or applied a moment after the clone was announced - was ignored for the rest of the
+  round, and the next thing that read the clone saw a skin that no longer existed. The cache is now
+  keyed on the *content* it derived its answer from (both profiles plus the skin plugin's stored
+  value) and lives one second, so a change is picked up on the next tick instead of being frozen
+  out. This is the cause of the intermittent "clone shows the wrong skin" reports.
+* **A clone stopped looking for a skin after six tries.** The old bounded retry gave up roughly two
+  seconds after the clone was created, which is exactly when a skin plugin is often still resolving.
+  The check now continues for the life of the clone, but cheaply: once every two seconds, and nothing
+  is sent unless the fingerprint really changed.
+* **Skin diagnostics told the truth.** The "skin for X stays" line re-runs the lookup, so a clone
+  without textures states *why* ("no signed textures property - the server is offline-mode")
+  instead of a bare "default". Lookup and "stays" lines are only written when the answer changes, so
+  a quiet match no longer fills the log with the same line every two seconds.
+
+### Verified (no change needed)
+
+* **Queue capacity.** Minimum 4, capacity 8, every counter `n/8`, countdown starts at 4 and is not
+  restarted when a player joins during it, the queue rejects a ninth player and the countdown is
+  cancelled and restarted when it drops below four. `fix_rootcause.js` checks all of it, including
+  that no surface still shows `4` as the maximum.
+* **Randomised formation.** Every round shuffles the player-to-slot assignment and draws a new
+  angular offset; clones stay mirrored at `Q = 2C - P`; the formation is complete before the assassin
+  is chosen and movement unlocks only after the mace is granted.
+
 ## 1.2.3 — follow-up: the two issues that survived 1.2.2
 
 Same two reports (clone skin, count UI), re-investigated from the installed state instead of

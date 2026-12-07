@@ -175,10 +175,15 @@ public final class PlayerSkinResolver {
         }
         Result result = read(player, liveProfile, bukkitProfile);
         cache.put(uuid, new Cached(result, now, generation(uuid), fingerprint));
-        plugin.getLogger().info("[clones] skin lookup for " + player.getName() + ": "
-                + result.source().label() + " -> " + (result.hasSkin()
-                        ? "signed textures, " + result.property().describe()
-                        : result.detail()));
+        // The lookup runs every couple of seconds for every clone, so the line is only written when
+        // the answer actually changed - otherwise a quiet match fills the log with the same line.
+        String described = result.source().label() + " -> " + (result.hasSkin()
+                ? "signed textures, " + result.property().describe()
+                : result.detail());
+        if (!described.equals(lastLookupLog.get(uuid))) {
+            lastLookupLog.put(uuid, described);
+            plugin.getLogger().info("[clones] skin lookup for " + player.getName() + ": " + described);
+        }
         return result;
     }
 
@@ -357,6 +362,8 @@ public final class PlayerSkinResolver {
     // ------------------------------------------------------------------ cache control
 
     private final java.util.Map<UUID, Integer> generations = new java.util.HashMap<>();
+    /** Last lookup line per player, so a periodic re-check does not repeat an unchanged result. */
+    private final java.util.Map<UUID, String> lastLookupLog = new java.util.HashMap<>();
 
     private int generation(UUID uuid) {
         return generations.getOrDefault(uuid, 0);

@@ -31,9 +31,20 @@ public final class Probe extends JavaPlugin implements Listener {
                 Class<?> propertyClass = Class.forName("com.mojang.authlib.properties.Property");
                 Object property = propertyClass.getConstructor(String.class, String.class, String.class)
                         .newInstance("textures", args.length > 1 ? args[1] : "dGVzdA==", "probe-signature");
-                // PropertyMap.put(String, Property) *replaces* the value; the generic
-                // Multimap.put(Object, Object) only adds a second entry, which no real Mojang
-                // profile ever has (and which made the clone carry two conflicting textures).
+                // Clear whatever `textures` entries the profile already has first. A real Mojang
+                // profile carries exactly one, but authlib's PropertyMap *appends* on put() instead
+                // of replacing, so calling /addskin twice left the profile with two entries - and
+                // the clone then wore the first (oldest) one while the test compared against the
+                // newest. That looked like a plugin skin bug; it was this harness.
+                try {
+                    Object existing = properties.getClass().getMethod("get", Object.class)
+                            .invoke(properties, "textures");
+                    if (existing instanceof java.util.Collection<?> entries) {
+                        entries.clear();
+                    }
+                } catch (Throwable ignored) {
+                    // older shapes: fall through, the put() below still stores the value
+                }
                 java.lang.reflect.Method put;
                 try {
                     put = properties.getClass().getMethod("put", String.class, propertyClass);

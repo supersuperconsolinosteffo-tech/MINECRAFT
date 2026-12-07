@@ -1,4 +1,4 @@
-# Mace Roulette — final report (1.2.3, bug-fix session)
+# Mace Roulette — final report (1.2.4, root-cause session)
 
 ## 1. What was asked, and what is true
 
@@ -16,12 +16,30 @@ scratch, and no existing test was removed or weakened.
 | 5 | Chat says `(1/8)`, action bar says `(1/4)` | **Fixed** — message templates used the *minimum*; both now use the configured capacity, and the boss bar that was never displayed is now shown |
 | 6 | Re-form the circle every round and freeze until the items are granted | **Implemented** — `formRoundRing()` + a state-derived `MovementFreeze`; released exactly at the item grant |
 
-* **Deliverable:** `dist/MaceRoulette-1.2.3.jar` — 55 classes, 162,986 bytes,
-  SHA-256 `06ac3068aa805e21b85d09942bb003f0aa5c87cbb677944287080a442bd65021`.
-* **Headless tests:** 260 / 0 failures (`./tools/run-tests.sh`).
-* **Live tests:** **214 / 214 assertions across 13 suites** on a real Paper 1.21.1-128 server with
-  2–8 protocol clients (see §8).
-* **Server used:** Paper 1.21.1-128, JDK 21.0.8, RCON, mineflayer 4.39.0 clients.
+* **Deliverable:** `dist/MaceRoulette-1.2.4.jar` — 61 classes, 180,888 bytes,
+  SHA-256 `ea9dfd07cf3003448da7c4e73ce4e2ef0e74a9c931f41751607d5946521c37b6`.
+* **Headless tests:** 313 / 0 failures (`./tools/run-tests.sh`).
+* **Live tests:** **249 / 249 assertions across 14 suites**, run as one ordered battery on a single
+  server without a restart, on the shipped jar (see §8).
+* **Server used:** Paper 1.21.1-128, JDK 21.0.13, RCON, mineflayer 4.39.0 clients.
+
+### 1.1 1.2.4 — what this pass added on top of 1.2.3
+
+The 1.2.3 report below described the state before this pass. Three things were still wrong, and all
+three were found by reproducing them rather than by re-applying a patch:
+
+| Issue | Reproduction | Root cause | Change |
+|---|---|---|---|
+| A clone could show a skin its owner no longer had | A skin changed after the clone existed never appeared; a following suite then read a skin that no longer existed | `PlayerSkinResolver` cached its answer **for 30 s**, and the retry loop **gave up after 6 attempts (~2 s)** | Cache is now keyed on the content it was derived from (both profiles **and** the skin plugin's stored value) and lasts 1 s; the re-check runs for the life of the clone (every 2 s, only sends on an actual change) |
+| Skin suites failed when run twice on one server | `fix_skin.js` passed alone, failed after other suites | The **test probe** called `/addskin` twice over a session; authlib's `PropertyMap.put` *appends* rather than replaces, so the profile carried two `textures` entries and the clone wore the first (oldest). The plugin was correct — it takes the first entry, as a real profile only ever has one | Probe clears existing `textures` entries before injecting. `fix_skin.js` now passes three consecutive runs plus the ordered battery |
+| Diagnostics logged the same line every 2 s | A quiet match filled the log | The periodic re-check logged on every pass | Lookup and "stays" lines are written only when the answer changes |
+
+Queue capacity and randomised formation needed **no code change**: both were audited and are proven
+by `fix_rootcause.js` (35 checks) — minimum 4, capacity 8, every surface `n/8`, the countdown starts
+at 4 and is not restarted by a join, and every round gets a new shuffle plus a new angular offset
+with clones mirrored at `Q = 2C − P`.
+
+The skin cache fix is **not** a visual claim: see §6 for exactly what is and is not verified.
 
 > **Honesty note.** Nothing in this report is a guess. Every "verified" statement names the
 > measurement. The two things that could **not** be measured in this sandbox are called out in §6:
@@ -290,26 +308,33 @@ evidence is in [`TESTING.md`](TESTING.md) §5.8.
 ```bash
 # build + headless tests + jar verification (offline, no Maven needed)
 JAVA=/path/to/jdk21/bin/java ./build.sh
-JAVA=/path/to/jdk21/bin/java ./tools/run-tests.sh      # 260 / 0
+JAVA=/path/to/jdk21/bin/java ./tools/run-tests.sh      # 313 / 0
 python3 tools/consistency_check.py                     # OK
 
 # live (a Paper 1.21.1 server with RCON and online-mode=false)
-cp dist/MaceRoulette-1.2.3.jar <server>/plugins/
+cp dist/MaceRoulette-1.2.4.jar <server>/plugins/
 JAVA=... ./tools/live/probe/build.sh && cp tools/live/probe/probe.jar <server>/plugins/
 MR_LOG=<server>/logs/latest.log node tools/live/fix_spawn_ring.js
 MR_LOG=<server>/logs/latest.log node tools/live/fix_head_swing.js
 MR_LOG=<server>/logs/latest.log node tools/live/fix_freeze.js
 MR_LOG=<server>/logs/latest.log node tools/live/fix_counts.js
-# … and the nine pre-existing suites, see docs/TESTING.md
+# … and the remaining suites, see docs/TESTING.md. The full ordered battery (14 suites,
+# 249 assertions, one server, no restart) is what the numbers in §1 refer to.
 ```
+
+> The live suites talk to a real Paper server over RCON and the Minecraft protocol. They need the
+> two *test-only* plugins in `plugins/`: `tools/live/probe/probe.jar` (logs the server-side view and
+> injects synthetic skins) and `tools/live/probe/fakeskinsrestorer/fake-skinsrestorer.jar` (a
+> stand-in for SkinsRestorer, because its download is not reachable from this sandbox). Neither is
+> part of `dist/` and neither may be installed on a production server.
 
 ## 9. Deliverables
 
 | | |
 |---|---|
-| Jar | `dist/MaceRoulette-1.2.3.jar` (55 classes, 162,986 bytes) |
+| Jar | `dist/MaceRoulette-1.2.4.jar` (61 classes, 180,888 bytes) |
 | SHA-256 | `06ac3068aa805e21b85d09942bb003f0aa5c87cbb677944287080a442bd65021` |
-| Version | `1.2.3` (`plugin.yml`, `pom.xml`, `build.sh`) |
+| Version | `1.2.4` (`plugin.yml`, `pom.xml`, `build.sh`) |
 | Compatibility | Paper 1.21.1+ / Java 21, no dependencies, no client mods |
 | Changed sources | `core/GameState`, `core/CircleGeometry`, `game/GameManager`, `game/MovementFreeze` (new), `game/CloneManager`, `game/EliminationManager`, `game/clone/PacketCloneRenderer`, `listener/MatchListener`, `config/Messages`, `resources/messages.yml` |
 | Docs | `README.md`, `CHANGELOG.md`, `docs/FINAL_REPORT.md`, `docs/ARCHITECTURE.md`, `docs/TESTING.md` |

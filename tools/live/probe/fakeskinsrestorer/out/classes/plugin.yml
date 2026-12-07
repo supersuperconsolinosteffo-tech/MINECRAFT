@@ -1,0 +1,15 @@
+name: SkinsRestorer
+version: 15.12.6-fake
+main: dev.fakesr.FakePlugin
+api-version: '1.21'
+description: Stand-in SkinsRestorer used by the live tests only (never shipped).
+commands:
+  ssskin:
+    description: store a signed skin in the fake skin storage
+    usage: /ssskin <player> <base64> [signature]
+  clearsskin:
+    description: clear the stored skin
+    usage: /clearsskin <player>
+  ssskininfo:
+    description: show whether a skin is stored
+    usage: /ssskininfo <player>

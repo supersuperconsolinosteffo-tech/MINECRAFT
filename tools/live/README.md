@@ -7,6 +7,18 @@ events, chat and the state machine end to end — not mocks.
 
 They are *not* part of the plugin build and are never shipped in the jar.
 
+Two **test-only** plugins live in `probe/` and must be on the test server for the suites to run:
+
+* `probe/probe.jar` — logs the server-side view (interact, swing, damage, the yaw/pitch a client
+  really sent) and provides `/addskin` / `/clearsskin` so a signed `textures` property can be injected
+  into a player's profile without a Mojang session. It clears existing entries before injecting: a
+  second `textures` property on one profile is something no real Mojang profile has, and leaving one
+  behind made the skin suites fail on rerun (see `docs/TESTING.md` §5.8b).
+* `probe/fakeskinsrestorer/fake-skinsrestorer.jar` — a stand-in for SkinsRestorer implementing just
+  the `15` API surface the plugin touches, because the real jar is not downloadable from this
+  sandbox. It provides `/ssskin` and `/clearsskin`. **Never install either on a production server** —
+  the real SkinsRestorer is what production uses, and it is an optional soft dependency.
+
 ## What each suite proves
 
 | Script | Clients | Checks | Covers |
@@ -17,6 +29,7 @@ They are *not* part of the plugin build and are never shipped in the jar.
 | `preserve.js` | 4 | 19 | No collateral regression: `/mr setup`, mirror maths, boss bar, flight `item_display` lifecycle, `/swap`, shrink, restore, lobby return, `/mr fs` |
 | `fix_death.js` | 4 | 7 | Death vectors (ring shrink under your feet, 45-block fall, `/kill`) cannot eliminate; a real smash still can |
 | `fix_blast.js` | 4 | 7 | A mace smash is an explosion: a bystander standing next to the target is not eliminated, not damaged, and exactly one elimination is announced |
+| `fix_rootcause.js` | 4/8 | 35 | **1.2.4.** The three reported issues, end to end: a signed skin stored only in the skin *plugin* reaches the clone byte for byte (value **and** signature), every counter is `n/8` on chat/action bar/boss bar, the countdown starts at 4 and is not restarted by a late join, a ninth player is refused, every round gets a new shuffle + angular offset with the clones mirrored and the ring frozen before the assassin is chosen, and — new in 1.2.4 — a skin changed **after** the clone exists is picked up (this is the assertion that catches the stale-cache bug) |
 | `fix_skin.js` | 4 | 12 | **1.2.3.** Skin on the wire (needs the probe plugin's `/addskin`, see below): two different synthetic signed textures on two players, `custom`/`default` reported per player, clone profile UUID ≠ owner UUID, the injected value copied byte for byte, **exactly one** `textures` property, a decodable blob with the right URL and slim/classic model, the profile announced **before** the clone's `spawn_entity` (which carries the same UUID), and the skin surviving the round transition |
 | `fix_polish.js` | 4 | 27 | **1.2.1.** Clone crouching, read from a *second* client's raw `entity_metadata` packet (`flags=2 pose=5` on sneak, `0/0` on stand, 10/10 rapid toggles, still mirrored, no cross-talk, survives a round change, the rendered clone stays on the mirror while the player walks) plus the swap item end to end (one per living player in slot 8, right-click lands exactly on the mirror spot, item consumed, second click inert, `/swap` refused by the same rule, drop refused, revoked on elimination and at match end) |
 | `fix_swap_lifecycle.js` | 4 | 9 | **1.2.1.** Item lifecycle: one per living player, left-click inert, another hotbar slot inert, mid-round disconnect survived, a rejoining player gets none, a disconnect cannot duplicate it, an out-of-match player cannot swap, nothing survives `/mr stop`, only the join compass remains |

@@ -15,16 +15,47 @@ have to build anything by hand.
 
 Folia is **not** supported: the game relies on the global scheduler (`folia-supported: false`).
 
+### Optional: SkinsRestorer
+
+Clone skins work **without** SkinsRestorer: the plugin reads the signed `textures` property from the
+player's live `GameProfile` (online-mode) or from their `PlayerProfile`. SkinsRestorer is only needed
+for the cases where that is not enough — typically an **offline-mode** server, where Mojang supplies
+no textures at all, and skins come from SkinsRestorer's storage.
+
+* It is declared as `softdepend: [SkinsRestorer]`, never a hard dependency. Mace Roulette starts and
+  plays normally with it absent, disabled, too old, or broken; every failure path falls back to the
+  native profiles.
+* **Install:** drop `SkinsRestorer.jar` (15.x, tested against the 15 API) into `plugins/` and restart.
+  Not reachable from this sandbox, so the live suites use a stand-in (see `tools/live/README.md`);
+  the production path is the real plugin.
+* **Correct API version:** the plugin checks `VersionProvider.isCompatibleWith("15")` and logs
+  `SkinsRestorer integration: active (API 15.x)` when it can use it, otherwise
+  `installed but API … is not compatible with API 15 (native profile fallback)`.
+* **No blocking work on the main thread:** only `PlayerStorage#getSkinOfPlayer(UUID)` is called,
+  which reads a value the plugin has already resolved and stored. `getSkinForPlayer(...)` — the call
+  that may contact Mojang — is deliberately **not** used.
+* **What it reads:** the signed `textures` property, value **and** signature together, so the client
+  accepts it. A value without its signature is rejected (the client would show the default skin).
+* **Priority:** skin plugin API → live `GameProfile` → `PlayerProfile` → default. Because the plugin
+  API wins, a skin set through SkinsRestorer overrides the profile — which is what its users expect.
+
+The startup line tells you exactly what happened:
+
+```text
+[MaceRoulette] [clones] SkinsRestorer integration: active (API 15.12.6) - clone skins come from its player skins.
+[MaceRoulette] Clone skins: source order = skin plugin API (SkinsRestorer) > live GameProfile > player profile | integration: active (API 15.12.6) [hits=…, misses=…, errors=…]
+```
+
 ## 2. Install
 
-1. Copy `dist/MaceRoulette-1.2.3.jar` into `plugins/`.
+1. Copy `dist/MaceRoulette-1.2.4.jar` into `plugins/`.
 2. Start the server. On first start the plugin writes:
    * `plugins/MaceRoulette/config.yml`
    * `plugins/MaceRoulette/messages.yml`
 3. Watch the console. You should see:
 
    ```text
-   [MaceRoulette] Starting Mace Roulette 1.2.3 (Paper 1.21.1+ / Java 21)
+   [MaceRoulette] Starting Mace Roulette 1.2.4 (Paper 1.21.1+ / Java 21)
    [MaceRoulette] Arena center: world 0.5/100.0/0.5 radius 15.0 (min 5.0)
    [MaceRoulette] Lobby: world 0.5/120.0/40.5 [not generated]
    [MaceRoulette] Clones: packets (fake players) [ready (...)]   <- or "mannequin (...)"

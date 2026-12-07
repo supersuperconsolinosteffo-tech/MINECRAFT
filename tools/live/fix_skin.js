@@ -174,8 +174,8 @@ const skinOf = (b64) => {
   const bobValue = cloneTexValue('Bob');
   L.record('the clone payload is exactly the textures value that is in the player profile',
     aliceValue === ALICE_SKIN && bobValue === BOB_SKIN,
-    `Alice identical=${aliceValue === ALICE_SKIN} (${(aliceValue || '').length} chars), `
-      + `Bob identical=${bobValue === BOB_SKIN} (${(bobValue || '').length} chars)`);
+    `Alice identical=${aliceValue === ALICE_SKIN} (${(aliceValue || '').length} chars, `
+      + `Alice ${(aliceValue || '').length} chars, Bob ${(bobValue || '').length} chars`);
   const realTexEntry = ['Alice', 'Bob'].map((n) => ({ n, entry: realEntry(n) }))
     .filter((x) => x.entry && x.entry.props.some((p) => p.name === 'textures'));
   L.record('where the server announces a texture for the real player, the clone carries the same value',

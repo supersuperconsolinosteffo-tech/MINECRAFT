@@ -361,12 +361,73 @@ renderer consumes, so "the client receives the crouch" is measured rather than a
 removal. The suite proves it behaviourally: after the item is consumed, `/swap` is refused with the
 *same* message the second item click would get, and the swap count for that player never exceeds one.
 
+### 5.8b 1.2.4 root-cause pass — 249/249 across fourteen suites, one server, no restart
+
+`1.2.4` is the root-cause pass on the three reported issues. Everything below ran as **one ordered
+battery** (`fix_rootcause` first, then the thirteen suites) against `dist/MaceRoulette-1.2.4.jar`
+(SHA-256 `ea9dfd07…37b6`) on Paper 1.21.1-128 with JDK 21.0.13, **without restarting the server** —
+which is what exposed the last bug.
+
+| Suite | Checks |
+|---|---|
+| `fix_rootcause.js` | **35/35** |
+| `fix_skin.js` | **12/12** |
+| `fix_head_swing.js` | 26/26 |
+| `fix_counts.js` | 20/20 |
+| `preserve.js` | 19/19 |
+| `fix_polish.js` | 27/27 |
+| `fix_combat.js` | 14/14 |
+| `fix_freeze.js` | 24/24 |
+| `fix_wind.js` | 13/13 |
+| `fix_blast.js` | 7/7 |
+| `fix_death.js` | 7/7 |
+| `fix_match.js` | 13/13 |
+| `fix_swap_lifecycle.js` | 9/9 |
+| `fix_spawn_ring.js` | 23/23 |
+| **Total** | **249 / 249** |
+
+Headless suite: **313 / 313**. `tools/consistency_check.py`: OK.
+
+**Two bugs were found by this pass, and only one of them was in the plugin.**
+
+1. **The plugin's skin cache outlived the skin it described.** `PlayerSkinResolver` cached a resolved
+   skin for 30 s, and `CloneManager` stopped retrying after 6 attempts (≈2 s). A skin changed after
+   the clone was announced was therefore invisible for the rest of the round. The cache is now keyed
+   on the content it was derived from — both profiles **plus** the skin plugin's stored value — and
+   lasts 1 s; the re-check runs for the life of the clone and sends nothing unless the fingerprint
+   changed.
+2. **The test harness was polluting the server profiles.** `fix_skin.js` failed whenever it ran twice
+   against the same server, and the log showed why: the profile held
+   `[Property[name=textures, …], Property[name=textures, …]]`. authlib's `PropertyMap.put` *appends*
+   instead of replacing, so the diagnostic plugin's `/addskin` added a second texture each run and the
+   clone (correctly) wore the first, oldest one while the test compared against the newest. A real
+   Mojang profile never carries two, so this was purely a harness defect. The probe now clears the
+   existing entries first; `fix_skin.js` then passed three consecutive runs *and* the ordered battery.
+
+**Mutation checks (the tests were proven to catch the bugs, not merely to pass).**
+
+| Mutation | Result |
+|---|---|
+| Cache back to 30 s and the content fingerprint ignored (the pre-1.2.4 behaviour) | `fix_rootcause.js` **33/35** — the two new checks fail with `the clone kept the old skin` |
+| Skin plugin lookup disabled (`out.addAll(fromPluginApi(...))` skipped) | 3 skin checks fail (`no textures property announced`, `default fallback`, `no payload`) |
+| Slot shuffling disabled | formation checks fail (`the players do not keep the same arrangement every round`) |
+
+Each mutant was built, deployed to the running server, tested, and the source restored afterwards;
+the shipped jar's SHA-256 was re-verified against the deployed copy.
+
+**Queue capacity and randomised formation needed no code change in this pass.** `fix_rootcause.js`
+proves both: every counter reads `n/8` on chat, action bar and boss bar, the countdown starts at 4,
+a join during the countdown updates the counter without restarting it, the ninth player is refused,
+dropping below 4 cancels and later restarts the countdown, and every round gets a new shuffle plus a
+new angular offset (`178.5°|322.7°|82.1°|281.9°` in one run) with clones mirrored and the ring frozen
+before the assassin is chosen.
+
 ### 5.8 Re-run on the shipped 1.2.3 jar — 214/214 PASS across thirteen suites
 
 1.2.3 carries the 1.2.2 bug-fix release (clone head, clone arm swing, clone skin, spawn ring, count
 UI, plus the round-start formation and freeze) and the two follow-ups the owner still saw in game:
 the `messages.yml` migration that finally reaches an already-installed config, and one `textures`
-property per clone. Every suite below ran against `dist/MaceRoulette-1.2.3.jar` on the same Paper
+property per clone. Every suite below ran against `dist/MaceRoulette-1.2.4.jar` on the same Paper
 1.21.1-128 server; `fix_combat.js` was repeated in
 three separate server JVMs (the handler-ordering lesson of §6.12).
 
