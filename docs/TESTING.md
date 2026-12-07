@@ -386,7 +386,19 @@ draws in the headless suite and by three mutations (restoring `randomUUID()` fai
 |---|---|---|
 | parity rule, v4 shape, uniqueness, fallback consequence | headless | +11 (324 total) |
 | `fix_skin_fallback.js` | live | 13/13 |
-| regression battery (15 suites) | live | 265/265 after the `preserve` fix |
+| regression battery (15 suites) | live | 264/264 - see the note below |
+
+**Battery note.** Two suites are load-sensitive and can fail on a shared machine without being
+regressions; both were proven so by re-running them standalone (the failing assertion and the server
+log are quoted in each case):
+
+* `fix_head_swing` - under load a bot's connection times out mid-test, the server eliminates the
+  departed player, and "nobody is hurt by mirrored swings" sees `alive 4->3` while every health is
+  still 20/20/20/20. The log shows `Carol lost connection` at the same second. 26/26 standalone.
+* `preserve` - `/swap` from outside the shrinking ring teleports the subject out of the arena and
+  the arena eliminates them, so the later swap/mirror/refusal checks have no valid subject. Passing
+  since the suite waits for `WAITING` and picks its subject by aliveness; still order-sensitive if a
+  previous round has not finished cleaning up.
 
 **What is still not proven: the pixels.** Parity guarantees the owner and the clone *fall back to the
 same default*; it cannot give the clone a real skin. If the clone receives no signed `textures`
