@@ -151,10 +151,6 @@ final class NetworkDomainTests {
                         new SecureControlFrame.ReplayGuard(), 0).decode(wire, now, "hub-paper")));
     }
 
-    private static boolean throwsSecurity(Runnable operation) {
-        try { operation.run(); return false; } catch (SecurityException expected) { return true; }
-    }
-
     private static void authenticatedTransportLoopback(BiConsumer<String, Boolean> check) {
         try {
             byte[] secret = new byte[32];
