@@ -1,6 +1,5 @@
 package dev.maceroulette.game;
 
-import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.CircleGeometry;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.Vec2;
@@ -31,7 +30,7 @@ import org.bukkit.scheduler.BukkitTask;
  */
 public final class CloneManager {
 
-    private final MaceRoulettePlugin plugin;
+    private final MatchRuntime plugin;
     private final Set<UUID> tracked = new LinkedHashSet<>();
     private final Map<UUID, ArmorStand> hitboxes = new HashMap<>();
     private final Map<UUID, Location> mirrors = new HashMap<>();
@@ -40,25 +39,25 @@ public final class CloneManager {
     private BukkitTask task;
     private String rendererStatus = "not started";
 
-    public CloneManager(MaceRoulettePlugin plugin) {
+    public CloneManager(MatchRuntime plugin) {
         this.plugin = plugin;
-        this.hitboxKey = new NamespacedKey(plugin, "clone_hitbox");
+        this.hitboxKey = new NamespacedKey(plugin.plugin(), "clone_hitbox");
     }
 
     public void prepare() {
         ConfigModel cfg = plugin.config();
         if (!cfg.clonesEnabled) {
-            renderer = new MannequinCloneRenderer(plugin);
+            renderer = new MannequinCloneRenderer(plugin.plugin());
             rendererStatus = "disabled by configuration";
             return;
         }
         String mode = cfg.cloneRenderer;
         if (mode.equals("mannequin")) {
-            renderer = new MannequinCloneRenderer(plugin);
+            renderer = new MannequinCloneRenderer(plugin.plugin());
             rendererStatus = "mannequin (forced by config)";
             return;
         }
-        PacketCloneRenderer packetRenderer = new PacketCloneRenderer(plugin,
+        PacketCloneRenderer packetRenderer = new PacketCloneRenderer(plugin.plugin(),
                 () -> plugin.game() == null ? java.util.List.of() : plugin.game().audiencePlayers());
         if (packetRenderer.initialise()) {
             renderer = packetRenderer;
@@ -72,7 +71,7 @@ public final class CloneManager {
             plugin.getLogger().warning("[clones] clones.renderer is 'packets' but the server classes "
                     + "are not compatible; using mannequin clones instead.");
         }
-        renderer = new MannequinCloneRenderer(plugin);
+        renderer = new MannequinCloneRenderer(plugin.plugin());
         rendererStatus = "mannequin (packet fallback)";
     }
 
@@ -126,7 +125,7 @@ public final class CloneManager {
         stopTicking();
         ConfigModel cfg = plugin.config();
         int interval = Math.max(1, cfg.cloneUpdateIntervalTicks);
-        task = plugin.getServer().getScheduler().runTaskTimer(plugin, this::tick, 1L, interval);
+        task = plugin.getServer().getScheduler().runTaskTimer(plugin.plugin(), this::tick, 1L, interval);
     }
 
     public void stopTicking() {

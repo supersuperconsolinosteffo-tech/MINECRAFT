@@ -1,6 +1,5 @@
 package dev.maceroulette.game;
 
-import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.config.Messages;
 import java.util.List;
 import org.bukkit.Material;
@@ -29,14 +28,14 @@ public final class ItemFactory {
      */
     public static final int SWAP_SLOT = 8;
 
-    private final MaceRoulettePlugin plugin;
+    private final MatchRuntime plugin;
     private final NamespacedKey gameItemKey;
     private final NamespacedKey kindKey;
 
-    public ItemFactory(MaceRoulettePlugin plugin) {
+    public ItemFactory(MatchRuntime plugin) {
         this.plugin = plugin;
-        this.gameItemKey = new NamespacedKey(plugin, "game_item");
-        this.kindKey = new NamespacedKey(plugin, "game_kind");
+        this.gameItemKey = new NamespacedKey(plugin.plugin(), "game_item");
+        this.kindKey = new NamespacedKey(plugin.plugin(), "game_kind");
     }
 
     public ItemStack mace() {

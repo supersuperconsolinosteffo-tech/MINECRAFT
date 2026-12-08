@@ -1,6 +1,5 @@
 package dev.maceroulette.game;
 
-import dev.maceroulette.MaceRoulettePlugin;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -36,7 +35,7 @@ public final class MovementFreeze implements Listener {
     /** How far a player may be moved in one step before it is treated as a server teleport. */
     private static final double TELEPORT_DISTANCE = 1.5;
 
-    private final MaceRoulettePlugin plugin;
+    private final MatchRuntime plugin;
     /** Walk/fly speed the player had before the lock, restored on release. */
     private final Map<UUID, Float> savedWalkSpeed = new HashMap<>();
     private final Map<UUID, Float> savedFlySpeed = new HashMap<>();
@@ -46,7 +45,7 @@ public final class MovementFreeze implements Listener {
     private final Map<UUID, Location> expectedTeleports = new HashMap<>();
     private final Set<UUID> frozen = new HashSet<>();
 
-    public MovementFreeze(MaceRoulettePlugin plugin) {
+    public MovementFreeze(MatchRuntime plugin) {
         this.plugin = plugin;
     }
 

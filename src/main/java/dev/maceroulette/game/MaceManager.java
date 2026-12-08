@@ -1,6 +1,5 @@
 package dev.maceroulette.game;
 
-import dev.maceroulette.MaceRoulettePlugin;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -25,13 +24,13 @@ import org.bukkit.util.Vector;
  */
 public final class MaceManager {
 
-    private final MaceRoulettePlugin plugin;
+    private final MatchRuntime plugin;
     private final Set<UUID> displayEntities = new HashSet<>();
     private final Map<String, BukkitTask> tasks = new HashMap<>();
     private ItemDisplay centerDisplay;
     private BukkitTask animationTask;
 
-    public MaceManager(MaceRoulettePlugin plugin) {
+    public MaceManager(MatchRuntime plugin) {
         this.plugin = plugin;
     }
 
@@ -62,7 +61,7 @@ public final class MaceManager {
 
     private void startIdleRotation() {
         cancelTask("idle");
-        BukkitTask task = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> {
+        BukkitTask task = plugin.getServer().getScheduler().runTaskTimer(plugin.plugin(), () -> {
             if (centerDisplay == null || !centerDisplay.isValid()) {
                 return;
             }
@@ -110,7 +109,7 @@ public final class MaceManager {
         displayEntities.add(display.getUniqueId());
         final int totalTicks = Math.max(2, (int) Math.round(seconds * 20.0));
 
-        animationTask = plugin.getServer().getScheduler().runTaskTimer(plugin, new Runnable() {
+        animationTask = plugin.getServer().getScheduler().runTaskTimer(plugin.plugin(), new Runnable() {
             private int tick;
 
             @Override

@@ -12,6 +12,7 @@ import dev.maceroulette.game.GameManager;
 import dev.maceroulette.game.ItemFactory;
 import dev.maceroulette.game.LobbyManager;
 import dev.maceroulette.game.MaceManager;
+import dev.maceroulette.game.MatchRuntime;
 import dev.maceroulette.game.MovementFreeze;
 import dev.maceroulette.game.PlayerStateManager;
 import dev.maceroulette.game.SwapManager;
@@ -21,75 +22,37 @@ import dev.maceroulette.ui.UIManager;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
 
-/**
- * Mace Roulette - a mirrored-clone mace elimination minigame.
- *
- * <p>Target: Paper 1.21.1+ / Java 21 (verified live on Paper 1.21.1-128). No client mods, no
- * required dependencies.</p>
- */
+/** Mace Roulette Paper plugin host. Runtime state is owned by {@link MatchRuntime}. */
 public final class MaceRoulettePlugin extends JavaPlugin {
-
     private ConfigManager configManager;
     private Messages messages;
-    private UIManager ui;
-    private PlayerStateManager playerStates;
-    private ItemFactory items;
-    private ArenaManager arena;
-    private LobbyManager lobby;
-    private CloneManager clones;
-    private MaceManager maceManager;
-    private MovementFreeze freeze;
-    private SwapManager swaps;
-    private EliminationManager eliminations;
-    private GameManager game;
+    private MatchRuntime standalone;
 
     @Override
     public void onEnable() {
         getLogger().info("Starting Mace Roulette " + getPluginMeta().getVersion()
-                + " (Paper 1.21.1+ / Java 21)");
-
+                + " (Paper 1.21.4 API / Java 21 toolchain)");
         saveDefaultConfig();
         messages = new Messages(this);
         messages.load();
-
         configManager = new ConfigManager(this);
         ConfigModel config = configManager.load();
-        ui = new UIManager(this, messages, config);
-
-        playerStates = new PlayerStateManager();
-        items = new ItemFactory(this);
-        arena = new ArenaManager(this);
-        lobby = new LobbyManager(this);
-        if (!arena.prepare() || !lobby.prepare()) {
-            getLogger().severe("Recovery preflight failed. Disabling the plugin without changing journaled worlds.");
+        try {
+            // The standalone runtime preserves the established single-server installation. Network
+            // roles will create additional MatchRuntime instances through the backend registry.
+            standalone = new MatchRuntime(this, "standalone", 1, config, getDataFolder());
+        } catch (RuntimeException recoveryFailure) {
+            getLogger().severe("Could not safely initialize Mace Roulette: " + recoveryFailure.getMessage());
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
 
-        clones = new CloneManager(this);
-        clones.prepare();
-
-        maceManager = new MaceManager(this);
-        freeze = new MovementFreeze(this);
-        swaps = new SwapManager(this);
-        eliminations = new EliminationManager(this);
-        game = new GameManager(this);
-        ui.setAudienceSupplier(() -> game == null ? java.util.List.of() : game.audiencePlayers());
-
         getServer().getPluginManager().registerEvents(new MatchListener(this), this);
-        getServer().getPluginManager().registerEvents(freeze, this);
+        getServer().getPluginManager().registerEvents(standalone.freeze(), this);
         getServer().getPluginManager().registerEvents(new ConnectionListener(this), this);
-
         registerCommand("maceroulette", new MaceRouletteCommand(this));
         registerCommand("swap", new SwapCommand(this));
-
-        // 10 ticks: void checks, boss bar and action bar refresh (cheap, no per-tick scans) plus the
-        // sweep that guarantees nobody stays frozen after an unexpected transition.
-        getServer().getScheduler().runTaskTimer(this, () -> {
-            game.tick();
-            freeze.verify();
-        }, 10L, 10L);
-
+        getServer().getScheduler().runTaskTimer(this, standalone::tick, 10L, 10L);
         logStartupSummary();
     }
 
@@ -100,9 +63,7 @@ public final class MaceRoulettePlugin extends JavaPlugin {
             return;
         }
         command.setExecutor((org.bukkit.command.CommandExecutor) executor);
-        if (executor instanceof org.bukkit.command.TabCompleter completer) {
-            command.setTabCompleter(completer);
-        }
+        if (executor instanceof org.bukkit.command.TabCompleter completer) command.setTabCompleter(completer);
     }
 
     private void logStartupSummary() {
@@ -111,98 +72,46 @@ public final class MaceRoulettePlugin extends JavaPlugin {
                 + config.centerY + "/" + config.centerZ + " radius " + config.startingRadius
                 + " (min " + config.minRadius + ")");
         getLogger().info("Lobby: " + config.lobbyWorld + " " + config.lobbyX + "/" + config.lobbyY
-                + "/" + config.lobbyZ + (lobby.isBuilt() ? " [generated]" : " [not generated]"));
-        getLogger().info("Clones: " + clones.rendererStatus());
-        // State up front where clone skins come from, before the first match, so a default skin in
-        // game is never a mystery: offline mode and a missing skin plugin are both reported here.
-        getLogger().info("Clone skins: source order = "
-                + "skin plugin API (SkinsRestorer) > live GameProfile > player profile"
-                + " | integration: " + clones.skinStatus());
+                + "/" + config.lobbyZ + (lobby().isBuilt() ? " [generated]" : " [not generated]"));
+        getLogger().info("Clones: " + clones().rendererStatus());
+        getLogger().info("Clone skins: source order = skin plugin API (SkinsRestorer) > live GameProfile"
+                + " > player profile | integration: " + clones().skinStatus());
         getLogger().info("Players: " + config.minPlayers + "-" + config.maxPlayers
                 + ", swaps " + (config.swapEnabled ? "enabled" : "disabled"));
     }
 
-    /** Reloads config.yml + messages.yml and reapplies everything that is safe to change live. */
+    /** Reloads only while the runtime is idle; world/resource fields remain fail-closed. */
     public void reloadEverything() {
         messages.load();
-        ConfigModel config = configManager.load();
-        ui.applyConfig(config);
-        if (!game.isRunning()) {
-            // Replacing the renderer mid-match would orphan live clone entities.
-            clones.prepare();
+        ConfigModel next = configManager.load();
+        if (standalone != null && standalone.game().isInMatch()) {
+            getLogger().warning("Reload deferred: a match is active; no runtime state was replaced.");
+            return;
         }
+        if (standalone != null) standalone.applyConfig(next);
         logStartupSummary();
     }
 
     @Override
     public void onDisable() {
-        if (game != null) {
-            game.shutdown();
-        }
-        if (clones != null) {
-            clones.clearImmediately();
-        }
-        if (maceManager != null) {
-            maceManager.cleanup();
-        }
-        getLogger().info("Mace Roulette disabled - world and players restored.");
+        if (standalone != null) standalone.shutdown();
+        getLogger().info("Mace Roulette disabled; verified cleanup was requested for owned resources.");
     }
 
-    // ------------------------------------------------------------------ accessors
-
-    public ConfigModel config() {
-        return configManager.model();
-    }
-
-    public ConfigManager configManager() {
-        return configManager;
-    }
-
-    public Messages messages() {
-        return messages;
-    }
-
-    public UIManager ui() {
-        return ui;
-    }
-
-    public PlayerStateManager playerStates() {
-        return playerStates;
-    }
-
-    public ItemFactory items() {
-        return items;
-    }
-
-    public ArenaManager arena() {
-        return arena;
-    }
-
-    public LobbyManager lobby() {
-        return lobby;
-    }
-
-    public CloneManager clones() {
-        return clones;
-    }
-
-    public MaceManager maceManager() {
-        return maceManager;
-    }
-
-    public MovementFreeze freeze() {
-        return freeze;
-    }
-
-    public SwapManager swaps() {
-        return swaps;
-    }
-
-    public EliminationManager eliminations() {
-        return eliminations;
-    }
-
-    public GameManager game() {
-        return game;
-    }
+    // Compatibility accessors for existing commands/listeners. New network code uses its own runtime.
+    public ConfigModel config() { return standalone != null ? standalone.config() : configManager.model(); }
+    public ConfigManager configManager() { return configManager; }
+    public Messages messages() { return messages; }
+    public UIManager ui() { return standalone.ui(); }
+    public PlayerStateManager playerStates() { return standalone.playerStates(); }
+    public ItemFactory items() { return standalone.items(); }
+    public ArenaManager arena() { return standalone.arena(); }
+    public LobbyManager lobby() { return standalone.lobby(); }
+    public CloneManager clones() { return standalone.clones(); }
+    public MaceManager maceManager() { return standalone.maceManager(); }
+    public MovementFreeze freeze() { return standalone.freeze(); }
+    public SwapManager swaps() { return standalone.swaps(); }
+    public EliminationManager eliminations() { return standalone.eliminations(); }
+    public GameManager game() { return standalone.game(); }
+    public MatchRuntime standaloneRuntime() { return standalone; }
 }

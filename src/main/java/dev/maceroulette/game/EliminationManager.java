@@ -1,6 +1,5 @@
 package dev.maceroulette.game;
 
-import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.MatchSession;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,10 +19,10 @@ import org.bukkit.potion.PotionEffectType;
  */
 public final class EliminationManager {
 
-    private final MaceRoulettePlugin plugin;
+    private final MatchRuntime plugin;
     private final List<UUID> eliminatedThisMatch = new ArrayList<>();
 
-    public EliminationManager(MaceRoulettePlugin plugin) {
+    public EliminationManager(MatchRuntime plugin) {
         this.plugin = plugin;
     }
 
@@ -97,7 +96,7 @@ public final class EliminationManager {
         plugin.getLogger().warning("[game] " + player.getName()
                 + " died during a match - reviving instead of eliminating"
                 + " (only a verified mace smash eliminates a player).");
-        plugin.getServer().getScheduler().runTask(plugin, () -> revive(player));
+        plugin.getServer().getScheduler().runTask(plugin.plugin(), () -> revive(player));
     }
 
     /** Puts a living participant back into the arena after an unexpected death. */

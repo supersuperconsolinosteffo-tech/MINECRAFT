@@ -1,6 +1,5 @@
 package dev.maceroulette.game;
 
-import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.MatchSession;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -13,9 +12,9 @@ import org.bukkit.entity.Player;
  */
 public final class SwapManager {
 
-    private final MaceRoulettePlugin plugin;
+    private final MatchRuntime plugin;
 
-    public SwapManager(MaceRoulettePlugin plugin) {
+    public SwapManager(MatchRuntime plugin) {
         this.plugin = plugin;
     }
 

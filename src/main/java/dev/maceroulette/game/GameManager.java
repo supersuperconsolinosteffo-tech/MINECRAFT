@@ -1,6 +1,5 @@
 package dev.maceroulette.game;
 
-import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.CircleGeometry;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.GameState;
@@ -36,7 +35,7 @@ import org.bukkit.util.Vector;
  */
 public final class GameManager {
 
-    private final MaceRoulettePlugin plugin;
+    private final MatchRuntime plugin;
     private final StateMachine state;
     private final Set<UUID> queue = new LinkedHashSet<>();
     private final Set<BukkitTask> tasks = new LinkedHashSet<>();
@@ -58,7 +57,7 @@ public final class GameManager {
     private boolean roundFinalised = true;
     private boolean cleaningUp;
 
-    public GameManager(MaceRoulettePlugin plugin) {
+    public GameManager(MatchRuntime plugin) {
         this.plugin = plugin;
         this.state = new StateMachine(message -> plugin.getLogger().warning("[state] " + message));
     }
@@ -226,7 +225,7 @@ public final class GameManager {
                 "seconds", String.valueOf(countdownRemaining),
                 "current", String.valueOf(queue.size()));
         updateBossBar();
-        countdownTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+        countdownTask = Bukkit.getScheduler().runTaskTimer(plugin.plugin(), () -> {
             if (!state.is(GameState.COUNTDOWN)) {
                 return;
             }
@@ -1116,7 +1115,7 @@ public final class GameManager {
 
     /** Schedules a task that is automatically cancelled on match cleanup. */
     private BukkitTask later(long delayTicks, Runnable action) {
-        BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+        BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin.plugin(), () -> {
             tasks.removeIf(BukkitTask::isCancelled);
             action.run();
         }, Math.max(1L, delayTicks));

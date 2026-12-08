@@ -1,6 +1,5 @@
 package dev.maceroulette.game;
 
-import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.ArenaPlan;
 import dev.maceroulette.core.BlockPos;
 import dev.maceroulette.core.BlockRole;
@@ -28,14 +27,14 @@ import org.bukkit.block.data.BlockData;
  */
 public final class ArenaManager {
 
-    private final MaceRoulettePlugin plugin;
+    private final MatchRuntime plugin;
     private final Map<BlockRole, BlockData> roleData = new EnumMap<>(BlockRole.class);
     private BlockJournal journal;
     private boolean built;
     private double currentRadius;
     private boolean recoveryReady;
 
-    public ArenaManager(MaceRoulettePlugin plugin) {
+    public ArenaManager(MatchRuntime plugin) {
         this.plugin = plugin;
     }
 

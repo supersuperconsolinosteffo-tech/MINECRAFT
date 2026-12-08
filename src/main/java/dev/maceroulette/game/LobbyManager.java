@@ -1,6 +1,5 @@
 package dev.maceroulette.game;
 
-import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.CircleGeometry;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.Vec2;
@@ -27,12 +26,12 @@ public final class LobbyManager {
 
     private static final int LOBBY_RADIUS = 11;
 
-    private final MaceRoulettePlugin plugin;
+    private final MatchRuntime plugin;
     private final Logger logger;
     private BlockJournal journal;
     private boolean built;
 
-    public LobbyManager(MaceRoulettePlugin plugin) {
+    public LobbyManager(MatchRuntime plugin) {
         this.plugin = plugin;
         this.logger = plugin.getLogger();
     }
