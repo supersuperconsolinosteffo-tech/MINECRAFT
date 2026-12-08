@@ -31,7 +31,6 @@ public final class PacketCloneRenderer implements CloneRenderer {
     private final JavaPlugin plugin;
     private final Map<UUID, Clone> clones = new HashMap<>();
     private final AtomicBoolean active = new AtomicBoolean(false);
-    private int nextEntityId = 2_000_000;
     private String status = "not initialised";
     private String skinStatus = "unknown";
     private SkinSource skinSource = SkinSource.NONE;
@@ -690,11 +689,16 @@ public final class PacketCloneRenderer implements CloneRenderer {
                 status = "could not build a game profile";
                 return;
             }
-            Clone clone = new Clone(owner.getUniqueId(), profileId, owner.getName(),
-                    nextEntityId++, profile);
-            announceProfile(owner, clone);
-            clones.put(owner.getUniqueId(), clone);
-            active.set(true);
+            int entityId = FakeEntityIdAllocator.allocate();
+            Clone clone = new Clone(owner.getUniqueId(), profileId, owner.getName(), entityId, profile);
+            try {
+                announceProfile(owner, clone);
+                clones.put(owner.getUniqueId(), clone);
+                active.set(true);
+            } catch (RuntimeException | Error failure) {
+                FakeEntityIdAllocator.retire(entityId);
+                throw failure;
+            }
             // The clone is positioned by the first update() call (the mirrored location),
             // never at the owner's own position.
         } catch (Throwable t) {
@@ -1524,6 +1528,8 @@ public final class PacketCloneRenderer implements CloneRenderer {
             }
         } catch (Throwable t) {
             plugin.getLogger().log(Level.FINE, "[clones] remove failed", t);
+        } finally {
+            FakeEntityIdAllocator.retire(clone.entityId);
         }
     }
 
@@ -1543,6 +1549,8 @@ public final class PacketCloneRenderer implements CloneRenderer {
                 }
             } catch (Throwable t) {
                 plugin.getLogger().log(Level.FINE, "[clones] bulk remove failed", t);
+            } finally {
+                FakeEntityIdAllocator.retire(clone.entityId);
             }
         }
         clones.clear();

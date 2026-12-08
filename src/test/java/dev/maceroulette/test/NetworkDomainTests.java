@@ -14,6 +14,7 @@ import dev.maceroulette.network.domain.PlayerId;
 import dev.maceroulette.network.domain.ReservationToken;
 import dev.maceroulette.network.control.SecureControlFrame;
 import dev.maceroulette.network.domain.DurableMatchIdStore;
+import dev.maceroulette.game.clone.FakeEntityIdAllocator;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -49,6 +50,7 @@ final class NetworkDomainTests {
         concurrentAllocationIsAtomic(check);
         authenticatedControlFrames(check);
         durableMatchIds(check);
+        fakeEntityIdAllocation(check);
     }
 
     private static void authenticatedControlFrames(BiConsumer<String, Boolean> check) {
@@ -129,6 +131,22 @@ final class NetworkDomainTests {
                 }
             }
         }
+    }
+
+    private static void fakeEntityIdAllocation(BiConsumer<String, Boolean> check) {
+        Set<Integer> ids = new java.util.HashSet<>();
+        int first = FakeEntityIdAllocator.allocate();
+        int second = FakeEntityIdAllocator.allocate();
+        ids.add(first);
+        ids.add(second);
+        FakeEntityIdAllocator.retire(first);
+        int third = FakeEntityIdAllocator.allocate();
+        check.accept("backend-wide fake entity IDs are distinct and retired IDs are not reused",
+                third != first && third != second && ids.add(third));
+        FakeEntityIdAllocator.retire(second);
+        FakeEntityIdAllocator.retire(third);
+        check.accept("fake entity ID allocator reports no leaked live IDs after retirement",
+                FakeEntityIdAllocator.liveCount() == 0);
     }
 
     private static void identityAndLifecycle(BiConsumer<String, Boolean> check) {
