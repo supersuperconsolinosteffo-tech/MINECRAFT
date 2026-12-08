@@ -116,19 +116,19 @@ public final class LobbyManager {
         return built;
     }
 
-    public void teleport(Player player) {
+    public boolean teleport(Player player) {
         Location location = lobbyLocation();
         if (location == null || location.getWorld() == null) {
             plugin.ui().send(player, "error.no-world", "world", config().lobbyWorld);
-            return;
+            return false;
         }
         if (!isUsable()) {
             // Never drop a player into a lobby that is not actually there.
             plugin.getLogger().warning("[lobby] Lobby is not generated - keeping the player's own "
                     + "position instead of teleporting into empty air.");
-            return;
+            return false;
         }
-        player.teleport(location);
+        return player.teleport(location);
     }
 
     /** Generates the lobby plaza. Safe to call repeatedly (idempotent per position). */

@@ -134,14 +134,14 @@ public final class GameManager {
 
     // ------------------------------------------------------------------ queue
 
-    public void join(Player player) {
+    public boolean join(Player player) {
         if (!plugin.arena().recoveryReady()) {
             plugin.ui().send(player, "error.no-world", "world", plugin.config().arenaWorld);
-            return;
+            return false;
         }
         if (!player.hasPermission("maceroulette.play")) {
             plugin.ui().send(player, "admin.no-permission");
-            return;
+            return false;
         }
         if (session != null && session.isParticipant(player.getUniqueId())) {
             if (session.isEliminated(player.getUniqueId())) {
@@ -149,27 +149,25 @@ public final class GameManager {
             } else {
                 plugin.ui().send(player, "join.already");
             }
-            return;
+            return false;
         }
         if (session != null) {
             plugin.ui().send(player, "join.running");
-            return;
+            return false;
         }
         if (queue.contains(player.getUniqueId())) {
             plugin.ui().send(player, "join.already");
-            return;
+            return false;
         }
         if (queue.size() >= plugin.config().maxPlayers) {
             plugin.ui().send(player, "join.full");
-            return;
+            return false;
+        }
+        if (!plugin.lobby().isInLobby(player.getLocation()) && !plugin.lobby().teleport(player)) {
+            return false;
         }
         queue.add(player.getUniqueId());
-        if (player.getGameMode() == GameMode.SPECTATOR) {
-            player.setGameMode(GameMode.ADVENTURE);
-        }
-        if (!plugin.lobby().isInLobby(player.getLocation())) {
-            plugin.lobby().teleport(player);
-        }
+        if (player.getGameMode() == GameMode.SPECTATOR) player.setGameMode(GameMode.ADVENTURE);
         plugin.ui().send(player, "join.success",
                 "current", String.valueOf(queue.size()),
                 "max", String.valueOf(plugin.config().maxPlayers));
@@ -184,6 +182,7 @@ public final class GameManager {
         refreshQueueDisplay();
         plugin.ui().sound(player, Sound.BLOCK_NOTE_BLOCK_PLING, 0.8f, 1.4f);
         tryStartCountdown();
+        return true;
     }
 
     public void leave(Player player) {

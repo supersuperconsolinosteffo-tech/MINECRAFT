@@ -14,7 +14,8 @@ public record AllocationResult(Status status, Optional<MatchId> matchId,
         PLAYER_ALREADY_RESERVED,
         PLAYER_ALREADY_ATTACHED,
         INVALID_SOURCE,
-        CREATION_EXHAUSTED
+        CREATION_EXHAUSTED,
+        INSTANCE_LIMIT_REACHED
     }
 
     public AllocationResult {

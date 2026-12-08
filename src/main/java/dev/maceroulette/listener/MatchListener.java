@@ -1,6 +1,6 @@
 package dev.maceroulette.listener;
 
-import dev.maceroulette.MaceRoulettePlugin;
+import dev.maceroulette.game.MatchRuntime;
 import dev.maceroulette.game.GameManager;
 import org.bukkit.Material;
 import org.bukkit.entity.ArmorStand;
@@ -47,9 +47,9 @@ import org.bukkit.event.player.PlayerAnimationType;
  */
 public final class MatchListener implements Listener {
 
-    private final MaceRoulettePlugin plugin;
+    private final MatchRuntime plugin;
 
-    public MatchListener(MaceRoulettePlugin plugin) {
+    public MatchListener(MatchRuntime plugin) {
         this.plugin = plugin;
     }
 

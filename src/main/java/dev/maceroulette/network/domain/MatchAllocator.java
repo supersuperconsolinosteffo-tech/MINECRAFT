@@ -17,22 +17,68 @@ public final class MatchAllocator {
     private final NavigableMap<MatchId, MatchAggregate> matches = new TreeMap<>();
     private int nextNumericId = 1;
     private long nextGeneration = 1;
+    private final DurableMatchIdStore durableIds;
+    private final int maxInstances;
 
-    /** Creates an empty allocator with deterministic IDs beginning at one. */
+    /** Creates an unbounded in-memory allocator for deterministic domain tests and standalone use. */
     public MatchAllocator() {
+        this(null, Integer.MAX_VALUE);
+    }
+
+    /** Creates a bounded allocator backed by a burn-before-return persistent ID sequence. */
+    public MatchAllocator(DurableMatchIdStore durableIds, int maxInstances) {
+        if (maxInstances < 1) throw new IllegalArgumentException("maxInstances must be positive");
+        this.durableIds = durableIds;
+        this.maxInstances = maxInstances;
     }
 
     /** Explicitly creates a logical match; allocation never creates one unless policy says so. */
     public synchronized MatchAggregate createMatch() {
-        if (nextNumericId < 1 || nextGeneration < 1) {
-            throw new IllegalStateException("match identity space exhausted");
+        if (matches.size() >= maxInstances) throw new IllegalStateException("match instance limit reached");
+        MatchId id;
+        long generation;
+        if (durableIds != null) {
+            try {
+                id = durableIds.allocate();
+                generation = id.value();
+            } catch (java.io.IOException failure) {
+                throw new IllegalStateException("durable match identity unavailable", failure);
+            }
+            nextNumericId = id.value() == Integer.MAX_VALUE ? -1 : id.value() + 1;
+            nextGeneration = generation == Long.MAX_VALUE ? -1 : generation + 1;
+        } else {
+            if (nextNumericId < 1 || nextGeneration < 1) {
+                throw new IllegalStateException("match identity space exhausted");
+            }
+            id = new MatchId(nextNumericId);
+            generation = nextGeneration;
+            nextNumericId = nextNumericId == Integer.MAX_VALUE ? -1 : nextNumericId + 1;
+            nextGeneration = nextGeneration == Long.MAX_VALUE ? -1 : nextGeneration + 1;
         }
-        MatchId id = new MatchId(nextNumericId);
-        MatchAggregate match = new MatchAggregate(id, nextGeneration);
+        MatchAggregate match = new MatchAggregate(id, generation);
         matches.put(id, match);
-        nextNumericId = nextNumericId == Integer.MAX_VALUE ? -1 : nextNumericId + 1;
-        nextGeneration = nextGeneration == Long.MAX_VALUE ? -1 : nextGeneration + 1;
         return match;
+    }
+
+    public synchronized boolean canCreateMatch() {
+        return matches.size() < maxInstances;
+    }
+
+    /**
+     * Removes a logical match from the active directory only after cleanup is COMPLETE and all
+     * reservations/memberships have been explicitly retired. Numeric IDs are never reused.
+     */
+    public synchronized boolean retireClosed(MatchId id) {
+        Objects.requireNonNull(id, "id");
+        MatchAggregate match = matches.get(id);
+        if (match == null || match.lifecycle() != MatchLifecycle.CLOSED
+                || match.cleanupResult().filter(CleanupResult::isComplete).isEmpty()
+                || !match.reservations().isEmpty()
+                || match.memberships().stream().anyMatch(member -> member.state() != MembershipState.DEPARTED)) {
+            return false;
+        }
+        matches.remove(id);
+        return true;
     }
 
     public synchronized Optional<MatchAggregate> find(MatchId id) {
@@ -81,10 +127,18 @@ public final class MatchAllocator {
         if (creationPolicy == CreationPolicy.EXISTING_ONLY) {
             return AllocationResult.failure(AllocationResult.Status.NO_ELIGIBLE_MATCH);
         }
-        if (nextNumericId < 1 || nextGeneration < 1) {
+        if (matches.size() >= maxInstances) {
+            return AllocationResult.failure(AllocationResult.Status.INSTANCE_LIMIT_REACHED);
+        }
+        if (durableIds == null && (nextNumericId < 1 || nextGeneration < 1)) {
             return AllocationResult.failure(AllocationResult.Status.CREATION_EXHAUSTED);
         }
-        MatchAggregate created = createMatch();
+        MatchAggregate created;
+        try {
+            created = createMatch();
+        } catch (IllegalStateException unavailable) {
+            return AllocationResult.failure(AllocationResult.Status.CREATION_EXHAUSTED);
+        }
         MatchAggregate.ReservationAttempt attempt = created.reserve(playerId);
         if (attempt.status() != MatchAggregate.ReservationStatus.RESERVED) {
             // This is an invariant guard; a newly-created empty match must accept one reservation.
@@ -135,7 +189,8 @@ public final class MatchAllocator {
             return PlayAgainResult.reserved(status, sourceMatch, allocation.reservation().orElseThrow());
         }
         if (allocation.status() == AllocationResult.Status.NO_ELIGIBLE_MATCH
-                || allocation.status() == AllocationResult.Status.CREATION_EXHAUSTED) {
+                || allocation.status() == AllocationResult.Status.CREATION_EXHAUSTED
+                || allocation.status() == AllocationResult.Status.INSTANCE_LIMIT_REACHED) {
             MatchAggregate.MembershipMutationStatus spectatorResult = source.spectate(membership.get().token());
             if (spectatorResult == MatchAggregate.MembershipMutationStatus.CHANGED
                     || spectatorResult == MatchAggregate.MembershipMutationStatus.ALREADY_IN_STATE) {

@@ -118,14 +118,42 @@ final class NetworkDomainTests {
                 corruptRejected = true;
             }
             check.accept("corrupt durable ID state fails closed without reuse", corruptRejected);
+
+            Path allocatorDirectory = directory.resolve("bounded");
+            Files.createDirectories(allocatorDirectory);
+            try (DurableMatchIdStore durable = new DurableMatchIdStore(allocatorDirectory.resolve("ids.bin"))) {
+                MatchAllocator bounded = new MatchAllocator(durable, 2);
+                MatchAggregate one = bounded.createMatch();
+                MatchAggregate two = bounded.createMatch();
+                one.requestClose();
+                two.requestClose();
+                AllocationResult limited = bounded.allocate(player(90), Optional.empty(), CreationPolicy.CREATE_IF_NEEDED);
+                check.accept("production allocator uses durable increasing IDs and enforces instance cap",
+                        one.id().value() == 1 && two.id().value() == 2
+                                && one.generation() == 1 && two.generation() == 2
+                                && !bounded.canCreateMatch()
+                                && limited.status() == AllocationResult.Status.INSTANCE_LIMIT_REACHED);
+                check.accept("closing or uncertain matches cannot be retired to free an instance slot",
+                        !bounded.retireClosed(one.id()) && !bounded.canCreateMatch());
+                one.recordCleanupResult(CleanupResult.complete("verified"));
+                two.recordCleanupResult(CleanupResult.complete("verified"));
+                check.accept("only cleanup-COMPLETE matches can be retired from the active directory",
+                        bounded.retireClosed(one.id()) && bounded.retireClosed(two.id())
+                                && bounded.canCreateMatch());
+                AllocationResult afterRetire = bounded.allocate(player(91), Optional.empty(),
+                        CreationPolicy.CREATE_IF_NEEDED);
+                check.accept("retired match capacity is reusable without recycling its durable numeric ID",
+                        afterRetire.status() == AllocationResult.Status.RESERVED_NEW
+                                && afterRetire.matchId().orElseThrow().value() == 3);
+            }
         } catch (IOException failure) {
             check.accept("durable ID persistence test completes on a local filesystem", false);
         } finally {
             if (directory != null) {
-                try {
-                    Files.deleteIfExists(directory.resolve("next-id.bin"));
-                    Files.deleteIfExists(directory.resolve("next-id.bin.lock"));
-                    Files.deleteIfExists(directory);
+                try (var paths = Files.walk(directory)) {
+                    for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                        Files.deleteIfExists(path);
+                    }
                 } catch (IOException ignored) {
                     // Temporary test files are not production state.
                 }

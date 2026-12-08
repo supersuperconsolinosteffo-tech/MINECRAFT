@@ -42,8 +42,8 @@ jobs:
           first_status=${PIPESTATUS[0]}
           set -e
           if [[ "$first_status" -ne 0 ]]; then
-            echo 'First Java 21 build failed; final compiler diagnostics:' >&2
-            tail -80 build/ci/build-first.log >&2
+            diagnostics="$(tail -80 build/ci/build-first.log | tr '\n' ' ' | cut -c1-5000)"
+            echo "::error title=First Java 21 build failed::$diagnostics"
             exit "$first_status"
           fi
           first_hash="$(sha256sum dist/MaceRoulette-*.jar | awk '{print $1}')"
@@ -52,8 +52,8 @@ jobs:
           second_status=${PIPESTATUS[0]}
           set -e
           if [[ "$second_status" -ne 0 ]]; then
-            echo 'Second Java 21 build failed; final compiler diagnostics:' >&2
-            tail -80 build/ci/build-second.log >&2
+            diagnostics="$(tail -80 build/ci/build-second.log | tr '\n' ' ' | cut -c1-5000)"
+            echo "::error title=Second Java 21 build failed::$diagnostics"
             exit "$second_status"
           fi
           second_hash="$(sha256sum dist/MaceRoulette-*.jar | awk '{print $1}')"

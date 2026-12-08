@@ -16,8 +16,6 @@ import dev.maceroulette.game.MatchRuntime;
 import dev.maceroulette.game.MovementFreeze;
 import dev.maceroulette.game.PlayerStateManager;
 import dev.maceroulette.game.SwapManager;
-import dev.maceroulette.listener.ConnectionListener;
-import dev.maceroulette.listener.MatchListener;
 import dev.maceroulette.ui.UIManager;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -47,9 +45,7 @@ public final class MaceRoulettePlugin extends JavaPlugin {
             return;
         }
 
-        getServer().getPluginManager().registerEvents(new MatchListener(this), this);
-        getServer().getPluginManager().registerEvents(standalone.freeze(), this);
-        getServer().getPluginManager().registerEvents(new ConnectionListener(this), this);
+        standalone.registerListeners();
         registerCommand("maceroulette", new MaceRouletteCommand(this));
         registerCommand("swap", new SwapCommand(this));
         getServer().getScheduler().runTaskTimer(this, standalone::tick, 10L, 10L);
@@ -94,8 +90,9 @@ public final class MaceRoulettePlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
-        if (standalone != null) standalone.shutdown();
-        getLogger().info("Mace Roulette disabled; verified cleanup was requested for owned resources.");
+        boolean clean = standalone == null || standalone.shutdown();
+        if (clean) getLogger().info("Mace Roulette disabled; owned runtime cleanup verified.");
+        else getLogger().severe("Mace Roulette disabled with cleanup UNKNOWN/FAILED; preserve journals and world markers.");
     }
 
     // Compatibility accessors for existing commands/listeners. New network code uses its own runtime.
