@@ -75,7 +75,7 @@ jobs:
           test_status=${PIPESTATUS[0]}
           set -e
           if [[ "$test_status" -ne 0 ]]; then
-            diagnostics="$(tail -80 "$test_log" | tr '\n' ' ' | cut -c1-5000)"
+            diagnostics="$(tail -35 "$test_log" | tr '\n' ' ' | cut -c1-5000)"
             echo "::error title=Server-independent tests failed::$diagnostics"
             exit "$test_status"
           fi
