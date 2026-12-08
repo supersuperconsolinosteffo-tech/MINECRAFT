@@ -170,8 +170,9 @@ public final class AuthenticatedControlServer implements AutoCloseable {
             if (!response.requestId().equals(request.requestId())
                     || !response.playerId().equals(request.playerId())) return;
             long sequence = outboundSequences.computeIfAbsent(peer, ignored -> new AtomicLong()).incrementAndGet();
-            SecureControlFrame reply = new SecureControlFrame(localIdentity, sequence, Instant.now(),
-                    Instant.now().plusSeconds(10), response.requestId(), response.encode());
+            Instant issuedAt = Instant.now();
+            SecureControlFrame reply = new SecureControlFrame(localIdentity, sequence, issuedAt,
+                    issuedAt.plusSeconds(30), response.requestId(), response.encode());
             byte[] replyBytes = reply.encode(secret);
             output.write(replyBytes);
             output.flush();

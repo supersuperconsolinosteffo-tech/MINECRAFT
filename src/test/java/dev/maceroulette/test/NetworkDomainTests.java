@@ -1,5 +1,6 @@
 package dev.maceroulette.test;
 
+import dev.maceroulette.network.AllocatorControlHandler;
 import dev.maceroulette.network.domain.AllocationResult;
 import dev.maceroulette.network.domain.CleanupResult;
 import dev.maceroulette.network.domain.CreationPolicy;
@@ -55,6 +56,7 @@ final class NetworkDomainTests {
         applicationProtocolMessages(check);
         authenticatedApplicationChannel(check);
         authenticatedTransportLoopback(check);
+        reservationBeforeVerifiedArrival(check);
         durableMatchIds(check);
         fakeEntityIdAllocation(check);
     }
@@ -202,6 +204,35 @@ final class NetworkDomainTests {
                 }
             }
         }
+    }
+
+    private static void reservationBeforeVerifiedArrival(BiConsumer<String, Boolean> check) {
+        MatchAllocator allocator = new MatchAllocator();
+        java.util.concurrent.atomic.AtomicBoolean arrivalVerified = new java.util.concurrent.atomic.AtomicBoolean();
+        AllocatorControlHandler handler = new AllocatorControlHandler("backend", allocator,
+                (peer, arrival) -> arrivalVerified.get() && peer.equals("hub-paper"));
+        UUID player = UUID.fromString("a0000000-0000-4000-8000-000000000031");
+        UUID reserveId = UUID.fromString("a0000000-0000-4000-8000-000000000032");
+        NetworkMessage reserve = new NetworkMessage(NetworkMessage.Type.RESERVE_REQUEST, reserveId, player,
+                "hub-paper", "", 0, 0, 0, "", "", "");
+        NetworkMessage ticket = handler.apply("hub-paper", reserve);
+        MatchId matchId = new MatchId((int) ticket.matchId());
+        MatchAggregate match = allocator.find(matchId).orElseThrow();
+        NetworkMessage arrival = new NetworkMessage(NetworkMessage.Type.ARRIVAL_REQUEST,
+                UUID.fromString("a0000000-0000-4000-8000-000000000033"), player,
+                "hub-paper", "backend", ticket.matchId(), ticket.generation(), ticket.expiresAtMillis(),
+                ticket.token(), "", "");
+        NetworkMessage refused = handler.apply("hub-paper", arrival);
+        boolean noMembershipBeforeVerify = refused.status().equals("ARRIVAL_UNVERIFIED")
+                && match.membershipFor(new PlayerId(player)).isEmpty();
+        arrivalVerified.set(true);
+        NetworkMessage admitted = handler.apply("hub-paper", arrival);
+        NetworkMessage repeated = handler.apply("hub-paper", arrival);
+        check.accept("reservation precedes transfer; membership is absent until backend arrival is verified",
+                ticket.status().equals("RESERVED_NEW") && ticket.expiresAtMillis() > System.currentTimeMillis()
+                        && noMembershipBeforeVerify && admitted.status().equals("ADMITTED")
+                        && repeated.status().equals("ADMITTED")
+                        && match.membershipFor(new PlayerId(player)).isPresent());
     }
 
     private static void durableMatchIds(BiConsumer<String, Boolean> check) {
