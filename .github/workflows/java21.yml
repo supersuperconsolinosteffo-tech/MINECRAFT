@@ -70,7 +70,15 @@ jobs:
         run: |
           set -o pipefail
           test_log="$(mktemp)"
+          set +e
           tools/run-tests.sh 2>&1 | tee "$test_log"
+          test_status=${PIPESTATUS[0]}
+          set -e
+          if [[ "$test_status" -ne 0 ]]; then
+            diagnostics="$(tail -80 "$test_log" | tr '\n' ' ' | cut -c1-5000)"
+            echo "::error title=Server-independent tests failed::$diagnostics"
+            exit "$test_status"
+          fi
           result="$(grep -E 'passed: [0-9]+[[:space:]]+failed: [0-9]+' "$test_log" | tail -1)"
           if [[ -z "$result" ]]; then
             echo 'Test summary line was not produced.' >&2
