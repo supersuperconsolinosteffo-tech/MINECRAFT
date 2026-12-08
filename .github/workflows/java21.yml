@@ -46,7 +46,14 @@ jobs:
             echo 'Test summary line was not produced.' >&2
             exit 1
           fi
-          printf '### Server-independent tests\n\n`%s`\n' "$result" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$result" =~ passed:\ ([0-9]+)[[:space:]]+failed:\ ([0-9]+) ]]; then
+            passed_count="${BASH_REMATCH[1]}"
+            failed_count="${BASH_REMATCH[2]}"
+          else
+            echo 'Test summary line could not be parsed.' >&2
+            exit 1
+          fi
+          printf '### Server-independent tests\n\n- Passed: %s\n- Failed: %s\n' "$passed_count" "$failed_count" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check patch formatting
         run: git diff --check
