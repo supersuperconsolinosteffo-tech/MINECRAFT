@@ -45,8 +45,8 @@ set +e
 ECJ_STATUS=$?
 set -e
 if [ $ECJ_STATUS -ne 0 ] || grep -q "ERROR in" "$LOG"; then
-    echo "compilation failed:" >&2
-    grep -A2 "ERROR in" "$LOG" | head -120 >&2
+    echo "compilation failed; compiler diagnostics follow:" >&2
+    tail -n 240 "$LOG" >&2
     exit 1
 fi
 if grep -q "WARNING in" "$LOG"; then

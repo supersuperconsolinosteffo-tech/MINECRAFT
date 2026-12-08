@@ -31,7 +31,7 @@ public final class UIManager {
     private ConfigModel config;
     private BossBar bossBar;
     private String bossBarText = "";
-    private Supplier<? extends Collection<Player>> audience = Bukkit::getOnlinePlayers;
+    private Supplier<? extends Collection<? extends Player>> audience = Bukkit::getOnlinePlayers;
     private final Set<UUID> bossBarViewers = new HashSet<>();
 
     public UIManager(JavaPlugin plugin, Messages messages, ConfigModel config) {
@@ -45,7 +45,7 @@ public final class UIManager {
     }
 
     /** Sets the sole audience for match output; callers must provide the committed match roster. */
-    public void setAudienceSupplier(Supplier<? extends Collection<Player>> audience) {
+    public void setAudienceSupplier(Supplier<? extends Collection<? extends Player>> audience) {
         this.audience = java.util.Objects.requireNonNull(audience, "audience");
     }
 

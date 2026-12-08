@@ -31,7 +31,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class PacketCloneRenderer implements CloneRenderer {
 
     private final JavaPlugin plugin;
-    private final Supplier<? extends Collection<Player>> viewers;
+    private final Supplier<? extends Collection<? extends Player>> viewers;
     private final Map<UUID, Clone> clones = new HashMap<>();
     private final AtomicBoolean active = new AtomicBoolean(false);
     private String status = "not initialised";
@@ -89,7 +89,7 @@ public final class PacketCloneRenderer implements CloneRenderer {
     }
 
     /** Creates a renderer whose raw packets can only reach its owner match's current audience. */
-    public PacketCloneRenderer(JavaPlugin plugin, Supplier<? extends Collection<Player>> viewers) {
+    public PacketCloneRenderer(JavaPlugin plugin, Supplier<? extends Collection<? extends Player>> viewers) {
         this.plugin = plugin;
         this.viewers = java.util.Objects.requireNonNull(viewers, "viewers");
         this.skins = new PlayerSkinResolver(plugin);
@@ -1589,7 +1589,7 @@ public final class PacketCloneRenderer implements CloneRenderer {
     }
 
     private void sendToAll(Object packet) {
-        Collection<Player> audience = viewers.get();
+        Collection<? extends Player> audience = viewers.get();
         if (audience == null || audience.isEmpty()) return;
         for (Player viewer : new ArrayList<>(audience)) {
             if (viewer != null && viewer.isOnline()) send(viewer, packet);
