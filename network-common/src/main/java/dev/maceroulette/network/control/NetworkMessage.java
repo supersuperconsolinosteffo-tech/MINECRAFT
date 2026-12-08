@@ -48,7 +48,8 @@ public record NetworkMessage(Type type, UUID requestId, UUID playerId, String so
             }
             case RESERVATION_RESULT -> {
                 require(!status.isBlank(), "reservation result requires status");
-                if (status.equals("RESERVED")) {
+                if (status.equals("RESERVED_NEW") || status.equals("RESERVED_EXISTING")
+                        || status.equals("PLAYER_ALREADY_RESERVED")) {
                     require(matchId > 0 && generation > 0 && expiresAtMillis > 0 && !token.isBlank(),
                             "successful reservation missing identity/token/expiry");
                 } else {
