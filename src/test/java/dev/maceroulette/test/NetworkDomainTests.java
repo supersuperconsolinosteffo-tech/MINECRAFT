@@ -114,7 +114,7 @@ final class NetworkDomainTests {
                 NetworkMessage.decode(reserve.encode()).equals(reserve));
         NetworkMessage ticket = new NetworkMessage(NetworkMessage.Type.RESERVATION_RESULT, correlation, player,
                 "", "mace-backend", 12, 31, 1_799_000_000_000L,
-                "0123456789abcdef0123456789abcdef0123456789A", "RESERVED", "");
+                "0123456789abcdef0123456789abcdef0123456789A", "RESERVED_EXISTING", "");
         NetworkMessage decoded = NetworkMessage.decode(ticket.encode());
         check.accept("typed protocol preserves backend match generation and opaque reservation ticket",
                 decoded.equals(ticket) && decoded.matchId() == 12 && decoded.generation() == 31);
