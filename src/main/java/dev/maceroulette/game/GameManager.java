@@ -367,12 +367,22 @@ public final class GameManager {
             return false;
         }
         List<Location> spawns = plugin.arena().spawnLocations(players.size(), cfg.startingRadius);
+        for (Player player : players) {
+            if (!plugin.playerStates().capture(player)) {
+                plugin.getLogger().severe("[game] Durable pre-match state could not be committed; aborting before player mutation.");
+                abortToWaiting("match.cancelled");
+                return false;
+            }
+        }
         for (int i = 0; i < players.size(); i++) {
             Player player = players.get(i);
-            plugin.playerStates().capture(player);
             plugin.playerStates().enterMatchState(player);
             Location spawn = i < spawns.size() ? spawns.get(i) : plugin.arena().centerLocation();
-            player.teleport(spawn);
+            if (!player.teleport(spawn)) {
+                plugin.getLogger().severe("[game] Player spawn teleport failed after durable snapshot; aborting for recovery.");
+                abortToWaiting("match.cancelled");
+                return false;
+            }
             player.setFallDistance(0.0f);
         }
         syncSwapItems();
@@ -937,10 +947,10 @@ public final class GameManager {
             if (player == null) {
                 continue; // stays pending and is restored when the player rejoins
             }
-            plugin.playerStates().restore(player);
-            if (plugin.lobby().isBuilt()) {
-                // The generated lobby is the safe return point; without one the snapshot location
-                // (already restored above) stays authoritative.
+            boolean restored = plugin.playerStates().restore(player);
+            if (restored && plugin.lobby().isBuilt()) {
+                // The generated lobby is the safe return point; without one the verified snapshot
+                // location stays authoritative.
                 plugin.lobby().teleport(player);
             }
         }
@@ -1022,10 +1032,10 @@ public final class GameManager {
         }
         if (plugin.playerStates().has(uuid)) {
             // The player was part of an earlier match and left before it ended.
-            plugin.playerStates().restore(player);
-            if (plugin.lobby().isBuilt()) {
-                // The generated lobby is the safe return point; without one the snapshot location
-                // (already restored above) stays authoritative.
+            boolean restored = plugin.playerStates().restore(player);
+            if (restored && plugin.lobby().isBuilt()) {
+                // The generated lobby is the safe return point; without one the verified snapshot
+                // location stays authoritative.
                 plugin.lobby().teleport(player);
             }
         } else if (plugin.config().giveLobbyCompass) {

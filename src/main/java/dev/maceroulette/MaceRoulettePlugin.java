@@ -46,6 +46,16 @@ public final class MaceRoulettePlugin extends JavaPlugin {
         }
 
         standalone.registerListeners();
+        for (org.bukkit.entity.Player online : getServer().getOnlinePlayers()) {
+            boolean pendingSnapshot = standalone.playerStates().has(online.getUniqueId());
+            standalone.game().handleJoin(online);
+            if (pendingSnapshot && standalone.playerStates().has(online.getUniqueId())) {
+                getLogger().severe("Could not verify a pending player restore for " + online.getUniqueId()
+                        + "; disabling matchmaking and retaining snapshot evidence.");
+                getServer().getPluginManager().disablePlugin(this);
+                return;
+            }
+        }
         registerCommand("maceroulette", new MaceRouletteCommand(this));
         registerCommand("swap", new SwapCommand(this));
         getServer().getScheduler().runTaskTimer(this, standalone::tick, 10L, 10L);

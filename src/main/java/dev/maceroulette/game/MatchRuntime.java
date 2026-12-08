@@ -52,7 +52,7 @@ public final class MatchRuntime {
             ConfigModel config, File dataFolder, boolean buildPrivateLobby) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.instanceKey = Objects.requireNonNull(instanceKey, "instanceKey");
-        if (!instanceKey.matches("[A-Za-z0-9._-]{1,48}") || generation < 0) {
+        if (!instanceKey.matches("[A-Za-z0-9._-]{1,48}") || generation < 1) {
             throw new IllegalArgumentException("invalid match runtime identity");
         }
         this.generation = generation;
@@ -60,7 +60,12 @@ public final class MatchRuntime {
         this.dataFolder = runtimeDataFolder(instanceKey, generation, dataFolder);
         this.privateLobbyBuilt = buildPrivateLobby;
         this.messages = plugin.messages();
-        this.playerStates = new PlayerStateManager();
+        try {
+            this.playerStates = new PlayerStateManager(new DurablePlayerSnapshotStore(
+                    new File(this.dataFolder, "player-snapshots").toPath()), instanceKey, generation);
+        } catch (java.io.IOException failure) {
+            throw new IllegalStateException("could not load durable player snapshots for " + instanceKey, failure);
+        }
         this.ui = new UIManager(plugin, messages, config);
         this.items = new ItemFactory(this);
         this.arena = new ArenaManager(this);
@@ -113,7 +118,7 @@ public final class MatchRuntime {
         maceManager.cleanup();
         ui.destroyBossBar();
         boolean lobbyClean = !privateLobbyBuilt || lobby.remove();
-        shutdownComplete = arena.recoveryReady() && lobbyClean;
+        shutdownComplete = arena.recoveryReady() && lobbyClean && playerStates.trackedPlayers() == 0;
         return shutdownComplete;
     }
 
