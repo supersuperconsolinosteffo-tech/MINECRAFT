@@ -16,6 +16,9 @@ import dev.maceroulette.game.MatchRuntime;
 import dev.maceroulette.game.NetworkBackendRegistry;
 import dev.maceroulette.network.BackendSettings;
 import dev.maceroulette.command.NetworkAdminCommand;
+import dev.maceroulette.command.NetworkFrontendCommand;
+import dev.maceroulette.network.FrontendSettings;
+import dev.maceroulette.network.NetworkFrontend;
 import dev.maceroulette.game.MovementFreeze;
 import dev.maceroulette.game.PlayerStateManager;
 import dev.maceroulette.game.SwapManager;
@@ -29,6 +32,7 @@ public final class MaceRoulettePlugin extends JavaPlugin {
     private Messages messages;
     private MatchRuntime standalone;
     private NetworkBackendRegistry backend;
+    private NetworkFrontend frontend;
 
     @Override
     public void onEnable() {
@@ -53,8 +57,21 @@ public final class MaceRoulettePlugin extends JavaPlugin {
                 return;
             }
         }
+        if (role.equals("frontend")) {
+            try {
+                frontend = new NetworkFrontend(this, FrontendSettings.load(getConfig()));
+                frontend.start();
+                registerCommand("mrnetwork", new NetworkFrontendCommand(this));
+                return;
+            } catch (Exception startupFailure) {
+                getLogger().severe("Citizens frontend startup failed closed: "
+                        + startupFailure.getClass().getSimpleName() + ": " + startupFailure.getMessage());
+                getServer().getPluginManager().disablePlugin(this);
+                return;
+            }
+        }
         if (!role.equals("standalone")) {
-            getLogger().severe("Unsupported network.role '" + role + "'; expected standalone or backend."
+            getLogger().severe("Unsupported network.role '" + role + "'; expected standalone, backend, or frontend."
                     + " No role fallback is permitted.");
             getServer().getPluginManager().disablePlugin(this);
             return;
@@ -129,6 +146,10 @@ public final class MaceRoulettePlugin extends JavaPlugin {
             else getLogger().severe("Network backend disabled with unresolved recovery evidence; admission stays closed.");
             return;
         }
+        if (frontend != null) {
+            frontend.close();
+            return;
+        }
         boolean clean = standalone == null || standalone.shutdown();
         if (clean) getLogger().info("Mace Roulette disabled; owned runtime cleanup verified.");
         else getLogger().severe("Mace Roulette disabled with cleanup UNKNOWN/FAILED; preserve journals and world markers.");
@@ -151,4 +172,5 @@ public final class MaceRoulettePlugin extends JavaPlugin {
     public GameManager game() { return standalone.game(); }
     public MatchRuntime standaloneRuntime() { return standalone; }
     public NetworkBackendRegistry networkBackend() { return backend; }
+    public NetworkFrontend networkFrontend() { return frontend; }
 }

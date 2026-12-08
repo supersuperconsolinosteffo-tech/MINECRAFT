@@ -51,7 +51,14 @@ def _stamp_version(plugin_yml, version):
 
 
 def main():
+    if len(sys.argv) not in (5, 6):
+        print('usage: package_jar.py CLASSES RESOURCES OUTPUT VERSION [ROLE]', file=sys.stderr)
+        return 2
     classes_dir, resources_dir, jar_path, version = sys.argv[1:5]
+    role = sys.argv[5] if len(sys.argv) == 6 else None
+    if role not in (None, 'standalone', 'backend', 'frontend'):
+        print('error: unsupported Paper role ' + str(role), file=sys.stderr)
+        return 2
     entries = collect_classes(classes_dir)
     if not entries:
         print('error: no compiled classes found', file=sys.stderr)
@@ -70,9 +77,16 @@ def main():
                 data = handle.read()
             if name == 'plugin.yml':
                 # The build script owns the version (it also names the jar and fills the manifest),
-                # so it is stamped into the packaged descriptor: a stale literal in the source tree
-                # can never make the running plugin report the wrong version again.
+                # so a stale literal can never make the running plugin report the wrong version.
                 data = _stamp_version(data.decode('utf-8'), version).encode('utf-8')
+            elif name == 'config.yml' and role is not None:
+                import re
+                text = data.decode('utf-8')
+                text, count = re.subn(r'(?m)^(  role:) [^\n]+$', r'\1 ' + role, text, count=1)
+                if count != 1:
+                    print('error: config.yml has no network.role default', file=sys.stderr)
+                    return 1
+                data = text.encode('utf-8')
             _add(jar, name, data)
         if os.path.isdir(os.path.join(resources_dir, 'assets')):
             for base, _dirs, files in os.walk(os.path.join(resources_dir, 'assets')):

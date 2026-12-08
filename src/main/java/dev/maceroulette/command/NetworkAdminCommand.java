@@ -11,12 +11,24 @@ import org.bukkit.command.TabCompleter;
 
 /** Backend network diagnostics. NPC subcommands are owned by the frontend role only. */
 public final class NetworkAdminCommand implements CommandExecutor, TabCompleter {
-    private static final List<String> SUBCOMMANDS = List.of("status", "matches", "match", "npc");
+    private static final List<String> SUBCOMMANDS = List.of("status", "matches", "match", "npc", "lobby");
     private final MaceRoulettePlugin plugin;
 
     public NetworkAdminCommand(MaceRoulettePlugin plugin) { this.plugin = plugin; }
 
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (args.length == 1 && args[0].equalsIgnoreCase("lobby") && sender instanceof org.bukkit.entity.Player player) {
+            NetworkBackendRegistry backend = plugin.networkBackend();
+            if (backend == null) { player.sendMessage("Lobby return is unavailable on this role."); return true; }
+            player.sendMessage("Requesting a safe return to the lobby...");
+            plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+                String result = backend.requestLobbyReturn(player.getUniqueId());
+                plugin.getServer().getScheduler().runTask(plugin, () -> player.sendMessage(
+                        result.equals("RETURN_PENDING") ? "Returning to the lobby..."
+                                : "Lobby return failed: " + result));
+            });
+            return true;
+        }
         if (!sender.hasPermission("maceroulette.network.admin")) {
             sender.sendMessage("You do not have permission to administer the Mace Roulette network.");
             return true;
@@ -54,7 +66,7 @@ public final class NetworkAdminCommand implements CommandExecutor, TabCompleter 
                 }
             }
             case "npc" -> sender.sendMessage("NPC administration is available only on a configured Citizens frontend.");
-            default -> sender.sendMessage("Usage: /mrnetwork status | matches | match <id> | npc <bind|unbind|status>");
+            default -> sender.sendMessage("Usage: /mrnetwork status | matches | match <id> | lobby | npc <bind|unbind|status>");
         }
         return true;
     }

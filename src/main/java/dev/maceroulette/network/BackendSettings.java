@@ -3,7 +3,6 @@ package dev.maceroulette.network;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.UnknownHostException;
-import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -11,6 +10,7 @@ import org.bukkit.configuration.file.FileConfiguration;
 
 /** Validated backend role settings; the shared secret itself is loaded only from the process environment. */
 public record BackendSettings(String identity, InetSocketAddress bindAddress, List<String> peers,
+        InetSocketAddress velocityAddress, String velocityIdentity, String lobbyServer,
         String secretEnvironmentVariable, int maximumMatches, int workerCount, int queueCapacity) {
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9._-]{1,64}");
     private static final Pattern ENV = Pattern.compile("[A-Z][A-Z0-9_]{2,63}");
@@ -19,8 +19,12 @@ public record BackendSettings(String identity, InetSocketAddress bindAddress, Li
         Objects.requireNonNull(identity, "identity");
         Objects.requireNonNull(bindAddress, "bindAddress");
         peers = List.copyOf(Objects.requireNonNull(peers, "peers"));
+        Objects.requireNonNull(velocityAddress, "velocityAddress");
+        Objects.requireNonNull(velocityIdentity, "velocityIdentity");
+        Objects.requireNonNull(lobbyServer, "lobbyServer");
         Objects.requireNonNull(secretEnvironmentVariable, "secretEnvironmentVariable");
-        if (!ID.matcher(identity).matches() || peers.isEmpty()
+        if (!ID.matcher(identity).matches() || !ID.matcher(velocityIdentity).matches()
+                || !ID.matcher(lobbyServer).matches() || peers.isEmpty()
                 || peers.stream().anyMatch(peer -> peer == null || !ID.matcher(peer).matches())
                 || !ENV.matcher(secretEnvironmentVariable).matches()
                 || maximumMatches < 1 || maximumMatches > 256
@@ -39,8 +43,18 @@ public record BackendSettings(String identity, InetSocketAddress bindAddress, Li
             if (!(address.isLoopbackAddress() || address.isSiteLocalAddress()) || address.isAnyLocalAddress()) {
                 throw new IllegalArgumentException("backend control bind must be an explicit loopback/site-local address");
             }
+            String velocityHost = config.getString("network.backend.velocity-host", "127.0.0.1").trim();
+            int velocityPort = config.getInt("network.backend.velocity-port", 25589);
+            if (velocityPort < 1 || velocityPort > 65535) throw new IllegalArgumentException("velocity-port must be 1..65535");
+            InetAddress velocityAddress = InetAddress.getByName(velocityHost);
+            if (!(velocityAddress.isLoopbackAddress() || velocityAddress.isSiteLocalAddress())
+                    || velocityAddress.isAnyLocalAddress()) {
+                throw new IllegalArgumentException("Velocity control destination must be private/site-local");
+            }
             return new BackendSettings(identity, new InetSocketAddress(address, port),
-                    config.getStringList("network.backend.peers"),
+                    config.getStringList("network.backend.peers"), new InetSocketAddress(velocityAddress, velocityPort),
+                    config.getString("network.backend.velocity-identity", "velocity-main").trim(),
+                    config.getString("network.backend.lobby-server", "hub").trim(),
                     config.getString("network.backend.secret-env", "MACE_NETWORK_SECRET").trim(),
                     config.getInt("network.backend.max-matches", 32),
                     config.getInt("network.backend.workers", 4),
@@ -51,24 +65,5 @@ public record BackendSettings(String identity, InetSocketAddress bindAddress, Li
     }
 
     /** Accepts a 64+ character hexadecimal key or Base64; callers must never log this value. */
-    public byte[] loadSecret() {
-        String value = System.getenv(secretEnvironmentVariable);
-        if (value == null || value.isBlank()) {
-            throw new IllegalStateException("required control secret environment variable is unset");
-        }
-        byte[] secret;
-        if (value.matches("(?i)([0-9a-f]{2}){32,}")) {
-            secret = new byte[value.length() / 2];
-            for (int index = 0; index < secret.length; index++) {
-                secret[index] = (byte) Integer.parseInt(value.substring(index * 2, index * 2 + 2), 16);
-            }
-        } else {
-            try { secret = Base64.getDecoder().decode(value); }
-            catch (IllegalArgumentException invalid) {
-                throw new IllegalStateException("control secret environment value is not valid Base64 or hex");
-            }
-        }
-        if (secret.length < 32) throw new IllegalStateException("control secret must decode to at least 32 bytes");
-        return secret;
-    }
+    public byte[] loadSecret() { return NetworkSecret.fromEnvironment(secretEnvironmentVariable); }
 }

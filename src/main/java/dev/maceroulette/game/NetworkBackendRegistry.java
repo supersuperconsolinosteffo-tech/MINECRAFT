@@ -4,6 +4,8 @@ import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.network.AllocatorControlHandler;
 import dev.maceroulette.network.BackendSettings;
 import dev.maceroulette.network.control.AuthenticatedControlServer;
+import dev.maceroulette.network.control.AuthenticatedControlClient;
+import dev.maceroulette.network.control.SecureControlFrame;
 import dev.maceroulette.network.domain.CleanupResult;
 import dev.maceroulette.network.domain.DurableMatchIdStore;
 import dev.maceroulette.network.domain.MatchAggregate;
@@ -55,6 +57,7 @@ public final class NetworkBackendRegistry implements AutoCloseable {
     private DurableMatchIdStore durableIds;
     private MatchAllocator allocator;
     private AuthenticatedControlServer controlServer;
+    private AuthenticatedControlClient velocityClient;
     private Listener connectionObserver;
     private BukkitTask heartbeat;
     private volatile boolean cleanShutdown = true;
@@ -81,6 +84,8 @@ public final class NetworkBackendRegistry implements AutoCloseable {
         allocator = new MatchAllocator(durableIds, settings.maximumMatches());
         byte[] secret = settings.loadSecret();
         try {
+            velocityClient = new AuthenticatedControlClient(settings.velocityAddress(), settings.identity(),
+                    settings.velocityIdentity(), secret, 8000, 0, new SecureControlFrame.ReplayGuard());
             AllocatorControlHandler handler = new AllocatorControlHandler(settings.identity(), allocator,
                     this::verifyArrival, this::ensureProvisioned, this::commitAdmission);
             controlServer = new AuthenticatedControlServer(settings.bindAddress(), settings.identity(), secret,
@@ -195,6 +200,7 @@ public final class NetworkBackendRegistry implements AutoCloseable {
                     target.runtime.playerStates().restore(player);
                     return false;
                 }
+                target.touchedPlayers.add(player.getUniqueId());
                 return true;
             });
         } catch (Exception failure) {
@@ -209,20 +215,25 @@ public final class NetworkBackendRegistry implements AutoCloseable {
             MatchAggregate aggregate = allocator.find(new MatchId(item.getKey())).orElse(null);
             if (aggregate == null) continue;
             Entry entry = item.getValue();
-            reconcileMemberships(aggregate, entry.runtime.game());
+            reconcileMemberships(aggregate, entry);
             syncLifecycle(aggregate, entry);
-            if (aggregate.lifecycle() == MatchLifecycle.RUNNING
+            dev.maceroulette.core.GameState gameState = entry.runtime.game().state();
+            if ((aggregate.lifecycle() == MatchLifecycle.RUNNING
+                    || aggregate.lifecycle() == MatchLifecycle.STARTING)
                     && !entry.runtime.game().isInMatch()
-                    && entry.runtime.game().state() == dev.maceroulette.core.GameState.WAITING) {
+                    && gameState == dev.maceroulette.core.GameState.WAITING) {
                 retireOnMain(item.getKey(), entry, aggregate);
             }
         }
     }
 
-    private static void reconcileMemberships(MatchAggregate aggregate, GameManager game) {
+    private static void reconcileMemberships(MatchAggregate aggregate, Entry entry) {
+        GameManager game = entry.runtime.game();
         for (MatchAggregate.MembershipView member : aggregate.memberships()) {
-            if (member.state() == MembershipState.ADMITTED && !game.ownsPlayer(member.token().playerId().value())) {
+            UUID playerId = member.token().playerId().value();
+            if (member.state() == MembershipState.ADMITTED && !game.ownsPlayer(playerId)) {
                 aggregate.depart(member.token());
+                if (aggregate.lifecycle() != MatchLifecycle.RUNNING) entry.touchedPlayers.remove(playerId);
             }
         }
     }
@@ -252,6 +263,9 @@ public final class NetworkBackendRegistry implements AutoCloseable {
                 && !aggregate.lifecycle().canTransitionTo(MatchLifecycle.CLOSING)) return;
         if (aggregate.lifecycle() != MatchLifecycle.CLOSING) aggregate.requestClose();
         if (entry.tickTask != null) entry.tickTask.cancel();
+        java.util.Set<UUID> returnPlayers = new java.util.LinkedHashSet<>(entry.touchedPlayers);
+        returnPlayers.addAll(entry.runtime.game().queue());
+        if (entry.runtime.game().session() != null) returnPlayers.addAll(entry.runtime.game().session().participants());
         boolean runtimeClean = entry.runtime.shutdown();
         if (!runtimeClean) {
             cleanShutdown = false;
@@ -263,8 +277,15 @@ public final class NetworkBackendRegistry implements AutoCloseable {
         }
         CleanupResult worldResult = worlds.destroy(entry.world);
         aggregate.recordCleanupResult(worldResult);
-        if (worldResult.isComplete() && allocator.retireClosed(new MatchId(id))) entries.remove(id, entry);
-        else cleanShutdown = false;
+        if (worldResult.isComplete() && allocator.retireClosed(new MatchId(id))) {
+            entries.remove(id, entry);
+            for (UUID playerId : returnPlayers) {
+                if (Bukkit.getPlayer(playerId) != null) {
+                    plugin.getServer().getScheduler().runTaskAsynchronously(plugin,
+                            () -> sendLobbyReturn(playerId));
+                }
+            }
+        } else cleanShutdown = false;
     }
 
     private <T> T callMain(java.util.concurrent.Callable<T> operation) throws Exception {
@@ -278,6 +299,44 @@ public final class NetworkBackendRegistry implements AutoCloseable {
         } catch (TimeoutException timeout) {
             future.cancel(false);
             throw timeout;
+        }
+    }
+
+    /** Prepare an idle/queued player safely, then request a real Velocity connection to the Hub. */
+    public String requestLobbyReturn(UUID playerId) {
+        if (!accepting.get() || velocityClient == null) return "BACKEND_CLOSED";
+        try {
+            boolean prepared = callMain(() -> {
+                Player player = Bukkit.getPlayer(playerId);
+                if (player == null || !player.isOnline()) return false;
+                for (Entry entry : entries.values()) {
+                    GameManager game = entry.runtime.game();
+                    if (game.session() != null && game.session().isParticipant(playerId)) return false;
+                    if (game.isQueued(player)) {
+                        game.leave(player);
+                        entry.touchedPlayers.remove(playerId);
+                        if (entry.runtime.playerStates().has(playerId)
+                                && !entry.runtime.playerStates().restore(player)) return false;
+                    }
+                }
+                return true;
+            });
+            if (!prepared) return "ACTIVE_MATCH_OR_PLAYER_OFFLINE";
+            return sendLobbyReturn(playerId);
+        } catch (Exception failure) {
+            return "RETURN_FAILED";
+        }
+    }
+
+    private String sendLobbyReturn(UUID playerId) {
+        NetworkMessage request = new NetworkMessage(NetworkMessage.Type.RETURN_REQUEST, UUID.randomUUID(),
+                playerId, settings.identity(), settings.lobbyServer(), 0, 0, 0, "", "", "");
+        try {
+            NetworkMessage response = velocityClient.exchange(request);
+            return response.type() == NetworkMessage.Type.ADMISSION_RESULT
+                    && response.status().equals("RETURN_PENDING") ? "RETURN_PENDING" : response.status();
+        } catch (IOException | RuntimeException failure) {
+            return "PROXY_UNAVAILABLE";
         }
     }
 
@@ -333,6 +392,7 @@ public final class NetworkBackendRegistry implements AutoCloseable {
         private final MatchRuntime runtime;
         private BukkitTask tickTask;
         private int lastCountdown = -1;
+        private final java.util.Set<UUID> touchedPlayers = new java.util.LinkedHashSet<>();
         private Entry(ManagedMatchWorlds.OwnedWorld world, MatchRuntime runtime) {
             this.world = world; this.runtime = runtime;
         }

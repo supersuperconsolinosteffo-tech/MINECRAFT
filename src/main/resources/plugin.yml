@@ -9,7 +9,7 @@ folia-supported: false
 # SkinsRestorer is optional: when it is installed the clone skin comes from its player skins
 # (the same skin the player is actually wearing). Without it the plugin uses the player's own
 # signed profile textures. It is never a hard dependency.
-softdepend: [SkinsRestorer]
+softdepend: [SkinsRestorer, Citizens]
 
 commands:
   maceroulette:

@@ -15,11 +15,24 @@ network:
     port: 25588
     # Must name the authenticated Velocity peer identity. Empty is intentionally invalid for backend mode.
     peers: []
+    velocity-host: 127.0.0.1
+    velocity-port: 25589
+    velocity-identity: velocity-main
+    lobby-server: hub
     # Read the key from this process environment variable; never paste secrets into config.yml.
     secret-env: MACE_NETWORK_SECRET
     max-matches: 32
     workers: 4
     queue-capacity: 64
+  frontend:
+    identity: hub-paper
+    # Velocity private control endpoint; destination is its configured backend server key.
+    velocity-host: 127.0.0.1
+    velocity-port: 25589
+    velocity-identity: velocity-main
+    destination: mace-backend
+    secret-env: MACE_NETWORK_SECRET
+    timeout-ms: 8000
 
 match:
   # Minimum players required before the automatic countdown starts (4 = spec default).

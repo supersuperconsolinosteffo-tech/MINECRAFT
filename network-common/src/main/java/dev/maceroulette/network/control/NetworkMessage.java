@@ -57,8 +57,8 @@ public record NetworkMessage(Type type, UUID requestId, UUID playerId, String so
                             "rejected reservation must not disclose a ticket");
                 }
             }
-            case ARRIVAL_REQUEST -> require(matchId > 0 && generation > 0 && !token.isBlank()
-                    && !target.isBlank(), "invalid arrival request");
+            case ARRIVAL_REQUEST -> require(matchId > 0 && generation > 0 && expiresAtMillis > 0
+                    && !token.isBlank() && !source.isBlank() && !target.isBlank(), "invalid arrival request");
             case ADMISSION_RESULT -> {
                 require(!status.isBlank(), "admission result requires status");
                 if (status.equals("ADMITTED")) require(matchId > 0 && generation > 0, "admission missing identity");
