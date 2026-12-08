@@ -13,7 +13,11 @@ import dev.maceroulette.network.domain.PlayAgainResult;
 import dev.maceroulette.network.domain.PlayerId;
 import dev.maceroulette.network.domain.ReservationToken;
 import dev.maceroulette.network.control.SecureControlFrame;
+import dev.maceroulette.network.domain.DurableMatchIdStore;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 
 import java.util.ArrayList;
@@ -44,6 +48,7 @@ final class NetworkDomainTests {
         deterministicIsolationAndIdempotency(check);
         concurrentAllocationIsAtomic(check);
         authenticatedControlFrames(check);
+        durableMatchIds(check);
     }
 
     private static void authenticatedControlFrames(BiConsumer<String, Boolean> check) {
@@ -88,6 +93,42 @@ final class NetworkDomainTests {
 
     private static boolean throwsIllegalArgument(Runnable operation) {
         try { operation.run(); return false; } catch (IllegalArgumentException expected) { return true; }
+    }
+
+    private static void durableMatchIds(BiConsumer<String, Boolean> check) {
+        Path directory = null;
+        try {
+            directory = Files.createTempDirectory("mace-match-ids-");
+            Path file = directory.resolve("next-id.bin");
+            try (DurableMatchIdStore ids = new DurableMatchIdStore(file)) {
+                check.accept("durable match IDs begin at one and burn before returning",
+                        ids.allocate().value() == 1 && ids.allocate().value() == 2 && ids.nextId() == 3);
+            }
+            try (DurableMatchIdStore reopened = new DurableMatchIdStore(file)) {
+                check.accept("durable match ID resumes monotonically after close and reopen",
+                        reopened.allocate().value() == 3);
+            }
+            Files.write(file, new byte[]{1, 2, 3});
+            boolean corruptRejected;
+            try (DurableMatchIdStore ignored = new DurableMatchIdStore(file)) {
+                corruptRejected = false;
+            } catch (IOException expected) {
+                corruptRejected = true;
+            }
+            check.accept("corrupt durable ID state fails closed without reuse", corruptRejected);
+        } catch (IOException failure) {
+            check.accept("durable ID persistence test completes on a local filesystem", false);
+        } finally {
+            if (directory != null) {
+                try {
+                    Files.deleteIfExists(directory.resolve("next-id.bin"));
+                    Files.deleteIfExists(directory.resolve("next-id.bin.lock"));
+                    Files.deleteIfExists(directory);
+                } catch (IOException ignored) {
+                    // Temporary test files are not production state.
+                }
+            }
+        }
     }
 
     private static void identityAndLifecycle(BiConsumer<String, Boolean> check) {
