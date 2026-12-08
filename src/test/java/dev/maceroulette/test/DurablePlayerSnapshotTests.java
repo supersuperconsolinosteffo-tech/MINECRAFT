@@ -16,13 +16,14 @@ final class DurablePlayerSnapshotTests {
         Path directory = null;
         try {
             directory = Files.createTempDirectory("mace-player-snapshot-");
-            DurablePlayerSnapshotStore store = new DurablePlayerSnapshotStore(directory);
+            Path storeRoot = directory.resolve("main");
+            DurablePlayerSnapshotStore store = new DurablePlayerSnapshotStore(storeRoot);
             UUID player = UUID.fromString("a4aab18c-7cc1-43a4-bd27-740000000001");
             byte[] payload = new byte[]{0, 1, 2, 3, (byte) 0xff};
             DurablePlayerSnapshotStore.Record captured = new DurablePlayerSnapshotStore.Record(
                     player, "match-42", 9, "CAPTURED", payload);
             store.save(captured);
-            byte[] wire = Files.readAllBytes(directory.resolve(player + ".snapshot"));
+            byte[] wire = Files.readAllBytes(storeRoot.resolve(player + ".snapshot"));
             int headerBytes = Integer.BYTES * 3 + Long.BYTES * 3 + 2;
             check.accept("snapshot envelope includes all fixed header fields and checksum",
                     wire.length == headerBytes + "match-42".length() + payload.length + 32);
@@ -35,7 +36,7 @@ final class DurablePlayerSnapshotTests {
                     captured.payload()[0] == 0);
             store.save(captured);
             check.accept("identical retry is idempotent without replacing durable state",
-                    Arrays.equals(wire, Files.readAllBytes(directory.resolve(player + ".snapshot"))));
+                    Arrays.equals(wire, Files.readAllBytes(storeRoot.resolve(player + ".snapshot"))));
             boolean overwriteRejected = false;
             try {
                 store.save(new DurablePlayerSnapshotStore.Record(player, "match-43", 10, "CAPTURED", payload));
