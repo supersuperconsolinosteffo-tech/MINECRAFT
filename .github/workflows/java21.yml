@@ -32,8 +32,18 @@ jobs:
           java -version
           javac -version
 
-      - name: Compile and package plugin
-        run: ./build.sh
+      - name: Reproducible Java 21 build
+        run: |
+          ./build.sh
+          first_hash="$(sha256sum dist/MaceRoulette-*.jar | awk '{print $1}')"
+          ./build.sh
+          second_hash="$(sha256sum dist/MaceRoulette-*.jar | awk '{print $1}')"
+          if [[ "$first_hash" != "$second_hash" ]]; then
+            echo 'Two clean builds produced different plugin JAR bytes.' >&2
+            exit 1
+          fi
+          printf 'Reproducible plugin JAR SHA-256: `%s`\n' "$second_hash" >> "$GITHUB_STEP_SUMMARY"
+          (cd dist && sha256sum MaceRoulette-*.jar > SHA256SUMS)
 
       - name: Run full server-independent test suite
         shell: bash
@@ -62,6 +72,8 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: MaceRoulette-${{ github.sha }}
-          path: dist/MaceRoulette-*.jar
+          path: |
+            dist/MaceRoulette-*.jar
+            dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
