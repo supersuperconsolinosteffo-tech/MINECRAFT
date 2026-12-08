@@ -1,0 +1,483 @@
+package dev.maceroulette.test;
+
+import dev.maceroulette.network.domain.AllocationResult;
+import dev.maceroulette.network.domain.CleanupResult;
+import dev.maceroulette.network.domain.CreationPolicy;
+import dev.maceroulette.network.domain.MatchAggregate;
+import dev.maceroulette.network.domain.MatchAllocator;
+import dev.maceroulette.network.domain.MatchId;
+import dev.maceroulette.network.domain.MatchLifecycle;
+import dev.maceroulette.network.domain.MembershipState;
+import dev.maceroulette.network.domain.MembershipToken;
+import dev.maceroulette.network.domain.PlayAgainResult;
+import dev.maceroulette.network.domain.PlayerId;
+import dev.maceroulette.network.domain.ReservationToken;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.function.BiConsumer;
+
+/** Deterministic tests for the isolated Phase 3A network domain. */
+final class NetworkDomainTests {
+
+    private NetworkDomainTests() {
+    }
+
+    static void run(BiConsumer<String, Boolean> check) {
+        identityAndLifecycle(check);
+        allocatorSelectionAndCreation(check);
+        reservationAndTokenSafety(check);
+        capacityAndCountdown(check);
+        playAgainAndFallback(check);
+        cleanupContract(check);
+        deterministicIsolationAndIdempotency(check);
+        concurrentAllocationIsAtomic(check);
+    }
+
+    private static void identityAndLifecycle(BiConsumer<String, Boolean> check) {
+        MatchAggregate match = new MatchAggregate(new MatchId(41), 7);
+        check.accept("match identity retains deterministic ID and generation",
+                match.id().value() == 41 && match.generation() == 7 && match.version() == 0);
+        check.accept("new match begins waiting with empty membership", match.lifecycle() == MatchLifecycle.WAITING
+                && match.capacityUsed() == 0 && match.eligiblePlayerCount() == 0);
+        check.accept("waiting cannot jump directly to running",
+                match.transitionTo(MatchLifecycle.RUNNING)
+                        == MatchAggregate.LifecycleTransitionStatus.INVALID_TRANSITION);
+        check.accept("countdown cannot begin below minimum",
+                match.transitionTo(MatchLifecycle.COUNTDOWN)
+                        == MatchAggregate.LifecycleTransitionStatus.PRECONDITION_FAILED);
+        check.accept("lifecycle exposes no direct waiting-to-closed edge",
+                !MatchLifecycle.WAITING.canTransitionTo(MatchLifecycle.CLOSED));
+
+        admit(match, player(1));
+        admit(match, player(2));
+        admit(match, player(3));
+        check.accept("three admitted players remain waiting", match.lifecycle() == MatchLifecycle.WAITING);
+        admit(match, player(4));
+        check.accept("fourth admitted player moves waiting to countdown",
+                match.lifecycle() == MatchLifecycle.COUNTDOWN);
+        check.accept("countdown to starting is blocked before four seconds elapse",
+                match.transitionTo(MatchLifecycle.STARTING)
+                        == MatchAggregate.LifecycleTransitionStatus.PRECONDITION_FAILED);
+        check.accept("waiting-to-countdown and countdown-to-starting are legal directed edges",
+                MatchLifecycle.WAITING.canTransitionTo(MatchLifecycle.COUNTDOWN)
+                        && MatchLifecycle.COUNTDOWN.canTransitionTo(MatchLifecycle.STARTING));
+        check.accept("countdown reaching zero enters starting",
+                match.advanceCountdown(MatchAggregate.COUNTDOWN_SECONDS) == MatchAggregate.CountdownStatus.STARTING
+                        && match.lifecycle() == MatchLifecycle.STARTING);
+        check.accept("starting enters running with four eligible players",
+                match.transitionTo(MatchLifecycle.RUNNING)
+                        == MatchAggregate.LifecycleTransitionStatus.TRANSITIONED);
+        check.accept("running cannot return to waiting",
+                match.transitionTo(MatchLifecycle.WAITING)
+                        == MatchAggregate.LifecycleTransitionStatus.INVALID_TRANSITION);
+
+        MatchAggregate belowMinimum = readyToStart(10, 10);
+        MembershipToken departing = belowMinimum.membershipFor(player(10)).orElseThrow().token();
+        belowMinimum.depart(departing);
+        check.accept("start is rejected if eligible count falls below four before start commits",
+                belowMinimum.lifecycle() == MatchLifecycle.WAITING
+                        && belowMinimum.transitionTo(MatchLifecycle.RUNNING)
+                        == MatchAggregate.LifecycleTransitionStatus.INVALID_TRANSITION);
+    }
+
+    private static void allocatorSelectionAndCreation(BiConsumer<String, Boolean> check) {
+        MatchAllocator allocator = new MatchAllocator();
+        MatchAggregate first = allocator.createMatch();
+        MatchAggregate second = allocator.createMatch();
+        MatchAggregate third = allocator.createMatch();
+        check.accept("explicit match creation allocates deterministic increasing numeric IDs",
+                first.id().value() == 1 && second.id().value() == 2 && third.id().value() == 3
+                        && first.generation() < second.generation());
+
+        AllocationResult lowest = allocator.allocate(player(100), Optional.empty(), CreationPolicy.EXISTING_ONLY);
+        check.accept("allocator selects the lowest numeric eligible match, not the most populated",
+                lowest.status() == AllocationResult.Status.RESERVED_EXISTING
+                        && lowest.matchId().orElseThrow().equals(first.id()));
+
+        MatchAllocator skips = new MatchAllocator();
+        MatchAggregate full = skips.createMatch();
+        fillToEight(full, 200);
+        MatchAggregate closing = skips.createMatch();
+        closing.requestClose();
+        MatchAggregate closed = skips.createMatch();
+        closed.requestClose();
+        closed.recordCleanupResult(CleanupResult.complete("verified"));
+        MatchAggregate eligible = skips.createMatch();
+        AllocationResult selected = skips.allocate(player(300), Optional.empty(), CreationPolicy.EXISTING_ONLY);
+        check.accept("full, closing, and closed matches are skipped",
+                selected.matchId().orElseThrow().equals(eligible.id())
+                        && full.lifecycle() != MatchLifecycle.CLOSED
+                        && closing.lifecycle() == MatchLifecycle.CLOSING
+                        && closed.lifecycle() == MatchLifecycle.CLOSED);
+
+        MatchAllocator noMatch = new MatchAllocator();
+        noMatch.createMatch().requestClose();
+        AllocationResult absent = noMatch.allocate(player(400), Optional.empty(), CreationPolicy.EXISTING_ONLY);
+        check.accept("existing-only allocation reports no eligible match without creating one",
+                absent.status() == AllocationResult.Status.NO_ELIGIBLE_MATCH && noMatch.matches().size() == 1);
+        AllocationResult created = noMatch.allocate(player(400), Optional.empty(), CreationPolicy.CREATE_IF_NEEDED);
+        check.accept("creation policy explicitly creates and reserves a new logical match",
+                created.status() == AllocationResult.Status.RESERVED_NEW
+                        && created.matchId().orElseThrow().value() == 2
+                        && noMatch.matches().size() == 2);
+    }
+
+    private static void reservationAndTokenSafety(BiConsumer<String, Boolean> check) {
+        MatchAggregate match = new MatchAggregate(new MatchId(5), 2);
+        PlayerId player = player(501);
+        MatchAggregate.ReservationAttempt first = match.reserve(player);
+        MatchAggregate.ReservationAttempt duplicate = match.reserve(player);
+        check.accept("reservation is distinct from membership and duplicate reserve is idempotent",
+                first.status() == MatchAggregate.ReservationStatus.RESERVED
+                        && duplicate.status() == MatchAggregate.ReservationStatus.ALREADY_RESERVED
+                        && first.token().equals(duplicate.token())
+                        && match.membershipFor(player).isEmpty()
+                        && match.capacityUsed() == 1 && match.eligiblePlayerCount() == 0);
+        ReservationToken token = first.token().orElseThrow();
+        MatchAggregate.ConfirmationAttempt confirmation = match.confirm(token);
+        check.accept("exact reservation confirmation creates admitted membership",
+                confirmation.status() == MatchAggregate.ConfirmationStatus.ADMITTED
+                        && match.membershipFor(player).orElseThrow().state() == MembershipState.ADMITTED
+                        && match.capacityUsed() == 1 && match.eligiblePlayerCount() == 1);
+        check.accept("repeated confirmation is safe and returns the same membership token",
+                match.confirm(token).status() == MatchAggregate.ConfirmationStatus.ALREADY_CONFIRMED
+                        && match.confirm(token).token().equals(confirmation.token()));
+        check.accept("admitted player cannot create a second reservation in the same match",
+                match.reserve(player).status() == MatchAggregate.ReservationStatus.ALREADY_MEMBER);
+
+        MatchAggregate stale = new MatchAggregate(new MatchId(6), 3);
+        PlayerId stalePlayer = player(602);
+        ReservationToken old = stale.reserve(stalePlayer).token().orElseThrow();
+        check.accept("reservation cancellation releases capacity exactly once",
+                stale.cancelReservation(old) == MatchAggregate.ReservationCancellationStatus.CANCELLED
+                        && stale.cancelReservation(old)
+                        == MatchAggregate.ReservationCancellationStatus.ALREADY_CANCELLED
+                        && stale.capacityUsed() == 0);
+        ReservationToken newer = stale.reserve(stalePlayer).token().orElseThrow();
+        check.accept("stale confirmation and cancellation cannot affect a newer reservation",
+                !old.equals(newer)
+                        && stale.confirm(old).status() == MatchAggregate.ConfirmationStatus.STALE_RESERVATION
+                        && stale.cancelReservation(old)
+                        == MatchAggregate.ReservationCancellationStatus.ALREADY_CANCELLED
+                        && stale.reservationFor(stalePlayer).orElseThrow().equals(newer));
+        check.accept("new reservation remains confirmable after stale operations",
+                stale.confirm(newer).status() == MatchAggregate.ConfirmationStatus.ADMITTED);
+
+        MatchAggregate generationMatch = new MatchAggregate(new MatchId(7), 11);
+        PlayerId generationPlayer = player(703);
+        ReservationToken valid = generationMatch.reserve(generationPlayer).token().orElseThrow();
+        ReservationToken wrongGeneration = new ReservationToken(valid.matchId(), valid.matchGeneration() + 1,
+                valid.playerId(), valid.sequence());
+        check.accept("wrong match generation is rejected as stale",
+                generationMatch.confirm(wrongGeneration).status()
+                        == MatchAggregate.ConfirmationStatus.STALE_RESERVATION);
+        MembershipToken member = generationMatch.confirm(valid).token().orElseThrow();
+        MembershipToken staleMember = new MembershipToken(member.matchId(), member.matchGeneration() + 1,
+                member.playerId(), member.sequence());
+        check.accept("stale membership token cannot depart the current member",
+                generationMatch.depart(staleMember) == MatchAggregate.MembershipMutationStatus.STALE_MEMBERSHIP
+                        && generationMatch.membershipFor(generationPlayer).orElseThrow().state()
+                        == MembershipState.ADMITTED);
+
+        MatchAggregate closing = new MatchAggregate(new MatchId(8), 12);
+        ReservationToken pending = closing.reserve(player(804)).token().orElseThrow();
+        closing.requestClose();
+        check.accept("closing invalidates pending reservation and stops further admission",
+                closing.reserve(player(805)).status() == MatchAggregate.ReservationStatus.NOT_ACCEPTING
+                        && closing.confirm(pending).status()
+                        == MatchAggregate.ConfirmationStatus.STALE_RESERVATION);
+    }
+
+    private static void capacityAndCountdown(BiConsumer<String, Boolean> check) {
+        MatchAggregate match = new MatchAggregate(new MatchId(20), 20);
+        admit(match, player(2001));
+        admit(match, player(2002));
+        admit(match, player(2003));
+        check.accept("countdown does not start at three eligible players",
+                match.lifecycle() == MatchLifecycle.WAITING && match.countdownRemainingSeconds() == 0);
+        admit(match, player(2004));
+        check.accept("countdown starts at exactly four eligible admitted players and exactly four seconds",
+                match.lifecycle() == MatchLifecycle.COUNTDOWN
+                        && match.eligiblePlayerCount() == 4
+                        && match.countdownRemainingSeconds() == MatchAggregate.COUNTDOWN_SECONDS);
+        match.advanceCountdown(1);
+        int remaining = match.countdownRemainingSeconds();
+        admit(match, player(2005));
+        check.accept("late arrival does not restart the running countdown",
+                match.lifecycle() == MatchLifecycle.COUNTDOWN && match.countdownRemainingSeconds() == remaining);
+        check.accept("countdown advances through explicit deterministic time only",
+                match.advanceCountdown(2) == MatchAggregate.CountdownStatus.ADVANCED
+                        && match.countdownRemainingSeconds() == 1);
+        check.accept("negative elapsed time is rejected without changing countdown",
+                match.advanceCountdown(-1) == MatchAggregate.CountdownStatus.INVALID_SECONDS
+                        && match.countdownRemainingSeconds() == 1);
+        check.accept("countdown reaches starting after its remaining explicit second",
+                match.advanceCountdown(1) == MatchAggregate.CountdownStatus.STARTING
+                        && match.lifecycle() == MatchLifecycle.STARTING);
+        check.accept("all five admitted players remain represented after countdown",
+                match.eligiblePlayerCount() == 5 && match.capacityUsed() == 5);
+
+        MatchAggregate cancels = new MatchAggregate(new MatchId(21), 21);
+        List<MembershipToken> members = new java.util.ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            members.add(admit(cancels, player(2100 + i)));
+        }
+        check.accept("fourth arrival starts countdown at four seconds", cancels.countdownRemainingSeconds() == 4);
+        cancels.depart(members.get(0));
+        check.accept("dropping below four cancels countdown and returns to waiting",
+                cancels.lifecycle() == MatchLifecycle.WAITING && cancels.countdownRemainingSeconds() == 0
+                        && cancels.eligiblePlayerCount() == 3);
+        admit(cancels, player(2100));
+        check.accept("recrossing four starts a fresh four-second countdown",
+                cancels.lifecycle() == MatchLifecycle.COUNTDOWN
+                        && cancels.countdownRemainingSeconds() == MatchAggregate.COUNTDOWN_SECONDS);
+
+        MatchAggregate full = new MatchAggregate(new MatchId(22), 22);
+        fillToEight(full, 2200);
+        check.accept("eighth admitted player fills the match at capacity eight",
+                full.eligiblePlayerCount() == 8 && full.capacityUsed() == 8 && full.availableCapacity() == 0);
+        check.accept("ninth reservation is rejected", full.reserve(player(2299)).status()
+                == MatchAggregate.ReservationStatus.FULL);
+
+        MatchAggregate reservations = new MatchAggregate(new MatchId(23), 23);
+        for (int i = 0; i < 8; i++) {
+            reservations.reserve(player(2300 + i));
+        }
+        check.accept("reservations consume capacity but do not count toward start eligibility",
+                reservations.capacityUsed() == 8 && reservations.eligiblePlayerCount() == 0
+                        && reservations.lifecycle() == MatchLifecycle.WAITING
+                        && reservations.reserve(player(2399)).status() == MatchAggregate.ReservationStatus.FULL);
+    }
+
+    private static void playAgainAndFallback(BiConsumer<String, Boolean> check) {
+        MatchAllocator allocator = new MatchAllocator();
+        MatchAggregate source = allocator.createMatch();
+        MatchAggregate lowestTarget = allocator.createMatch();
+        allocator.createMatch();
+        MembershipToken eliminated = runningMatchWithOneEliminated(source, 3000);
+        PlayerId player = eliminated.playerId();
+        PlayAgainResult result = allocator.playAgain(player, source.id(), CreationPolicy.EXISTING_ONLY);
+        check.accept("Play Again reserves the lowest eligible different match",
+                result.status() == PlayAgainResult.Status.RESERVED_EXISTING
+                        && result.targetMatch().orElseThrow().equals(lowestTarget.id()));
+        check.accept("Play Again never selects its source match",
+                result.reservation().orElseThrow().matchId().equals(lowestTarget.id())
+                        && !result.reservation().orElseThrow().matchId().equals(source.id()));
+        check.accept("reservation leaves source membership eliminated until target admission",
+                source.membershipFor(player).orElseThrow().state() == MembershipState.ELIMINATED);
+        MatchAggregate.ConfirmationAttempt admitted = allocator.confirm(result.reservation().orElseThrow());
+        check.accept("target confirmation admits player and departs inactive source attachment",
+                admitted.status() == MatchAggregate.ConfirmationStatus.ADMITTED
+                        && lowestTarget.membershipFor(player).orElseThrow().state() == MembershipState.ADMITTED
+                        && source.membershipFor(player).orElseThrow().state() == MembershipState.DEPARTED);
+
+        MatchAllocator fallbackAllocator = new MatchAllocator();
+        MatchAggregate onlySource = fallbackAllocator.createMatch();
+        MembershipToken eliminatedForFallback = runningMatchWithOneEliminated(onlySource, 3100);
+        PlayAgainResult fallback = fallbackAllocator.playAgain(eliminatedForFallback.playerId(), onlySource.id(),
+                CreationPolicy.EXISTING_ONLY);
+        check.accept("no-capacity Play Again result explicitly communicates spectator fallback",
+                fallback.status() == PlayAgainResult.Status.SPECTATOR_FALLBACK
+                        && fallback.targetMatch().isEmpty() && fallback.reservation().isEmpty());
+        check.accept("fallback retains a non-playing spectator in source without freeing its capacity slot",
+                onlySource.membershipFor(eliminatedForFallback.playerId()).orElseThrow().state()
+                        == MembershipState.SPECTATOR
+                        && onlySource.eligiblePlayerCount() == 3 && onlySource.capacityUsed() == 4);
+
+        MatchAllocator createOnAgain = new MatchAllocator();
+        MatchAggregate loneSource = createOnAgain.createMatch();
+        MembershipToken eliminatedForCreate = runningMatchWithOneEliminated(loneSource, 3200);
+        PlayAgainResult created = createOnAgain.playAgain(eliminatedForCreate.playerId(), loneSource.id(),
+                CreationPolicy.CREATE_IF_NEEDED);
+        check.accept("Play Again may explicitly create a new target when policy permits",
+                created.status() == PlayAgainResult.Status.RESERVED_NEW
+                        && created.targetMatch().orElseThrow().value() != loneSource.id().value());
+
+        check.accept("non-eliminated player cannot invoke Play Again",
+                createOnAgain.playAgain(player(3999), loneSource.id(), CreationPolicy.EXISTING_ONLY).status()
+                        == PlayAgainResult.Status.PLAYER_NOT_ELIGIBLE);
+    }
+
+    private static void cleanupContract(BiConsumer<String, Boolean> check) {
+        check.accept("cleanup outcomes are exactly COMPLETE, FAILED, and UNKNOWN",
+                Set.of(CleanupResult.Status.values()).equals(Set.of(
+                        CleanupResult.Status.COMPLETE, CleanupResult.Status.FAILED, CleanupResult.Status.UNKNOWN)));
+
+        MatchAggregate failed = new MatchAggregate(new MatchId(50), 50);
+        failed.requestClose();
+        check.accept("FAILED cleanup is structured and leaves match closing",
+                failed.recordCleanupResult(CleanupResult.failed("residual resource"))
+                        == MatchAggregate.CleanupUpdateStatus.RECORDED
+                        && failed.lifecycle() == MatchLifecycle.CLOSING
+                        && failed.cleanupResult().orElseThrow().status() == CleanupResult.Status.FAILED);
+        MatchAggregate unknown = new MatchAggregate(new MatchId(51), 51);
+        unknown.requestClose();
+        check.accept("UNKNOWN cleanup never closes the match",
+                unknown.recordCleanupResult(CleanupResult.unknown("verification incomplete"))
+                        == MatchAggregate.CleanupUpdateStatus.RECORDED
+                        && unknown.lifecycle() == MatchLifecycle.CLOSING);
+        MatchAggregate complete = new MatchAggregate(new MatchId(52), 52);
+        complete.requestClose();
+        check.accept("only COMPLETE cleanup closes the match",
+                complete.recordCleanupResult(CleanupResult.complete("all checked"))
+                        == MatchAggregate.CleanupUpdateStatus.CLOSED
+                        && complete.lifecycle() == MatchLifecycle.CLOSED);
+        check.accept("closed match is terminal and cannot accept reservations",
+                complete.transitionTo(MatchLifecycle.WAITING)
+                        == MatchAggregate.LifecycleTransitionStatus.INVALID_TRANSITION
+                        && complete.reserve(player(5200)).status()
+                        == MatchAggregate.ReservationStatus.NOT_ACCEPTING);
+    }
+
+    private static void deterministicIsolationAndIdempotency(BiConsumer<String, Boolean> check) {
+        MatchAllocator allocator = new MatchAllocator();
+        MatchAggregate first = allocator.createMatch();
+        MatchAggregate second = allocator.createMatch();
+        PlayerId shared = player(6001);
+        MembershipToken firstToken = admit(first, shared);
+        AllocationResult duplicateAcrossMatches = allocator.allocate(shared, Optional.empty(),
+                CreationPolicy.EXISTING_ONLY);
+        check.accept("allocator prevents duplicate active membership across matches",
+                duplicateAcrossMatches.status() == AllocationResult.Status.PLAYER_ALREADY_ATTACHED
+                        && second.membershipFor(shared).isEmpty());
+        check.accept("mutating one match does not change another match's state",
+                first.eligiblePlayerCount() == 1 && second.eligiblePlayerCount() == 0
+                        && second.capacityUsed() == 0);
+        check.accept("repeated departure is idempotent and releases exactly one capacity slot",
+                first.depart(firstToken) == MatchAggregate.MembershipMutationStatus.CHANGED
+                        && first.depart(firstToken) == MatchAggregate.MembershipMutationStatus.ALREADY_IN_STATE
+                        && first.capacityUsed() == 0);
+        ReservationToken newReservation = first.reserve(shared).token().orElseThrow();
+        MembershipToken newMembership = first.confirm(newReservation).token().orElseThrow();
+        check.accept("old membership token cannot depart a later attachment",
+                first.depart(firstToken) == MatchAggregate.MembershipMutationStatus.STALE_MEMBERSHIP
+                        && first.membershipFor(shared).orElseThrow().token().equals(newMembership)
+                        && first.membershipFor(shared).orElseThrow().state() == MembershipState.ADMITTED);
+
+        check.accept("directory exposes matches in stable numeric order",
+                allocator.matches().get(0).id().value() == 1
+                        && allocator.matches().get(1).id().value() == 2);
+    }
+
+    private static void concurrentAllocationIsAtomic(BiConsumer<String, Boolean> check) {
+        MatchAllocator samePlayerAllocator = new MatchAllocator();
+        samePlayerAllocator.createMatch();
+        List<PlayerId> repeatedPlayer = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            repeatedPlayer.add(player(7000));
+        }
+        List<AllocationResult> repeatedResults = allocateAtOnce(samePlayerAllocator, repeatedPlayer);
+        long reservedOnce = repeatedResults.stream()
+                .filter(result -> result.status() == AllocationResult.Status.RESERVED_EXISTING).count();
+        long duplicateReservations = repeatedResults.stream()
+                .filter(result -> result.status() == AllocationResult.Status.PLAYER_ALREADY_RESERVED).count();
+        check.accept("concurrent repeated allocation for one player creates exactly one reservation",
+                reservedOnce == 1 && duplicateReservations == repeatedPlayer.size() - 1
+                        && samePlayerAllocator.matches().get(0).capacityUsed() == 1);
+
+        MatchAllocator lastSeatAllocator = new MatchAllocator();
+        MatchAggregate oneSeatLeft = lastSeatAllocator.createMatch();
+        for (int i = 0; i < MatchAggregate.MAX_PLAYERS - 1; i++) {
+            admit(oneSeatLeft, player(7100 + i));
+        }
+        List<AllocationResult> competingResults = allocateAtOnce(lastSeatAllocator,
+                List.of(player(7190), player(7191)));
+        long oneSeatGranted = competingResults.stream()
+                .filter(result -> result.status() == AllocationResult.Status.RESERVED_EXISTING).count();
+        long oneSeatRejected = competingResults.stream()
+                .filter(result -> result.status() == AllocationResult.Status.NO_ELIGIBLE_MATCH).count();
+        check.accept("concurrent distinct requests cannot overbook the final capacity slot",
+                oneSeatGranted == 1 && oneSeatRejected == 1
+                        && oneSeatLeft.capacityUsed() == MatchAggregate.MAX_PLAYERS);
+    }
+
+    private static List<AllocationResult> allocateAtOnce(MatchAllocator allocator, List<PlayerId> players) {
+        ExecutorService executor = Executors.newFixedThreadPool(players.size());
+        CountDownLatch ready = new CountDownLatch(players.size());
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<AllocationResult>> futures = new ArrayList<>();
+        try {
+            for (PlayerId player : players) {
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    return allocator.allocate(player, Optional.empty(), CreationPolicy.EXISTING_ONLY);
+                }));
+            }
+            ready.await();
+            start.countDown();
+            List<AllocationResult> results = new ArrayList<>(players.size());
+            for (Future<AllocationResult> future : futures) {
+                results.add(future.get());
+            }
+            return List.copyOf(results);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("concurrent domain test interrupted", exception);
+        } catch (ExecutionException exception) {
+            throw new AssertionError("concurrent domain task failed", exception.getCause());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static MembershipToken runningMatchWithOneEliminated(MatchAggregate match, int playerBase) {
+        MembershipToken eliminated = null;
+        for (int i = 0; i < MatchAggregate.MIN_PLAYERS; i++) {
+            MembershipToken token = admit(match, player(playerBase + i));
+            if (i == 0) {
+                eliminated = token;
+            }
+        }
+        if (match.advanceCountdown(MatchAggregate.COUNTDOWN_SECONDS) != MatchAggregate.CountdownStatus.STARTING) {
+            throw new AssertionError("expected countdown to enter STARTING");
+        }
+        if (match.transitionTo(MatchLifecycle.RUNNING) != MatchAggregate.LifecycleTransitionStatus.TRANSITIONED) {
+            throw new AssertionError("expected match to enter RUNNING");
+        }
+        if (match.eliminate(eliminated) != MatchAggregate.MembershipMutationStatus.CHANGED) {
+            throw new AssertionError("expected first player to be eliminated");
+        }
+        return eliminated;
+    }
+
+    private static MembershipToken admit(MatchAggregate match, PlayerId player) {
+        MatchAggregate.ReservationAttempt reservation = match.reserve(player);
+        if (reservation.status() != MatchAggregate.ReservationStatus.RESERVED) {
+            throw new AssertionError("reservation failed for " + player + ": " + reservation.status());
+        }
+        MatchAggregate.ConfirmationAttempt confirmation = match.confirm(reservation.token().orElseThrow());
+        if (confirmation.status() != MatchAggregate.ConfirmationStatus.ADMITTED) {
+            throw new AssertionError("confirmation failed for " + player + ": " + confirmation.status());
+        }
+        return confirmation.token().orElseThrow();
+    }
+
+    private static MatchAggregate readyToStart(int matchId, int playerBase) {
+        MatchAggregate match = new MatchAggregate(new MatchId(matchId), matchId);
+        for (int i = 0; i < MatchAggregate.MIN_PLAYERS; i++) {
+            admit(match, player(playerBase + i));
+        }
+        match.advanceCountdown(MatchAggregate.COUNTDOWN_SECONDS);
+        return match;
+    }
+
+    private static void fillToEight(MatchAggregate match, int playerBase) {
+        for (int i = 0; i < MatchAggregate.MAX_PLAYERS; i++) {
+            admit(match, player(playerBase + i));
+        }
+    }
+
+    private static PlayerId player(long value) {
+        return new PlayerId(new UUID(0, value));
+    }
+}
