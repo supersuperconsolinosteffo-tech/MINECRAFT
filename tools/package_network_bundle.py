@@ -35,7 +35,6 @@ def main():
         'config/paper-backend.yml': dist / 'config-backend.yml',
         'config/velocity.properties': Path(__file__).resolve().parents[1] / 'velocity-plugin/src/main/resources/config.properties',
         'INSTALL.md': Path(__file__).resolve().parents[1] / 'docs/network/INSTALL_NETWORK.md',
-        'END_TO_END_STATUS.md': Path(__file__).resolve().parents[1] / 'docs/network/END_TO_END_STATUS.md',
     }
     for label, path in files.items():
         if not path.is_file():
