@@ -67,7 +67,7 @@ public final class SwapManager {
         if (plugin.config().swapEffects) {
             spawnEffects(origin);
             spawnEffects(destination);
-            for (Player viewer : plugin.getServer().getOnlinePlayers()) {
+            for (Player viewer : plugin.game().audiencePlayers()) {
                 viewer.playSound(viewer.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.6f, 1.6f);
             }
         }

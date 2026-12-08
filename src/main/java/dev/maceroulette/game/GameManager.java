@@ -81,6 +81,18 @@ public final class GameManager {
         return Set.copyOf(queue);
     }
 
+    /** Online players that belong to this match's queue or current session, never server-global. */
+    public List<Player> audiencePlayers() {
+        Set<UUID> recipients = new LinkedHashSet<>(queue);
+        if (session != null) recipients.addAll(session.participants());
+        List<Player> online = new ArrayList<>();
+        for (UUID uuid : recipients) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null && player.isOnline()) online.add(player);
+        }
+        return List.copyOf(online);
+    }
+
     public boolean isRunning() {
         return session != null && state.current().isInMatch();
     }
@@ -588,7 +600,7 @@ public final class GameManager {
         }
         Player assassin = Bukkit.getPlayer(picked.get());
         plugin.ui().broadcast("round.choosing");
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        for (Player player : audiencePlayers()) {
             plugin.ui().sound(player, Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, 0.7f, 0.8f);
         }
         updateBossBar();
@@ -709,7 +721,7 @@ public final class GameManager {
                 }
                 default -> plugin.ui().broadcast("round.failed");
             }
-            for (Player player : Bukkit.getOnlinePlayers()) {
+            for (Player player : audiencePlayers()) {
                 plugin.ui().sound(player, Sound.BLOCK_ANVIL_LAND, 0.5f, 0.7f);
             }
         }
@@ -744,7 +756,7 @@ public final class GameManager {
         double after = Math.max(cfg.minRadius, before - cfg.shrinkPerRound);
         if (after < before - 1.0E-4) {
             plugin.ui().broadcast("arena.shrinking");
-            for (Player player : Bukkit.getOnlinePlayers()) {
+            for (Player player : audiencePlayers()) {
                 plugin.ui().sound(player, Sound.BLOCK_BEACON_DEACTIVATE, 0.6f, 0.7f);
             }
             plugin.arena().shrink(after);
@@ -793,7 +805,7 @@ public final class GameManager {
         Player winner = Bukkit.getPlayer(winnerId);
         String name = winner != null ? winner.getName() : "A player";
         plugin.ui().broadcast("win.broadcast", "player", name);
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        for (Player player : audiencePlayers()) {
             plugin.ui().title(player, "win.title", "win.subtitle", "player", name);
             plugin.ui().sound(player, Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
             plugin.ui().particles(player.getLocation().add(0, 1, 0), Particle.FIREWORK, 40, 0.8);

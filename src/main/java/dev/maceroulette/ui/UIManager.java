@@ -3,8 +3,11 @@ package dev.maceroulette.ui;
 import dev.maceroulette.config.Messages;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.util.Text;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import net.kyori.adventure.bossbar.BossBar;
@@ -28,6 +31,8 @@ public final class UIManager {
     private ConfigModel config;
     private BossBar bossBar;
     private String bossBarText = "";
+    private Supplier<? extends Collection<Player>> audience = Bukkit::getOnlinePlayers;
+    private final Set<UUID> bossBarViewers = new HashSet<>();
 
     public UIManager(JavaPlugin plugin, Messages messages, ConfigModel config) {
         this.plugin = plugin;
@@ -39,6 +44,11 @@ public final class UIManager {
         this.config = config;
     }
 
+    /** Sets the sole audience for match output; callers must provide the committed match roster. */
+    public void setAudienceSupplier(Supplier<? extends Collection<Player>> audience) {
+        this.audience = java.util.Objects.requireNonNull(audience, "audience");
+    }
+
     public Messages messages() {
         return messages;
     }
@@ -47,16 +57,16 @@ public final class UIManager {
 
     public void broadcast(String key, String... placeholders) {
         Component message = messages.prefixed(key, placeholders);
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            player.sendMessage(message);
+        for (Player player : audience.get()) {
+            if (player != null && player.isOnline()) player.sendMessage(message);
         }
         plugin.getServer().getConsoleSender().sendMessage(message);
     }
 
     /** Sends an already rendered component to every player and the console. */
     public void broadcastRaw(net.kyori.adventure.text.Component message) {
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            player.sendMessage(message);
+        for (Player player : audience.get()) {
+            if (player != null && player.isOnline()) player.sendMessage(message);
         }
         plugin.getServer().getConsoleSender().sendMessage(message);
     }
@@ -111,6 +121,7 @@ public final class UIManager {
             bossBarText = text;
         }
         player.showBossBar(bossBar);
+        bossBarViewers.add(player.getUniqueId());
     }
 
     public void updateBossBar(String text, float progress) {
@@ -128,15 +139,16 @@ public final class UIManager {
         if (bossBar != null) {
             player.hideBossBar(bossBar);
         }
+        bossBarViewers.remove(player.getUniqueId());
     }
 
     public void hideBossBarAll() {
-        if (bossBar == null) {
-            return;
+        if (bossBar == null) return;
+        for (UUID uuid : Set.copyOf(bossBarViewers)) {
+            Player player = plugin.getServer().getPlayer(uuid);
+            if (player != null && player.isOnline()) player.hideBossBar(bossBar);
         }
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            player.hideBossBar(bossBar);
-        }
+        bossBarViewers.clear();
     }
 
     public boolean hasBossBar() {

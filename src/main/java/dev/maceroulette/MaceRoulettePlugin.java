@@ -74,6 +74,7 @@ public final class MaceRoulettePlugin extends JavaPlugin {
         swaps = new SwapManager(this);
         eliminations = new EliminationManager(this);
         game = new GameManager(this);
+        ui.setAudienceSupplier(() -> game == null ? java.util.List.of() : game.audiencePlayers());
 
         getServer().getPluginManager().registerEvents(new MatchListener(this), this);
         getServer().getPluginManager().registerEvents(freeze, this);

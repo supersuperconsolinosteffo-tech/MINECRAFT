@@ -2,12 +2,14 @@ package dev.maceroulette.game.clone;
 
 import dev.maceroulette.core.ClonePose;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -29,6 +31,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class PacketCloneRenderer implements CloneRenderer {
 
     private final JavaPlugin plugin;
+    private final Supplier<? extends Collection<Player>> viewers;
     private final Map<UUID, Clone> clones = new HashMap<>();
     private final AtomicBoolean active = new AtomicBoolean(false);
     private String status = "not initialised";
@@ -82,7 +85,13 @@ public final class PacketCloneRenderer implements CloneRenderer {
     private final PlayerSkinResolver skins;
 
     public PacketCloneRenderer(JavaPlugin plugin) {
+        this(plugin, Bukkit::getOnlinePlayers);
+    }
+
+    /** Creates a renderer whose raw packets can only reach its owner match's current audience. */
+    public PacketCloneRenderer(JavaPlugin plugin, Supplier<? extends Collection<Player>> viewers) {
         this.plugin = plugin;
+        this.viewers = java.util.Objects.requireNonNull(viewers, "viewers");
         this.skins = new PlayerSkinResolver(plugin);
         this.status = "probing server classes";
     }
@@ -1580,8 +1589,10 @@ public final class PacketCloneRenderer implements CloneRenderer {
     }
 
     private void sendToAll(Object packet) {
-        for (Player viewer : Bukkit.getOnlinePlayers()) {
-            send(viewer, packet);
+        Collection<Player> audience = viewers.get();
+        if (audience == null || audience.isEmpty()) return;
+        for (Player viewer : new ArrayList<>(audience)) {
+            if (viewer != null && viewer.isOnline()) send(viewer, packet);
         }
     }
 

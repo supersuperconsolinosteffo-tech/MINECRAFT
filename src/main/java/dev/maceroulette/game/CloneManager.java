@@ -58,7 +58,8 @@ public final class CloneManager {
             rendererStatus = "mannequin (forced by config)";
             return;
         }
-        PacketCloneRenderer packetRenderer = new PacketCloneRenderer(plugin);
+        PacketCloneRenderer packetRenderer = new PacketCloneRenderer(plugin,
+                () -> plugin.game() == null ? java.util.List.of() : plugin.game().audiencePlayers());
         if (packetRenderer.initialise()) {
             renderer = packetRenderer;
             rendererStatus = "packets (fake players)";
