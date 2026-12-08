@@ -12,6 +12,9 @@ import dev.maceroulette.network.domain.MembershipToken;
 import dev.maceroulette.network.domain.PlayAgainResult;
 import dev.maceroulette.network.domain.PlayerId;
 import dev.maceroulette.network.domain.ReservationToken;
+import dev.maceroulette.network.control.SecureControlFrame;
+
+import java.time.Instant;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -40,6 +43,51 @@ final class NetworkDomainTests {
         cleanupContract(check);
         deterministicIsolationAndIdempotency(check);
         concurrentAllocationIsAtomic(check);
+        authenticatedControlFrames(check);
+    }
+
+    private static void authenticatedControlFrames(BiConsumer<String, Boolean> check) {
+        byte[] secret = new byte[32];
+        java.util.Arrays.fill(secret, (byte) 0x5a);
+        Instant now = Instant.parse("2026-12-08T12:00:00Z");
+        UUID requestId = UUID.fromString("00000000-0000-0000-0000-000000000123");
+        SecureControlFrame frame = new SecureControlFrame("proxy-east", 1, now, now.plusSeconds(10),
+                requestId, new byte[]{1, 2, 3});
+        byte[] wire = frame.encode(secret);
+        SecureControlFrame.ReplayGuard guard = new SecureControlFrame.ReplayGuard();
+        SecureControlFrame decoded = SecureControlFrame.decode(wire, secret, now.plusSeconds(1), guard);
+        check.accept("authenticated control frame preserves bounded body and correlation ID",
+                decoded.sender().equals("proxy-east") && decoded.requestId().equals(requestId)
+                        && java.util.Arrays.equals(decoded.body(), new byte[]{1, 2, 3}));
+        check.accept("authenticated control frame consumes sequence only once",
+                throwsSecurity(() -> SecureControlFrame.decode(wire, secret, now.plusSeconds(1), guard)));
+        byte[] tampered = wire.clone();
+        tampered[tampered.length - 1] ^= 0x01;
+        check.accept("authenticated control frame rejects altered MAC-covered bytes",
+                throwsSecurity(() -> SecureControlFrame.decode(tampered, secret, now.plusSeconds(1),
+                        new SecureControlFrame.ReplayGuard())));
+        check.accept("authenticated control frame rejects expiration",
+                throwsSecurity(() -> SecureControlFrame.decode(wire, secret, now.plusSeconds(11),
+                        new SecureControlFrame.ReplayGuard())));
+        check.accept("authenticated control frame rejects weak configured secrets",
+                throwsIllegalArgument(() -> frame.encode(new byte[16])));
+        check.accept("replay state can be snapshotted and restored without sequence rollback",
+                guard.snapshot().get("proxy-east") == 1L);
+        SecureControlFrame.ReplayGuard restored = new SecureControlFrame.ReplayGuard();
+        restored.restore(guard.snapshot());
+        check.accept("restored replay high-water mark rejects a frame replay after restart",
+                throwsSecurity(() -> SecureControlFrame.decode(wire, secret, now.plusSeconds(1), restored)));
+        check.accept("replay-state restore rejects rollback atomically",
+                throwsIllegalArgument(() -> restored.restore(java.util.Map.of("proxy-east", 0L,
+                        "proxy-west", 4L))) && !restored.snapshot().containsKey("proxy-west"));
+    }
+
+    private static boolean throwsSecurity(Runnable operation) {
+        try { operation.run(); return false; } catch (SecurityException expected) { return true; }
+    }
+
+    private static boolean throwsIllegalArgument(Runnable operation) {
+        try { operation.run(); return false; } catch (IllegalArgumentException expected) { return true; }
     }
 
     private static void identityAndLifecycle(BiConsumer<String, Boolean> check) {
