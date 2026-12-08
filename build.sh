@@ -33,7 +33,7 @@ CP="$(ls "$ROOT"/libs/*.jar | grep -v ecj.jar | tr '\n' ':')"
 rm -rf "$CLASSES"
 mkdir -p "$CLASSES" "$ROOT/dist"
 
-echo "== compiling $(find "$ROOT/src/main/java" -name '*.java' | wc -l) source files with ECJ 3.37 (Java 21) =="
+echo "== compiling $(find "$ROOT/src/main/java" "$ROOT/network-common/src/main/java" -name '*.java' | wc -l) source files with ECJ 3.37 (Java 21) =="
 LOG="$OUT/compile.log"
 mkdir -p "$OUT"
 set +e
@@ -41,7 +41,7 @@ set +e
     -source 21 -target 21 \
     -classpath "$CP" \
     -d "$CLASSES" \
-    $(find "$ROOT/src/main/java" -name '*.java' | sort) > "$LOG" 2>&1
+    $(find "$ROOT/src/main/java" "$ROOT/network-common/src/main/java" -name '*.java' | sort) > "$LOG" 2>&1
 ECJ_STATUS=$?
 set -e
 if [ $ECJ_STATUS -ne 0 ] || grep -q "ERROR in" "$LOG"; then

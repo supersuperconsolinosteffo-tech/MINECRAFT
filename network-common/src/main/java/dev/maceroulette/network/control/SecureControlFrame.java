@@ -164,6 +164,36 @@ public final class SecureControlFrame {
         }
     }
 
+    /**
+     * Reads only the bounded unauthenticated sender hint so the caller can select a peer-specific
+     * replay guard before full authentication. The returned value is never authorization by itself.
+     */
+    static String peekSender(byte[] wire) {
+        Objects.requireNonNull(wire, "wire");
+        if (wire.length < PREFIX_BYTES + FIXED_HEADER_BYTES + 1 + MAC_BYTES
+                || wire.length > PREFIX_BYTES + MAX_FRAME_BYTES) throw new IllegalArgumentException("invalid frame size");
+        ByteBuffer input = ByteBuffer.wrap(wire);
+        int contentLength = input.getInt();
+        if (contentLength != input.remaining() || contentLength > MAX_FRAME_BYTES) {
+            throw new IllegalArgumentException("invalid frame length prefix");
+        }
+        input.position(PREFIX_BYTES + Integer.BYTES + 1);
+        int senderLength = Byte.toUnsignedInt(input.get());
+        if (senderLength < 1 || senderLength > MAX_SENDER_BYTES
+                || input.remaining() < Long.BYTES * 5 + Short.BYTES + senderLength + MAC_BYTES) {
+            throw new IllegalArgumentException("invalid sender hint");
+        }
+        input.position(input.position() + Long.BYTES * 5 + Short.BYTES);
+        byte[] sender = new byte[senderLength];
+        input.get(sender);
+        for (byte value : sender) {
+            int c = Byte.toUnsignedInt(value);
+            if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+                    || c == '-' || c == '_' || c == '.')) throw new IllegalArgumentException("invalid sender identifier");
+        }
+        return new String(sender, StandardCharsets.US_ASCII);
+    }
+
     /** Strict increasing sequence guard. Persist the high-water marks for replay resistance across restarts. */
     public static final class ReplayGuard {
         private final Map<String, Long> highestBySender = new HashMap<>();

@@ -13,6 +13,9 @@ import dev.maceroulette.network.domain.PlayAgainResult;
 import dev.maceroulette.network.domain.PlayerId;
 import dev.maceroulette.network.domain.ReservationToken;
 import dev.maceroulette.network.control.SecureControlFrame;
+import dev.maceroulette.network.control.NetworkMessage;
+import dev.maceroulette.network.control.AuthenticatedMessageCodec;
+import dev.maceroulette.network.control.AuthenticatedControlServer;
 import dev.maceroulette.network.domain.DurableMatchIdStore;
 import dev.maceroulette.game.clone.FakeEntityIdAllocator;
 
@@ -49,6 +52,9 @@ final class NetworkDomainTests {
         deterministicIsolationAndIdempotency(check);
         concurrentAllocationIsAtomic(check);
         authenticatedControlFrames(check);
+        applicationProtocolMessages(check);
+        authenticatedApplicationChannel(check);
+        authenticatedTransportLoopback(check);
         durableMatchIds(check);
         fakeEntityIdAllocation(check);
     }
@@ -95,6 +101,111 @@ final class NetworkDomainTests {
 
     private static boolean throwsIllegalArgument(Runnable operation) {
         try { operation.run(); return false; } catch (IllegalArgumentException expected) { return true; }
+    }
+
+    private static void applicationProtocolMessages(BiConsumer<String, Boolean> check) {
+        UUID correlation = UUID.fromString("a0000000-0000-4000-8000-000000000001");
+        UUID player = UUID.fromString("a0000000-0000-4000-8000-000000000002");
+        NetworkMessage reserve = new NetworkMessage(NetworkMessage.Type.RESERVE_REQUEST, correlation, player,
+                "hub-paper", "", 0, 0, 0, "", "", "");
+        check.accept("typed protocol preserves reservation requests and correlation identity",
+                NetworkMessage.decode(reserve.encode()).equals(reserve));
+        NetworkMessage ticket = new NetworkMessage(NetworkMessage.Type.RESERVATION_RESULT, correlation, player,
+                "", "mace-backend", 12, 31, 1_799_000_000_000L,
+                "0123456789abcdef0123456789abcdef0123456789A", "RESERVED", "");
+        NetworkMessage decoded = NetworkMessage.decode(ticket.encode());
+        check.accept("typed protocol preserves backend match generation and opaque reservation ticket",
+                decoded.equals(ticket) && decoded.matchId() == 12 && decoded.generation() == 31);
+        byte[] truncated = java.util.Arrays.copyOf(reserve.encode(), reserve.encode().length - 1);
+        check.accept("typed protocol rejects truncated and oversized application frames",
+                throwsIllegalArgument(() -> NetworkMessage.decode(truncated))
+                        && throwsIllegalArgument(() -> NetworkMessage.decode(new byte[NetworkMessage.MAX_BYTES + 1])));
+        check.accept("typed protocol refuses reservation success without a ticket or expiry",
+                throwsIllegalArgument(() -> new NetworkMessage(NetworkMessage.Type.RESERVATION_RESULT,
+                        correlation, player, "", "mace-backend", 12, 31, 0, "", "RESERVED", "")));
+    }
+
+    private static void authenticatedApplicationChannel(BiConsumer<String, Boolean> check) {
+        Instant now = Instant.parse("2026-12-08T00:00:00Z");
+        UUID request = UUID.fromString("a0000000-0000-4000-8000-000000000011");
+        UUID player = UUID.fromString("a0000000-0000-4000-8000-000000000012");
+        byte[] secret = new byte[32];
+        java.util.Arrays.fill(secret, (byte) 0x4c);
+        AuthenticatedMessageCodec sender = new AuthenticatedMessageCodec("hub-paper", secret,
+                new SecureControlFrame.ReplayGuard(), 0);
+        AuthenticatedMessageCodec receiver = new AuthenticatedMessageCodec("backend", secret,
+                new SecureControlFrame.ReplayGuard(), 0);
+        NetworkMessage message = new NetworkMessage(NetworkMessage.Type.RESERVE_REQUEST, request, player,
+                "hub-paper", "", 0, 0, 0, "", "", "");
+        byte[] wire = sender.encode(message, now, java.time.Duration.ofSeconds(15));
+        check.accept("authenticated typed channel binds sender identity and application correlation",
+                receiver.decode(wire, now, "hub-paper").equals(message));
+        check.accept("authenticated typed channel rejects a replayed sequence",
+                throwsSecurity(() -> receiver.decode(wire, now, "hub-paper")));
+        check.accept("authenticated typed channel rejects a mismatched expected peer",
+                throwsSecurity(() -> new AuthenticatedMessageCodec("other", secret,
+                        new SecureControlFrame.ReplayGuard(), 0).decode(wire, now, "proxy")));
+        byte[] wrongSecret = new byte[32];
+        check.accept("authenticated typed channel rejects forged traffic",
+                throwsSecurity(() -> new AuthenticatedMessageCodec("backend", wrongSecret,
+                        new SecureControlFrame.ReplayGuard(), 0).decode(wire, now, "hub-paper")));
+    }
+
+    private static boolean throwsSecurity(Runnable operation) {
+        try { operation.run(); return false; } catch (SecurityException expected) { return true; }
+    }
+
+    private static void authenticatedTransportLoopback(BiConsumer<String, Boolean> check) {
+        try {
+            byte[] secret = new byte[32];
+            java.util.Arrays.fill(secret, (byte) 0x27);
+            UUID requestId = UUID.fromString("a0000000-0000-4000-8000-000000000021");
+            UUID playerId = UUID.fromString("a0000000-0000-4000-8000-000000000022");
+            NetworkMessage request = new NetworkMessage(NetworkMessage.Type.RESERVE_REQUEST, requestId, playerId,
+                    "hub-paper", "", 0, 0, 0, "", "", "");
+            try (AuthenticatedControlServer server = new AuthenticatedControlServer(
+                    new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0),
+                    "backend", secret, Set.of("hub-paper"), 2, 8,
+                    (peer, message) -> new NetworkMessage(NetworkMessage.Type.RESERVATION_RESULT,
+                            message.requestId(), message.playerId(), "", "backend", 0, 0, 0,
+                            "", "REJECTED", "capacity unavailable"))) {
+                server.start();
+                byte[] wire = new AuthenticatedMessageCodec("hub-paper", secret,
+                        new SecureControlFrame.ReplayGuard(), 0)
+                        .encode(request, Instant.now(), java.time.Duration.ofSeconds(10));
+                NetworkMessage response = exchange(server.port(), wire, secret);
+                check.accept("bounded loopback control endpoint authenticates peers and dispatches one typed request",
+                        response != null && response.type() == NetworkMessage.Type.RESERVATION_RESULT
+                                && response.status().equals("REJECTED") && response.requestId().equals(requestId));
+                boolean replayRejected = exchange(server.port(), wire, secret) == null;
+                check.accept("loopback control endpoint rejects a replayed authenticated frame", replayRejected);
+            }
+        } catch (Exception failure) {
+            check.accept("bounded authenticated loopback transport completes request/replay checks", false);
+        }
+    }
+
+    private static NetworkMessage exchange(int port, byte[] wire, byte[] secret) throws IOException {
+        try (java.net.Socket socket = new java.net.Socket()) {
+            socket.connect(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), port), 1_000);
+            socket.setSoTimeout(1_000);
+            try (java.io.DataOutputStream output = new java.io.DataOutputStream(socket.getOutputStream());
+                    java.io.DataInputStream input = new java.io.DataInputStream(socket.getInputStream())) {
+                output.write(wire);
+                output.flush();
+                try {
+                    int length = input.readInt();
+                    if (length < 1 || length > SecureControlFrame.MAX_FRAME_BYTES) return null;
+                    byte[] responseWire = new byte[Integer.BYTES + length];
+                    java.nio.ByteBuffer.wrap(responseWire).putInt(length);
+                    input.readFully(responseWire, Integer.BYTES, length);
+                    return new AuthenticatedMessageCodec("hub-paper", secret,
+                            new SecureControlFrame.ReplayGuard(), 0).decode(responseWire, Instant.now(), "backend");
+                } catch (IOException | SecurityException rejected) {
+                    return null;
+                }
+            }
+        }
     }
 
     private static void durableMatchIds(BiConsumer<String, Boolean> check) {
