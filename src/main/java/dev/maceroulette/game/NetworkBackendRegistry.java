@@ -308,7 +308,13 @@ public final class NetworkBackendRegistry implements AutoCloseable {
                 else item.getValue().runtime.shutdown();
             }
         }
-        if (durableIds != null) durableIds.close();
+        if (durableIds != null) {
+            try { durableIds.close(); }
+            catch (IOException failure) {
+                cleanShutdown = false;
+                plugin.getLogger().log(Level.SEVERE, "Could not release durable match-ID store", failure);
+            }
+        }
     }
 
     private final class BackendConnectionObserver implements Listener {
