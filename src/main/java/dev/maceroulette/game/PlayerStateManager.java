@@ -10,7 +10,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
@@ -112,6 +111,25 @@ public final class PlayerStateManager {
         ItemStack[] copy = new ItemStack[stacks.length];
         for (int i = 0; i < stacks.length; i++) copy[i] = cloneItem(stacks[i]);
         return copy;
+    }
+
+    /** Applies the established clean-survival participant state after durable capture succeeded. */
+    public void enterMatchState(Player player) {
+        player.setGameMode(GameMode.SURVIVAL);
+        player.setAllowFlight(false);
+        player.setFlying(false);
+        player.setFireTicks(0);
+        player.setFallDistance(0.0f);
+        player.getInventory().clear();
+        player.setHealth(player.getMaxHealth());
+        player.setFoodLevel(20);
+        player.setSaturation(20.0f);
+        player.setLevel(0);
+        player.setExp(0.0f);
+        player.setGlowing(false);
+        for (PotionEffect effect : player.getActivePotionEffects()) player.removePotionEffect(effect.getType());
+        player.setWalkSpeed(0.2f);
+        player.setFlySpeed(0.1f);
     }
 
     /** Applies state, verifies it, then retires the durable record. Any uncertainty retains evidence. */
