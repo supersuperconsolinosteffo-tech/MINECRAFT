@@ -4,7 +4,7 @@
 
 ## Verified in CI
 
-- Current branch commit at this evidence point: `4f81fc53e936bf4503aa47187b8b645719d73564` (`Make Velocity network artifact reproducible`). GitHub Actions run [`48174190072`](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/48174190072) succeeded.
+- Current branch commit at this evidence point: `a2e08ce33b13c32eb0fddaa67f199d0bae367722` (`Record reproducible proxy artifact evidence`). GitHub Actions run [`48174426049`](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/48174426049) succeeded.
 - CI ran the Paper Java 21 build twice and verified reproducible hashes for all three Paper role JARs; compiled the Velocity 4.3.1 plugin twice on Java 25 and verified identical JAR hashes; restored Java 21 and passed the full server-independent suite (**442 passed, 0 failed**); checked patch formatting; and uploaded the generated JARs, bundle, and `SHA256SUMS` as a run artifact.
 - SHA-256 values emitted by the build in sorted filename order are: `MaceRoulette-1.2.5.jar` `167954fd78cc3cbb7743cd58a4ac3939b8bd947821a18709395dfc880b3ee9be`; `MaceRoulette-Backend-1.2.5.jar` `e464c01c99a407d0ae9c45b93f87d68184c316fbb746ee45f03943aa39104183`; `MaceRoulette-Frontend-1.2.5.jar` `d995a026a6e4eb51acab8afaca39c1ed729fe856d43e0d2680302b480aec6f66`; `MaceRoulette-Velocity-1.3.0.jar` `4bf17a3efd3cdb00abfcdae36e53cfbc1ff579fb2ff5c4097b8abef427c81d5a`; `MaceRoulette-Network-1.3.0.zip` `dac6546d7c6a2cf7a4bf67fa377f418b5a9dc1d720f94e9ceda4b1031efdff8d`. These hashes are from the successful workflow's SHA-256 annotations; the ZIP/JAR bytes themselves could not be downloaded from this sandbox because GitHub's artifact blob host is outside the available network hosts. Verify against `dist/SHA256SUMS` in the uploaded artifact before test installation.
 - A local Python smoke test passed for role-config generation, deterministic bundle creation, and every member checksum. It used dummy Paper JAR inputs and does not validate Java binaries or server behavior.
@@ -31,7 +31,7 @@
 
 ## Artifacts and safe handling
 
-Successful run `48174190072` uploaded `MaceRoulette-4f81fc53e936bf4503aa47187b8b645719d73564` containing the role JARs, Velocity JAR, `MaceRoulette-Network-1.3.0.zip`, and `SHA256SUMS` (14-day retention). Download the artifact from that run and verify the included sums before any test installation. The bundle is an engineering build only. Keep the control ports private; do not put secrets in config files; preserve world markers and snapshots if startup rejects recovery state.
+Successful run `48174426049` uploaded `MaceRoulette-a2e08ce33b13c32eb0fddaa67f199d0bae367722` containing the role JARs, Velocity JAR, `MaceRoulette-Network-1.3.0.zip`, and `SHA256SUMS` (14-day retention). Download the artifact from that run and verify the included sums before any test installation. The bundle is an engineering build only. Keep the control ports private; do not put secrets in config files; preserve world markers and snapshots if startup rejects recovery state.
 
 ## Local validation limitations
 
