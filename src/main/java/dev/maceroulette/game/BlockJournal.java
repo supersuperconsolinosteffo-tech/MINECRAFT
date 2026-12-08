@@ -1,6 +1,5 @@
 package dev.maceroulette.game;
 
-import dev.maceroulette.core.BlockPos;
 import dev.maceroulette.network.domain.CleanupResult;
 import java.io.File;
 import java.io.IOException;
@@ -12,13 +11,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.bukkit.Bukkit;
@@ -40,7 +37,7 @@ public final class BlockJournal {
 
     private final File file;
     private final Logger logger;
-    private final Map<String, Entry> entries = new LinkedHashMap<>();
+    private final Map<String, BlockJournalCodec.Entry> entries = new LinkedHashMap<>();
     private boolean dirty;
     private boolean untrustedEvidence;
     private String quarantineReason;
@@ -48,11 +45,6 @@ public final class BlockJournal {
     public BlockJournal(File file, Logger logger) {
         this.file = Objects.requireNonNull(file, "file").getAbsoluteFile();
         this.logger = Objects.requireNonNull(logger, "logger");
-    }
-
-    private record Entry(String world, UUID worldId, int x, int y, int z, String data) {
-        String key() { return worldId + ":" + x + ":" + y + ":" + z; }
-        String encode() { return world + ";" + worldId + ";" + x + ";" + y + ";" + z + ";" + data; }
     }
 
     /** Captures an original value. Tile entities are rejected because block-data strings omit NBT. */
@@ -65,11 +57,13 @@ public final class BlockJournal {
                     + block.getWorld().getName() + " " + block.getX() + "," + block.getY() + "," + block.getZ());
         }
         String worldName = block.getWorld().getName();
-        if (!worldName.matches("[A-Za-z0-9._ -]{1,64}")) {
-            throw new IllegalStateException("world name is outside journal-safe grammar");
+        BlockJournalCodec.Entry entry;
+        try {
+            entry = new BlockJournalCodec.Entry(worldName, block.getWorld().getUID(), block.getX(), block.getY(),
+                    block.getZ(), block.getBlockData().getAsString());
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalStateException("block is outside journal-safe bounds", invalid);
         }
-        Entry entry = new Entry(worldName, block.getWorld().getUID(), block.getX(), block.getY(),
-                block.getZ(), block.getBlockData().getAsString());
         if (!entries.containsKey(entry.key())) {
             entries.put(entry.key(), entry);
             dirty = true;
@@ -88,11 +82,11 @@ public final class BlockJournal {
     public boolean saveVerified() {
         if (untrustedEvidence) return false;
         YamlConfiguration yaml = new YamlConfiguration();
-        List<String> encoded = entries.values().stream().map(Entry::encode).toList();
+        List<String> encoded = entries.values().stream().map(BlockJournalCodec.Entry::encode).toList();
         yaml.set("format", FORMAT);
         yaml.set("count", encoded.size());
         yaml.set("blocks", encoded);
-        yaml.set("sha256", checksum(encoded));
+        yaml.set("sha256", BlockJournalCodec.checksum(encoded));
         yaml.options().setHeader(List.of(HEADER));
         Path target = file.toPath();
         Path temporary = null;
@@ -155,17 +149,17 @@ public final class BlockJournal {
                 return journal.quarantine("journal count does not match complete block list");
             }
             List<String> encoded = new ArrayList<>(list.size());
-            Map<String, Entry> parsed = new LinkedHashMap<>();
+            Map<String, BlockJournalCodec.Entry> parsed = new LinkedHashMap<>();
             for (Object item : list) {
                 if (!(item instanceof String raw)) return journal.quarantine("non-string block entry");
-                Entry entry = parse(raw);
+                BlockJournalCodec.Entry entry = BlockJournalCodec.parse(raw);
                 if (parsed.putIfAbsent(entry.key(), entry) != null) {
                     return journal.quarantine("duplicate world-coordinate entry");
                 }
                 encoded.add(raw);
             }
             String savedChecksum = yaml.getString("sha256", "");
-            if (!MessageDigest.isEqual(checksum(encoded).getBytes(StandardCharsets.US_ASCII),
+            if (!MessageDigest.isEqual(BlockJournalCodec.checksum(encoded).getBytes(StandardCharsets.US_ASCII),
                     savedChecksum.getBytes(StandardCharsets.US_ASCII))) {
                 return journal.quarantine("journal checksum mismatch");
             }
@@ -173,26 +167,6 @@ public final class BlockJournal {
             return journal;
         } catch (Exception failure) {
             return journal.quarantine("journal parse failed: " + failure.getClass().getSimpleName());
-        }
-    }
-
-    private static Entry parse(String raw) throws IOException {
-        String[] parts = raw.split(";", 6);
-        if (parts.length != 6 || !parts[0].matches("[A-Za-z0-9._ -]{1,64}") || parts[5].isBlank()) {
-            throw new IOException("malformed entry");
-        }
-        try {
-            UUID worldId = UUID.fromString(parts[1]);
-            int x = Integer.parseInt(parts[2]);
-            int y = Integer.parseInt(parts[3]);
-            int z = Integer.parseInt(parts[4]);
-            if (Math.abs((long) x) > 29_999_984L || Math.abs((long) z) > 29_999_984L) {
-                throw new IOException("horizontal coordinate exceeds world border range");
-            }
-            new BlockPos(x, y, z);
-            return new Entry(parts[0], worldId, x, y, z, parts[5]);
-        } catch (IllegalArgumentException failure) {
-            throw new IOException("invalid block entry", failure);
         }
     }
 
@@ -207,11 +181,11 @@ public final class BlockJournal {
     public CleanupResult restoreVerified() {
         if (untrustedEvidence) return CleanupResult.unknown("quarantined journal: " + quarantineReason());
         if (entries.isEmpty()) return CleanupResult.complete("no journaled blocks");
-        record RestoreTarget(Entry entry, World world, BlockData data, Block block) { }
+        record RestoreTarget(BlockJournalCodec.Entry entry, World world, BlockData data, Block block) { }
         List<RestoreTarget> targets = new ArrayList<>(entries.size());
         try {
             // Preflight every target and every block-data string before the first block write.
-            for (Entry entry : entries.values()) {
+            for (BlockJournalCodec.Entry entry : entries.values()) {
                 World world = Bukkit.getWorld(entry.world());
                 if (world == null || !world.getUID().equals(entry.worldId())) {
                     return CleanupResult.unknown("world identity unavailable or mismatched for " + entry.world());
@@ -247,7 +221,7 @@ public final class BlockJournal {
                     + failure.getClass().getSimpleName());
         }
 
-        Map<String, Entry> preserved = new LinkedHashMap<>(entries);
+        Map<String, BlockJournalCodec.Entry> preserved = new LinkedHashMap<>(entries);
         entries.clear();
         dirty = true;
         if (!saveVerified()) {
@@ -274,18 +248,5 @@ public final class BlockJournal {
         if (untrustedEvidence) throw new IllegalStateException("cannot clear quarantined journal evidence");
         entries.clear();
         dirty = true;
-    }
-
-    private static String checksum(List<String> entries) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            for (String entry : entries) {
-                digest.update(entry.getBytes(StandardCharsets.UTF_8));
-                digest.update((byte) '\n');
-            }
-            return java.util.HexFormat.of().formatHex(digest.digest());
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("SHA-256 unavailable", impossible);
-        }
     }
 }
