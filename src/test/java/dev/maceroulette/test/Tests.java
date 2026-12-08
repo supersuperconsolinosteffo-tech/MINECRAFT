@@ -59,6 +59,8 @@ public final class Tests {
         fullMatchSimulation();
         group("Phase 3A network domain");
         NetworkDomainTests.run(Tests::check);
+        group("BlockJournal recovery preflight");
+        BlockJournalTests.run(Tests::check);
 
         System.out.println();
         System.out.println("==============================================");

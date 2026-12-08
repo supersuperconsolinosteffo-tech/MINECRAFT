@@ -41,9 +41,24 @@ public final class LobbyManager {
         return plugin.config();
     }
 
-    public void prepare() {
+    public boolean prepare() {
         journal = BlockJournal.load(new File(plugin.getDataFolder(), "lobby-journal.yml"), logger);
+        if (!journal.isEmpty()) {
+            dev.maceroulette.network.domain.CleanupResult recovered = journal.restoreVerified();
+            if (!recovered.isComplete()) {
+                logger.severe("[lobby] Recovery failed closed (" + recovered.status() + "): "
+                        + recovered.detail() + "; journal retained and lobby disabled.");
+                built = false;
+                return false;
+            }
+            built = false;
+            File flag = new File(plugin.getDataFolder(), "lobby-built.flag");
+            if (flag.exists() && !flag.delete()) logger.warning("[lobby] Could not retire stale built flag after recovery.");
+            return true;
+        }
+        if (journal.isQuarantined()) return false;
         built = flagMatchesConfig();
+        return true;
     }
 
     /**
@@ -129,6 +144,10 @@ public final class LobbyManager {
         if (journal == null) {
             journal = BlockJournal.load(new File(plugin.getDataFolder(), "lobby-journal.yml"), logger);
         }
+        if (journal.isQuarantined()) {
+            logger.severe("[lobby] Refusing build while journal evidence is quarantined.");
+            return false;
+        }
         ConfigModel cfg = config();
         int y = (int) Math.floor(cfg.lobbyY) - 1;
         Vec2 center = new Vec2(cfg.lobbyX, cfg.lobbyZ);
@@ -143,6 +162,36 @@ public final class LobbyManager {
         int maxX = (int) Math.ceil(center.x() + LOBBY_RADIUS + 1);
         int minZ = (int) Math.floor(center.z() - LOBBY_RADIUS - 1);
         int maxZ = (int) Math.ceil(center.z() + LOBBY_RADIUS + 1);
+
+        // Record the complete mutation footprint and durably flush it before the first block write.
+        // The sign positions are within this footprint; outlying corner pillars are added explicitly.
+        try {
+            for (int x = minX; x <= maxX; x++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    double dist = Math.hypot((x + 0.5) - center.x(), (z + 0.5) - center.z());
+                    if (dist > LOBBY_RADIUS) continue;
+                    journal.record(world.getBlockAt(x, y, z));
+                    for (int dy = 1; dy <= 4; dy++) {
+                        Block above = world.getBlockAt(x, y + dy, z);
+                        if (!above.getType().isAir()) journal.record(above);
+                    }
+                }
+            }
+            double[][] corners = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+            for (double[] corner : corners) {
+                int px = (int) Math.floor(center.x() + corner[0] * (LOBBY_RADIUS - 2.0));
+                int pz = (int) Math.floor(center.z() + corner[1] * (LOBBY_RADIUS - 2.0));
+                for (int dy = 0; dy < 4; dy++) journal.record(world.getBlockAt(px, y + dy, pz));
+            }
+        } catch (RuntimeException unsafe) {
+            logger.severe("[lobby] Preflight refused to mutate the lobby: " + unsafe.getMessage());
+            return false;
+        }
+        if (!journal.saveVerified()) {
+            logger.severe("[lobby] Preimage journal was not durable; refusing lobby mutation.");
+            return false;
+        }
+
         for (int x = minX; x <= maxX; x++) {
             for (int z = minZ; z <= maxZ; z++) {
                 double dist = Math.hypot((x + 0.5) - center.x(), (z + 0.5) - center.z());
@@ -150,7 +199,6 @@ public final class LobbyManager {
                     continue;
                 }
                 Block block = world.getBlockAt(x, y, z);
-                journal.record(block);
                 if (dist > LOBBY_RADIUS - 1.0) {
                     block.setBlockData(rim, false);
                 } else if (dist <= 2.5) {
@@ -162,10 +210,7 @@ public final class LobbyManager {
                 // clear head room
                 for (int dy = 1; dy <= 4; dy++) {
                     Block above = world.getBlockAt(x, y + dy, z);
-                    if (!above.getType().isAir()) {
-                        journal.record(above);
-                        above.setBlockData(air, false);
-                    }
+                    if (!above.getType().isAir()) above.setBlockData(air, false);
                 }
             }
         }
@@ -177,11 +222,9 @@ public final class LobbyManager {
             int pz = (int) Math.floor(center.z() + corner[1] * (LOBBY_RADIUS - 2.0));
             for (int dy = 0; dy < 3; dy++) {
                 Block block = world.getBlockAt(px, y + dy, pz);
-                journal.record(block);
                 block.setBlockData(pillar, false);
             }
             Block lantern = world.getBlockAt(px, y + 3, pz);
-            journal.record(lantern);
             lantern.setBlockData(data(Material.SEA_LANTERN), false);
         }
 
@@ -207,7 +250,6 @@ public final class LobbyManager {
                 "",
                 "&8Mace Roulette");
 
-        journal.save();
         built = true;
         File flag = new File(plugin.getDataFolder(), "lobby-built.flag");
         YamlConfiguration marker = new YamlConfiguration();
@@ -229,7 +271,6 @@ public final class LobbyManager {
         int x = (int) Math.floor(center.x() + Math.cos(angle) * radius);
         int z = (int) Math.floor(center.z() + Math.sin(angle) * radius);
         Block block = world.getBlockAt(x, floorY + 1, z);
-        journal.record(block);
         BlockData signData = data(Material.OAK_SIGN);
         block.setBlockData(signData, false);
         if (block.getBlockData() instanceof Rotatable rotatable) {
@@ -273,14 +314,19 @@ public final class LobbyManager {
         if (journal.isEmpty()) {
             return false;
         }
-        int restored = journal.restore();
-        journal.save();
+        dev.maceroulette.network.domain.CleanupResult result = journal.restoreVerified();
+        if (!result.isComplete()) {
+            logger.severe("[lobby] Removal not complete (" + result.status() + "): " + result.detail()
+                    + "; journal retained and lobby remains quarantined.");
+            return false;
+        }
         built = false;
         File flag = new File(plugin.getDataFolder(), "lobby-built.flag");
         if (flag.isFile() && !flag.delete()) {
-            logger.warning("[lobby] Could not delete lobby-built.flag");
+            logger.warning("[lobby] Could not delete lobby-built.flag after verified restore.");
+            return false;
         }
-        logger.info("[lobby] Removed lobby (" + restored + " blocks restored).");
+        logger.info("[lobby] Removed lobby: " + result.detail());
         return true;
     }
 

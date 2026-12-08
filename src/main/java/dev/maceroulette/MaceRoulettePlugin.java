@@ -60,8 +60,11 @@ public final class MaceRoulettePlugin extends JavaPlugin {
         items = new ItemFactory(this);
         arena = new ArenaManager(this);
         lobby = new LobbyManager(this);
-        arena.prepare();
-        lobby.prepare();
+        if (!arena.prepare() || !lobby.prepare()) {
+            getLogger().severe("Recovery preflight failed. Disabling the plugin without changing journaled worlds.");
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
 
         clones = new CloneManager(this);
         clones.prepare();

@@ -124,6 +124,10 @@ public final class GameManager {
     // ------------------------------------------------------------------ queue
 
     public void join(Player player) {
+        if (!plugin.arena().recoveryReady()) {
+            plugin.ui().send(player, "error.no-world", "world", plugin.config().arenaWorld);
+            return;
+        }
         if (!player.hasPermission("maceroulette.play")) {
             plugin.ui().send(player, "admin.no-permission");
             return;
@@ -273,6 +277,11 @@ public final class GameManager {
     }
 
     private boolean start(org.bukkit.command.CommandSender sender, boolean forced) {
+        if (!plugin.arena().recoveryReady()) {
+            sender.sendMessage(plugin.ui().messages().prefixed("error.no-world",
+                    "world", plugin.config().arenaWorld));
+            return false;
+        }
         if (session != null) {
             sender.sendMessage(plugin.ui().messages().prefixed("join.running"));
             return false;
@@ -851,15 +860,21 @@ public final class GameManager {
             plugin.ui().destroyBossBar();
             plugin.items().purgeAll();
             restoreParticipants();
-            plugin.arena().restore();
+            boolean worldRestored = plugin.arena().restore();
             if (session != null) {
                 session.close();
                 session = null;
             }
             queue.clear();
             roundFinalised = true;
-            state.transitionTo(GameState.WAITING);
-            plugin.lobby().giveCompass();
+            if (worldRestored) {
+                state.transitionTo(GameState.WAITING);
+                plugin.lobby().giveCompass();
+            } else {
+                // Keep RESETTING as a fail-closed quarantine state. No new queue or match may
+                // reuse this world until an operator completes and verifies recovery.
+                plugin.getLogger().severe("[game] Cleanup incomplete; matchmaking remains disabled.");
+            }
             updateBossBar();
         } finally {
             cleaningUp = false;
