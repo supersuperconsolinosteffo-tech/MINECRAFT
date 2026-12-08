@@ -1,0 +1,334 @@
+package dev.maceroulette.game;
+
+import dev.maceroulette.MaceRoulettePlugin;
+import dev.maceroulette.network.AllocatorControlHandler;
+import dev.maceroulette.network.BackendSettings;
+import dev.maceroulette.network.control.AuthenticatedControlServer;
+import dev.maceroulette.network.domain.CleanupResult;
+import dev.maceroulette.network.domain.DurableMatchIdStore;
+import dev.maceroulette.network.domain.MatchAggregate;
+import dev.maceroulette.network.domain.MatchAllocator;
+import dev.maceroulette.network.domain.MatchId;
+import dev.maceroulette.network.domain.MatchLifecycle;
+import dev.maceroulette.network.domain.MembershipState;
+import dev.maceroulette.network.domain.MembershipToken;
+import dev.maceroulette.network.domain.PlayerId;
+import dev.maceroulette.network.control.NetworkMessage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.logging.Level;
+import org.bukkit.Bukkit;
+import org.bukkit.World;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.scheduler.BukkitTask;
+
+/** Dedicated Paper backend owner: recovery gates control admission and all matches share this JVM. */
+public final class NetworkBackendRegistry implements AutoCloseable {
+    private static final long RESERVATION_TTL_MILLIS = 20_000L;
+    private static final long MAIN_THREAD_TIMEOUT_SECONDS = 5;
+
+    private final MaceRoulettePlugin plugin;
+    private final BackendSettings settings;
+    private final Path backendData;
+    private final ManagedMatchWorlds worlds;
+    private final Map<Integer, Entry> entries = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> backendJoinTimes = new ConcurrentHashMap<>();
+    private final AtomicBoolean accepting = new AtomicBoolean();
+    private DurableMatchIdStore durableIds;
+    private MatchAllocator allocator;
+    private AuthenticatedControlServer controlServer;
+    private Listener connectionObserver;
+    private BukkitTask heartbeat;
+    private volatile boolean cleanShutdown = true;
+
+    public NetworkBackendRegistry(MaceRoulettePlugin plugin, BackendSettings settings) {
+        this.plugin = plugin;
+        this.settings = settings;
+        this.backendData = plugin.getDataFolder().toPath().resolve("network-backend").toAbsolutePath().normalize();
+        this.worlds = new ManagedMatchWorlds(plugin, backendData.resolve("world-owners"), plugin.getLogger());
+    }
+
+    /** Reconciliation runs before the control socket is opened. Ambiguous evidence fails closed. */
+    public void start() throws IOException {
+        if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("backend bootstrap must run on the Paper thread");
+        Files.createDirectories(backendData);
+        if (Files.isSymbolicLink(backendData) || !Files.isDirectory(backendData, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("backend state path is not a real directory");
+        }
+        if (worlds.hasUnresolvedMarkers()) {
+            throw new IOException("owned-world markers require recovery; backend admission remains closed");
+        }
+        rejectOrphanSnapshots(plugin.getDataFolder().toPath().resolve("matches"));
+        durableIds = new DurableMatchIdStore(backendData.resolve("match-ids.bin"));
+        allocator = new MatchAllocator(durableIds, settings.maximumMatches());
+        byte[] secret = settings.loadSecret();
+        try {
+            AllocatorControlHandler handler = new AllocatorControlHandler(settings.identity(), allocator,
+                    this::verifyArrival, this::ensureProvisioned, this::commitAdmission);
+            controlServer = new AuthenticatedControlServer(settings.bindAddress(), settings.identity(), secret,
+                    java.util.Set.copyOf(settings.peers()), settings.workerCount(), settings.queueCapacity(), handler);
+            connectionObserver = new BackendConnectionObserver();
+            plugin.getServer().getPluginManager().registerEvents(connectionObserver, plugin);
+            controlServer.start();
+            accepting.set(true);
+            heartbeat = plugin.getServer().getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L);
+            plugin.getLogger().info("Network backend ready as " + settings.identity() + "; control listener on "
+                    + settings.bindAddress().getAddress().getHostAddress() + ":" + controlServer.port()
+                    + ", concurrent match limit " + settings.maximumMatches());
+        } catch (RuntimeException | IOException failure) {
+            accepting.set(false);
+            if (controlServer != null) controlServer.close();
+            if (durableIds != null) durableIds.close();
+            throw failure;
+        } finally {
+            java.util.Arrays.fill(secret, (byte) 0);
+        }
+    }
+
+    private static void rejectOrphanSnapshots(Path root) throws IOException {
+        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
+        if (Files.isSymbolicLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("match state root is not a real directory");
+        }
+        try (var walk = Files.walk(root)) {
+            if (walk.anyMatch(path -> path.getFileName().toString().endsWith(".snapshot")
+                    || path.getFileName().toString().endsWith(".tmp"))) {
+                throw new IOException("unresolved player snapshot/journal evidence requires recovery");
+            }
+        }
+    }
+
+    private boolean ensureProvisioned(int matchId, long generation) {
+        if (!accepting.get() && controlServer != null) return false;
+        try {
+            return callMain(() -> provisionOnMain(matchId, generation));
+        } catch (Exception failure) {
+            plugin.getLogger().log(Level.SEVERE, "Could not provision match " + matchId
+                    + "; reservation will be rejected and evidence retained", failure);
+            return false;
+        }
+    }
+
+    private boolean provisionOnMain(int matchId, long generation) {
+        Entry existing = entries.get(matchId);
+        if (existing != null) return existing.world.generation() == generation && !existing.runtime.isClosed();
+        ManagedMatchWorlds.OwnedWorld world = null;
+        MatchRuntime runtime = null;
+        try {
+            world = worlds.create(matchId, generation);
+            var scopedConfig = MatchConfigFactory.forWorld(plugin.getConfig(), world.name());
+            runtime = new MatchRuntime(plugin, "match-" + matchId, generation, scopedConfig,
+                    plugin.getDataFolder(), true, true);
+            runtime.registerListeners();
+            world = worlds.markReady(world);
+            Entry entry = new Entry(world, runtime);
+            entry.tickTask = plugin.getServer().getScheduler().runTaskTimer(plugin, runtime::tick, 10L, 10L);
+            entries.put(matchId, entry);
+            return true;
+        } catch (Exception failure) {
+            plugin.getLogger().log(Level.SEVERE, "Match " + matchId + " failed isolated-world preparation;"
+                    + " its generation will not be reused", failure);
+            if (runtime != null) {
+                boolean clean = runtime.shutdown();
+                if (!clean) return false;
+            }
+            if (world != null) {
+                CleanupResult cleanup = worlds.destroy(world);
+                if (!cleanup.isComplete()) plugin.getLogger().severe("Failed provisioning cleanup for match "
+                        + matchId + ": " + cleanup.detail());
+            }
+            return false;
+        }
+    }
+
+    private boolean verifyArrival(String peer, NetworkMessage arrival) {
+        try {
+            return callMain(() -> {
+                if (!accepting.get()) return false;
+                Player player = Bukkit.getPlayer(arrival.playerId());
+                Entry target = entries.get((int) arrival.matchId());
+                Long joined = backendJoinTimes.get(arrival.playerId());
+                long reservedAt = arrival.expiresAtMillis() - RESERVATION_TTL_MILLIS;
+                if (player == null || !player.isOnline() || target == null || joined == null
+                        || joined < reservedAt || joined > arrival.expiresAtMillis()) return false;
+                for (Map.Entry<Integer, Entry> candidate : entries.entrySet()) {
+                    if (candidate.getKey() != arrival.matchId()
+                            && candidate.getValue().runtime.game().ownsPlayer(arrival.playerId())) return false;
+                }
+                return true;
+            });
+        } catch (Exception failure) {
+            return false;
+        }
+    }
+
+    private boolean commitAdmission(String peer, NetworkMessage arrival, MembershipToken membership) {
+        try {
+            return callMain(() -> {
+                Entry target = entries.get((int) membership.matchId().value());
+                Player player = Bukkit.getPlayer(membership.playerId().value());
+                if (!accepting.get() || target == null || player == null || !player.isOnline()) return false;
+                for (Map.Entry<Integer, Entry> candidate : entries.entrySet()) {
+                    if (candidate.getKey() != membership.matchId().value()
+                            && candidate.getValue().runtime.game().ownsPlayer(player.getUniqueId())) return false;
+                }
+                if (!target.runtime.playerStates().captureForNetworkAdmission(player)) return false;
+                if (!target.runtime.game().joinNetwork(player)) {
+                    target.runtime.playerStates().restore(player);
+                    return false;
+                }
+                return true;
+            });
+        } catch (Exception failure) {
+            plugin.getLogger().log(Level.WARNING, "Verified backend arrival could not be attached to a match", failure);
+            return false;
+        }
+    }
+
+    private void tick() {
+        if (!accepting.get()) return;
+        for (Map.Entry<Integer, Entry> item : List.copyOf(entries.entrySet())) {
+            MatchAggregate aggregate = allocator.find(new MatchId(item.getKey())).orElse(null);
+            if (aggregate == null) continue;
+            Entry entry = item.getValue();
+            reconcileMemberships(aggregate, entry.runtime.game());
+            syncLifecycle(aggregate, entry);
+            if (aggregate.lifecycle() == MatchLifecycle.RUNNING
+                    && !entry.runtime.game().isInMatch()
+                    && entry.runtime.game().state() == dev.maceroulette.core.GameState.WAITING) {
+                retireOnMain(item.getKey(), entry, aggregate);
+            }
+        }
+    }
+
+    private static void reconcileMemberships(MatchAggregate aggregate, GameManager game) {
+        for (MatchAggregate.MembershipView member : aggregate.memberships()) {
+            if (member.state() == MembershipState.ADMITTED && !game.ownsPlayer(member.token().playerId().value())) {
+                aggregate.depart(member.token());
+            }
+        }
+    }
+
+    private static void syncLifecycle(MatchAggregate aggregate, Entry entry) {
+        dev.maceroulette.core.GameState state = entry.runtime.game().state();
+        if (state == dev.maceroulette.core.GameState.COUNTDOWN) {
+            int current = entry.runtime.game().countdownRemaining();
+            if (entry.lastCountdown < 0) entry.lastCountdown = current;
+            int elapsed = Math.max(0, entry.lastCountdown - current);
+            if (elapsed > 0) aggregate.advanceCountdown(elapsed);
+            entry.lastCountdown = current;
+        } else {
+            entry.lastCountdown = -1;
+        }
+        if ((state == dev.maceroulette.core.GameState.ROUND_INTRO
+                || state == dev.maceroulette.core.GameState.ASSASSIN_ANNOUNCE
+                || state == dev.maceroulette.core.GameState.MACE_TRAVEL
+                || state == dev.maceroulette.core.GameState.ATTACK)
+                && aggregate.lifecycle() == MatchLifecycle.STARTING) {
+            aggregate.transitionTo(MatchLifecycle.RUNNING);
+        }
+    }
+
+    private void retireOnMain(int id, Entry entry, MatchAggregate aggregate) {
+        if (aggregate.lifecycle() != MatchLifecycle.CLOSING
+                && !aggregate.lifecycle().canTransitionTo(MatchLifecycle.CLOSING)) return;
+        if (aggregate.lifecycle() != MatchLifecycle.CLOSING) aggregate.requestClose();
+        if (entry.tickTask != null) entry.tickTask.cancel();
+        boolean runtimeClean = entry.runtime.shutdown();
+        if (!runtimeClean) {
+            cleanShutdown = false;
+            aggregate.recordCleanupResult(CleanupResult.unknown("runtime recovery incomplete"));
+            return;
+        }
+        for (MatchAggregate.MembershipView member : aggregate.memberships()) {
+            if (member.state() != MembershipState.DEPARTED) aggregate.depart(member.token());
+        }
+        CleanupResult worldResult = worlds.destroy(entry.world);
+        aggregate.recordCleanupResult(worldResult);
+        if (worldResult.isComplete() && allocator.retireClosed(new MatchId(id))) entries.remove(id, entry);
+        else cleanShutdown = false;
+    }
+
+    private <T> T callMain(java.util.concurrent.Callable<T> operation) throws Exception {
+        if (Bukkit.isPrimaryThread()) return operation.call();
+        var future = plugin.getServer().getScheduler().callSyncMethod(plugin, operation);
+        try { return future.get(MAIN_THREAD_TIMEOUT_SECONDS, TimeUnit.SECONDS); }
+        catch (ExecutionException failure) {
+            Throwable cause = failure.getCause();
+            if (cause instanceof Exception exception) throw exception;
+            throw new IllegalStateException("Paper main-thread operation failed", cause);
+        } catch (TimeoutException timeout) {
+            future.cancel(false);
+            throw timeout;
+        }
+    }
+
+    public boolean isAccepting() { return accepting.get(); }
+    public boolean isCleanShutdown() { return cleanShutdown; }
+    public int activeMatchCount() { return entries.size(); }
+    public List<Integer> matchIds() { return entries.keySet().stream().sorted().toList(); }
+    public Optional<EntryView> match(int id) {
+        Entry entry = entries.get(id);
+        if (entry == null) return Optional.empty();
+        MatchAggregate aggregate = allocator.find(new MatchId(id)).orElse(null);
+        return aggregate == null ? Optional.empty() : Optional.of(new EntryView(id, entry.world.name(),
+                entry.world.generation(), aggregate.lifecycle().name(), aggregate.capacityUsed(),
+                aggregate.eligiblePlayerCount(), aggregate.version()));
+    }
+    public record EntryView(int id, String world, long generation, String lifecycle,
+            int capacityUsed, int eligiblePlayers, long version) { }
+
+    @Override public void close() {
+        accepting.set(false);
+        if (controlServer != null) controlServer.close();
+        if (heartbeat != null) heartbeat.cancel();
+        if (connectionObserver != null) org.bukkit.event.HandlerList.unregisterAll(connectionObserver);
+        if (Bukkit.isPrimaryThread()) {
+            for (Map.Entry<Integer, Entry> item : List.copyOf(entries.entrySet())) {
+                MatchAggregate aggregate = allocator.find(new MatchId(item.getKey())).orElse(null);
+                if (aggregate != null) retireOnMain(item.getKey(), item.getValue(), aggregate);
+                else item.getValue().runtime.shutdown();
+            }
+        }
+        if (durableIds != null) durableIds.close();
+    }
+
+    private final class BackendConnectionObserver implements Listener {
+        @EventHandler(priority = EventPriority.MONITOR)
+        public void onJoin(PlayerJoinEvent event) {
+            backendJoinTimes.put(event.getPlayer().getUniqueId(), System.currentTimeMillis());
+        }
+        @EventHandler(priority = EventPriority.MONITOR)
+        public void onQuit(PlayerQuitEvent event) {
+            backendJoinTimes.remove(event.getPlayer().getUniqueId());
+        }
+    }
+
+    private static final class Entry {
+        private final ManagedMatchWorlds.OwnedWorld world;
+        private final MatchRuntime runtime;
+        private BukkitTask tickTask;
+        private int lastCountdown = -1;
+        private Entry(ManagedMatchWorlds.OwnedWorld world, MatchRuntime runtime) {
+            this.world = world; this.runtime = runtime;
+        }
+    }
+}

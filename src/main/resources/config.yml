@@ -4,6 +4,23 @@
 #  in the console and replaced by a safe default, so a typo can never break a running server.
 # ---------------------------------------------------------------------------------------------
 
+# Explicit Paper role. Supported here: standalone (legacy) or backend (dedicated multi-match JVM).
+# A role mismatch fails closed; Citizens is not loaded or required by the backend.
+network:
+  role: standalone
+  backend:
+    identity: mace-backend
+    # Bind only to a private/site-local interface. Never expose the control port to the public internet.
+    bind: 127.0.0.1
+    port: 25588
+    # Must name the authenticated Velocity peer identity. Empty is intentionally invalid for backend mode.
+    peers: []
+    # Read the key from this process environment variable; never paste secrets into config.yml.
+    secret-env: MACE_NETWORK_SECRET
+    max-matches: 32
+    workers: 4
+    queue-capacity: 64
+
 match:
   # Minimum players required before the automatic countdown starts (4 = spec default).
   min-players: 4

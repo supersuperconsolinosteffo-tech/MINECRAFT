@@ -18,11 +18,15 @@ public final class ConnectionListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent event) {
+        if (plugin.isNetworkManaged() && !plugin.game().ownsPlayer(event.getPlayer().getUniqueId())
+                && !plugin.playerStates().has(event.getPlayer().getUniqueId())) return;
         plugin.getServer().getScheduler().runTask(plugin.plugin(), () -> plugin.game().handleJoin(event.getPlayer()));
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
+        if (plugin.isNetworkManaged() && !plugin.game().ownsPlayer(event.getPlayer().getUniqueId())
+                && !plugin.playerStates().has(event.getPlayer().getUniqueId())) return;
         plugin.game().handleQuit(event.getPlayer());
     }
 }

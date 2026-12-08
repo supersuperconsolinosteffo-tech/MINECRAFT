@@ -29,6 +29,7 @@ import org.bukkit.potion.PotionEffect;
 public final class PlayerStateManager {
     private final Map<UUID, Snapshot> snapshots = new HashMap<>();
     private final Map<UUID, DurablePlayerSnapshotStore.Record> persisted = new HashMap<>();
+    private final java.util.Set<UUID> networkAdmissionCaptures = new java.util.HashSet<>();
     private final DurablePlayerSnapshotStore store;
     private final String matchKey;
     private final long generation;
@@ -79,7 +80,10 @@ public final class PlayerStateManager {
     /** Returns false on persistence failure; callers must not change player state unless true. */
     public boolean capture(Player player) {
         UUID uuid = player.getUniqueId();
-        if (persisted.containsKey(uuid)) return false; // unresolved restore evidence blocks new admission
+        DurablePlayerSnapshotStore.Record existing = persisted.get(uuid);
+        if (existing != null) {
+            return existing.state().equals("CAPTURED") && networkAdmissionCaptures.contains(uuid);
+        }
         if (snapshots.containsKey(uuid)) return true;
         Snapshot snapshot = new Snapshot(
                 player.getGameMode(), player.getLocation().clone(),
@@ -102,6 +106,14 @@ public final class PlayerStateManager {
                     + "; refusing to change player state", failure);
             return false;
         }
+    }
+
+    /** Durable pre-queue capture so the network admission teleport is reversible even before countdown. */
+    public boolean captureForNetworkAdmission(Player player) {
+        UUID uuid = player.getUniqueId();
+        if (!capture(player)) return false;
+        networkAdmissionCaptures.add(uuid);
+        return true;
     }
 
     private static ItemStack cloneItem(ItemStack stack) { return stack == null ? null : stack.clone(); }
@@ -177,6 +189,7 @@ public final class PlayerStateManager {
             if (record != null) store.deleteVerified(record);
             persisted.remove(uuid);
             snapshots.remove(uuid);
+            networkAdmissionCaptures.remove(uuid);
             return true;
         } catch (IOException | RuntimeException failure) {
             Bukkit.getLogger().log(Level.SEVERE, "Player state restore is unverified for " + uuid

@@ -112,6 +112,10 @@ public final class GameManager {
         return session != null && session.attemptActive();
     }
 
+    public boolean ownsPlayer(UUID playerId) {
+        return queue.contains(playerId) || (session != null && session.isParticipant(playerId));
+    }
+
     public boolean isQueued(Player player) {
         return queue.contains(player.getUniqueId());
     }
@@ -135,11 +139,20 @@ public final class GameManager {
     // ------------------------------------------------------------------ queue
 
     public boolean join(Player player) {
+        return join(player, true);
+    }
+
+    /** Network admission already passed the proxy's authorization; queue rules still apply. */
+    public boolean joinNetwork(Player player) {
+        return join(player, false);
+    }
+
+    private boolean join(Player player, boolean requirePlayPermission) {
         if (!plugin.arena().recoveryReady()) {
             plugin.ui().send(player, "error.no-world", "world", plugin.config().arenaWorld);
             return false;
         }
-        if (!player.hasPermission("maceroulette.play")) {
+        if (requirePlayPermission && !player.hasPermission("maceroulette.play")) {
             plugin.ui().send(player, "admin.no-permission");
             return false;
         }

@@ -24,6 +24,7 @@ public final class MatchRuntime {
     private final long generation;
     private final File dataFolder;
     private final boolean privateLobbyBuilt;
+    private final boolean networkManaged;
     private ConfigModel config;
     private final Messages messages;
     private final PlayerStateManager playerStates;
@@ -45,11 +46,16 @@ public final class MatchRuntime {
 
     public MatchRuntime(MaceRoulettePlugin plugin, String instanceKey, long generation,
             ConfigModel config, File dataFolder) {
-        this(plugin, instanceKey, generation, config, dataFolder, false);
+        this(plugin, instanceKey, generation, config, dataFolder, false, false);
     }
 
     public MatchRuntime(MaceRoulettePlugin plugin, String instanceKey, long generation,
             ConfigModel config, File dataFolder, boolean buildPrivateLobby) {
+        this(plugin, instanceKey, generation, config, dataFolder, buildPrivateLobby, false);
+    }
+
+    public MatchRuntime(MaceRoulettePlugin plugin, String instanceKey, long generation,
+            ConfigModel config, File dataFolder, boolean buildPrivateLobby, boolean networkManaged) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.instanceKey = Objects.requireNonNull(instanceKey, "instanceKey");
         if (!instanceKey.matches("[A-Za-z0-9._-]{1,48}") || generation < 1) {
@@ -59,6 +65,7 @@ public final class MatchRuntime {
         this.config = Objects.requireNonNull(config, "config");
         this.dataFolder = runtimeDataFolder(instanceKey, generation, dataFolder);
         this.privateLobbyBuilt = buildPrivateLobby;
+        this.networkManaged = networkManaged;
         this.messages = plugin.messages();
         try {
             this.playerStates = new PlayerStateManager(new DurablePlayerSnapshotStore(
@@ -166,6 +173,7 @@ public final class MatchRuntime {
     public String instanceKey() { return instanceKey; }
     public long generation() { return generation; }
     public boolean isClosed() { return closed; }
+    public boolean isNetworkManaged() { return networkManaged; }
     public ConfigModel config() { return config; }
     public Messages messages() { return messages; }
     public UIManager ui() { return ui; }

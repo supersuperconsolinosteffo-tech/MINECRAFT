@@ -19,6 +19,9 @@ commands:
   swap:
     description: Swap places with your mirrored clone. One use per match.
     usage: /swap
+  mrnetwork:
+    description: Mace Roulette network status and match administration.
+    usage: /mrnetwork status|matches|match <id>
 
 permissions:
   maceroulette.play:
@@ -50,4 +53,7 @@ permissions:
     default: op
   maceroulette.admin.setup:
     description: Configure arena/lobby locations and generate or reset the world.
+    default: op
+  maceroulette.network.admin:
+    description: View and administer the Mace Roulette network backend.
     default: op

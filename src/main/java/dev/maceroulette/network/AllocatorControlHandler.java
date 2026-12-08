@@ -29,19 +29,41 @@ public final class AllocatorControlHandler implements BiFunction<String, Network
         boolean isVerifiedAtTarget(String authenticatedPeer, NetworkMessage arrival);
     }
 
+    @FunctionalInterface
+    public interface MatchProvisioner {
+        boolean ensureProvisioned(int numericMatchId, long generation);
+    }
+
+    @FunctionalInterface
+    public interface AdmissionCommitter {
+        boolean admitOnMainThread(String authenticatedPeer, NetworkMessage arrival,
+                dev.maceroulette.network.domain.MembershipToken membership);
+    }
+
     private final String backendIdentity;
     private final MatchAllocator allocator;
     private final ArrivalVerifier arrivalVerifier;
+    private final MatchProvisioner provisioner;
+    private final AdmissionCommitter admissionCommitter;
     private final Map<ReservationToken, Long> reservationExpiries = new HashMap<>();
 
     public AllocatorControlHandler(String backendIdentity, MatchAllocator allocator,
             ArrivalVerifier arrivalVerifier) {
+        this(backendIdentity, allocator, arrivalVerifier, (id, generation) -> true,
+                (peer, arrival, membership) -> true);
+    }
+
+    public AllocatorControlHandler(String backendIdentity, MatchAllocator allocator,
+            ArrivalVerifier arrivalVerifier, MatchProvisioner provisioner,
+            AdmissionCommitter admissionCommitter) {
         if (backendIdentity == null || !backendIdentity.matches("[A-Za-z0-9._-]{1,64}")) {
             throw new IllegalArgumentException("invalid backend identity");
         }
         this.backendIdentity = backendIdentity;
         this.allocator = Objects.requireNonNull(allocator, "allocator");
         this.arrivalVerifier = Objects.requireNonNull(arrivalVerifier, "arrivalVerifier");
+        this.provisioner = Objects.requireNonNull(provisioner, "provisioner");
+        this.admissionCommitter = Objects.requireNonNull(admissionCommitter, "admissionCommitter");
     }
 
     @Override public NetworkMessage apply(String peer, NetworkMessage message) {
@@ -66,6 +88,10 @@ public final class AllocatorControlHandler implements BiFunction<String, Network
                     "", backendIdentity, 0, 0, 0, "", allocation.status().name(), "");
         }
         ReservationToken token = allocation.reservation().orElseThrow();
+        if (!provisioner.ensureProvisioned(token.matchId().value(), token.matchGeneration())) {
+            allocator.cancel(token);
+            return error(request, "MATCH_PROVISION_FAILED", "match resources are not safely available");
+        }
         long expiry = reservationExpiries.computeIfAbsent(token, ignored -> System.currentTimeMillis() + 20_000);
         return new NetworkMessage(NetworkMessage.Type.RESERVATION_RESULT, request.requestId(), request.playerId(),
                 "", backendIdentity, token.matchId().value(), token.matchGeneration(),
@@ -112,6 +138,12 @@ public final class AllocatorControlHandler implements BiFunction<String, Network
         if (confirmation.status() != MatchAggregate.ConfirmationStatus.ADMITTED
                 && confirmation.status() != MatchAggregate.ConfirmationStatus.ALREADY_CONFIRMED) {
             return admissionResult(request, confirmation.status().name(), 0, 0);
+        }
+        dev.maceroulette.network.domain.MembershipToken membership = confirmation.token().orElseThrow();
+        if (!admissionCommitter.admitOnMainThread(peer, request, membership)) {
+            allocator.find(token.matchId()).ifPresent(match -> match.depart(membership));
+            reservationExpiries.remove(token);
+            return admissionResult(request, "GAMEPLAY_QUEUE_FAILED", 0, 0);
         }
         reservationExpiries.remove(token);
         return admissionResult(request, "ADMITTED", token.matchId().value(), token.matchGeneration());

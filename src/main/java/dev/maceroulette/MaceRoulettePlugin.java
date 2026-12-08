@@ -13,6 +13,9 @@ import dev.maceroulette.game.ItemFactory;
 import dev.maceroulette.game.LobbyManager;
 import dev.maceroulette.game.MaceManager;
 import dev.maceroulette.game.MatchRuntime;
+import dev.maceroulette.game.NetworkBackendRegistry;
+import dev.maceroulette.network.BackendSettings;
+import dev.maceroulette.command.NetworkAdminCommand;
 import dev.maceroulette.game.MovementFreeze;
 import dev.maceroulette.game.PlayerStateManager;
 import dev.maceroulette.game.SwapManager;
@@ -25,6 +28,7 @@ public final class MaceRoulettePlugin extends JavaPlugin {
     private ConfigManager configManager;
     private Messages messages;
     private MatchRuntime standalone;
+    private NetworkBackendRegistry backend;
 
     @Override
     public void onEnable() {
@@ -35,9 +39,28 @@ public final class MaceRoulettePlugin extends JavaPlugin {
         messages.load();
         configManager = new ConfigManager(this);
         ConfigModel config = configManager.load();
+        String role = getConfig().getString("network.role", "standalone").trim().toLowerCase(java.util.Locale.ROOT);
+        if (role.equals("backend")) {
+            try {
+                backend = new NetworkBackendRegistry(this, BackendSettings.load(getConfig()));
+                backend.start();
+                registerCommand("mrnetwork", new NetworkAdminCommand(this));
+                return;
+            } catch (Exception startupFailure) {
+                getLogger().severe("Network backend startup failed closed: "
+                        + startupFailure.getClass().getSimpleName() + ": " + startupFailure.getMessage());
+                getServer().getPluginManager().disablePlugin(this);
+                return;
+            }
+        }
+        if (!role.equals("standalone")) {
+            getLogger().severe("Unsupported network.role '" + role + "'; expected standalone or backend."
+                    + " No role fallback is permitted.");
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
         try {
-            // The standalone runtime preserves the established single-server installation. Network
-            // roles will create additional MatchRuntime instances through the backend registry.
+            // Preserve the original single-server installation unless an explicit backend role is configured.
             standalone = new MatchRuntime(this, "standalone", 1, config, getDataFolder());
         } catch (RuntimeException recoveryFailure) {
             getLogger().severe("Could not safely initialize Mace Roulette: " + recoveryFailure.getMessage());
@@ -100,6 +123,12 @@ public final class MaceRoulettePlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (backend != null) {
+            backend.close();
+            if (backend.isCleanShutdown()) getLogger().info("Network backend disabled after verified match cleanup.");
+            else getLogger().severe("Network backend disabled with unresolved recovery evidence; admission stays closed.");
+            return;
+        }
         boolean clean = standalone == null || standalone.shutdown();
         if (clean) getLogger().info("Mace Roulette disabled; owned runtime cleanup verified.");
         else getLogger().severe("Mace Roulette disabled with cleanup UNKNOWN/FAILED; preserve journals and world markers.");
@@ -121,4 +150,5 @@ public final class MaceRoulettePlugin extends JavaPlugin {
     public EliminationManager eliminations() { return standalone.eliminations(); }
     public GameManager game() { return standalone.game(); }
     public MatchRuntime standaloneRuntime() { return standalone; }
+    public NetworkBackendRegistry networkBackend() { return backend; }
 }

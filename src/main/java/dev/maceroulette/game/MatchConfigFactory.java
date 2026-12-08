@@ -17,7 +17,11 @@ public final class MatchConfigFactory {
         Map<String, Object> overrides = Map.of(
                 "arena.world", worldName,
                 "lobby.world", worldName,
-                "lobby.build", true);
+                "lobby.build", true,
+                "match.min-players", 4,
+                "match.max-players", 8,
+                "match.start-countdown-seconds", 4,
+                "match.auto-start", true);
         ConfigSource scoped = new ConfigSource() {
             @Override public Object raw(String path) { return overrides.containsKey(path) ? overrides.get(path) : base.raw(path); }
             @Override public boolean isSet(String path) { return overrides.containsKey(path) || base.isSet(path); }
@@ -25,8 +29,14 @@ public final class MatchConfigFactory {
                 Object value = overrides.get(path);
                 return value == null ? base.getString(path, fallback) : String.valueOf(value);
             }
-            @Override public int getInt(String path, int fallback) { return base.getInt(path, fallback); }
-            @Override public double getDouble(String path, double fallback) { return base.getDouble(path, fallback); }
+            @Override public int getInt(String path, int fallback) {
+                Object value = overrides.get(path);
+                return value instanceof Number number ? number.intValue() : base.getInt(path, fallback);
+            }
+            @Override public double getDouble(String path, double fallback) {
+                Object value = overrides.get(path);
+                return value instanceof Number number ? number.doubleValue() : base.getDouble(path, fallback);
+            }
             @Override public boolean getBoolean(String path, boolean fallback) {
                 Object value = overrides.get(path);
                 return value instanceof Boolean b ? b : base.getBoolean(path, fallback);
