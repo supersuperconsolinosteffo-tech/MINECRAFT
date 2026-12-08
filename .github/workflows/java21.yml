@@ -33,11 +33,31 @@ jobs:
           javac -version
 
       - name: Reproducible Java 21 build
+        shell: bash
         run: |
-          ./build.sh
+          set -o pipefail
+          mkdir -p build/ci
+          set +e
+          ./build.sh 2>&1 | tee build/ci/build-first.log
+          first_status=${PIPESTATUS[0]}
+          set -e
+          if [[ "$first_status" -ne 0 ]]; then
+            echo 'First Java 21 build failed; final compiler diagnostics:' >&2
+            tail -80 build/ci/build-first.log >&2
+            exit "$first_status"
+          fi
           first_hash="$(sha256sum dist/MaceRoulette-*.jar | awk '{print $1}')"
-          ./build.sh
+          set +e
+          ./build.sh 2>&1 | tee build/ci/build-second.log
+          second_status=${PIPESTATUS[0]}
+          set -e
+          if [[ "$second_status" -ne 0 ]]; then
+            echo 'Second Java 21 build failed; final compiler diagnostics:' >&2
+            tail -80 build/ci/build-second.log >&2
+            exit "$second_status"
+          fi
           second_hash="$(sha256sum dist/MaceRoulette-*.jar | awk '{print $1}')"
+          printf 'First build SHA-256: %s\nSecond build SHA-256: %s\n' "$first_hash" "$second_hash"
           if [[ "$first_hash" != "$second_hash" ]]; then
             echo 'Two clean builds produced different plugin JAR bytes.' >&2
             exit 1
