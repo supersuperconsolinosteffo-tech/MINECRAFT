@@ -81,13 +81,29 @@ jobs:
           set -o pipefail
           mkdir -p build/ci
           set +e
-          mvn -B -ntp -f velocity-plugin/pom.xml clean package 2>&1 | tee build/ci/velocity-build.log
+          mvn -B -ntp -f velocity-plugin/pom.xml clean package 2>&1 | tee build/ci/velocity-build-first.log
           velocity_status=${PIPESTATUS[0]}
           set -e
           if [[ "$velocity_status" -ne 0 ]]; then
-            diagnostics="$(tail -80 build/ci/velocity-build.log | tr '\n' ' ' | cut -c1-5000)"
-            echo "::error title=Velocity 4.3.1 build failed::$diagnostics"
+            diagnostics="$(tail -80 build/ci/velocity-build-first.log | tr '\n' ' ' | cut -c1-5000)"
+            echo "::error title=First Velocity 4.3.1 build failed::$diagnostics"
             exit "$velocity_status"
+          fi
+          first_velocity_hash="$(sha256sum velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar | awk '{print $1}')"
+          set +e
+          mvn -B -ntp -f velocity-plugin/pom.xml clean package 2>&1 | tee build/ci/velocity-build-second.log
+          velocity_status=${PIPESTATUS[0]}
+          set -e
+          if [[ "$velocity_status" -ne 0 ]]; then
+            diagnostics="$(tail -80 build/ci/velocity-build-second.log | tr '\n' ' ' | cut -c1-5000)"
+            echo "::error title=Second Velocity 4.3.1 build failed::$diagnostics"
+            exit "$velocity_status"
+          fi
+          second_velocity_hash="$(sha256sum velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar | awk '{print $1}')"
+          printf 'First Velocity SHA-256: %s\\nSecond Velocity SHA-256: %s\\n' "$first_velocity_hash" "$second_velocity_hash"
+          if [[ "$first_velocity_hash" != "$second_velocity_hash" ]]; then
+            echo 'Two clean builds produced different Velocity plugin JAR bytes.' >&2
+            exit 1
           fi
           cp velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar dist/
           python3 tools/package_network_bundle.py dist velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar 1.3.0
