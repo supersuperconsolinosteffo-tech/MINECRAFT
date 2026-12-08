@@ -1,205 +1,145 @@
-# Mace Roulette Network — Open Decisions
+# Mace Roulette Network — Decisions and Approval Status
 
-Phase 0, document 6 of 6.
+> **Current readiness plan:** [`PHASE2_3_IMPLEMENTATION_READINESS.md`](PHASE2_3_IMPLEMENTATION_READINESS.md) classifies unresolved items as owner decisions, reversible engineering choices, targeted prototypes, or safely deferred. It does not authorize implementation. The Phase 2.2 decision gate remains the architecture evidence baseline; earlier Phase 1 and Phase 2 records below remain in force and are not rewritten.
 
-Each item states the question, the options, the evidence, a **recommendation**, and whether it
-**blocks the next phase**. Per the task rules, only genuinely blocking decisions are escalated.
+This register separates user-fixed requirements from source/API evidence, conditional recommendations and unresolved operator approvals. See [PHASE1_TECHNICAL_DESIGN.md](PHASE1_TECHNICAL_DESIGN.md) for baseline rationale and the Phase 2.2 gate for current disposition.
 
----
+## Status key
 
-## Summary
+- **FIXED — user requirement:** do not reopen without the user explicitly changing scope.
+- **EVIDENCE — inspected fact:** current code/docs show this; it is not an implemented network feature.
+- **RECOMMENDED — conditional design:** preferred approach, not yet approved or tested.
+- **OPEN — needs approval/evidence:** no responsible value can be selected from repository evidence alone.
 
-| # | Decision | Blocks? | Recommendation |
-| --- | --- | --- | --- |
-| 1 | Velocity topology for Phase 1 | **No** | Design both, ship Option 1, keep Option 2 a config switch |
-| 2 | One plugin vs several | **No** | One plugin |
-| 3 | World per instance vs shared world | **No** (recommended option chosen; needs measurement) | World per instance, void worlds |
-| 4 | Post-game when the pool is capped | **No** | Message + remain spectator |
-| 5 | Compile-time API version 1.21.4 vs runtime 1.21.1 | **No** | Pin to what we run on |
-| 6 | Where stats are stored | **No** | Defer to P6/P8 |
-| 7 | Branch/stability model for the refactor | **YES** | See §7 — requires user action |
+## 1. Fixed topology and behavior
 
----
+**Status: FIXED — Option B approved.**
 
-## 1. Cross-backend topology (Phase 0E)
+- Configurable existing Hub **or** Minigames Paper front end with Citizens NPC → Velocity → **one** dedicated Mace Roulette Paper backend.
+- All simultaneous logical matches run inside that backend's single Paper JVM. Never provision one Paper process/container/Pterodactyl server per match.
+- Front end owns NPC identity, entry interaction and transfer intent only. It never owns matchmaking, match state, arenas, worlds, active player membership or cleanup. Backend continues active games if frontend is offline.
+- Backend owns every MatchInstance and is the sole authority for admission, players, match lifecycle, audiences, spectators, tasks, worlds, restoration and cleanup. Proxy coordinates transport only.
+- Persist Citizens numeric NPC ID **and UUID**; validate both on click. Display name is not identity.
+- Choose the lowest numeric ID among currently READY, accepting instances with available capacity; no random/population preference.
+- 4–8 admitted players; fourth successful admission starts countdown; late joins do not restart it; falling below four cancels; ninth cannot enter an already full instance. Every count surface reports actual admitted `n/8`; reservations do not count.
+- Capacity reservation is not membership. Commit only after safe backend arrival/teleport success and current token/readiness checks. Failure, quit or timeout releases exactly once.
+- Each match has independent resources and audiences. Play Again excludes source instance. Safe spectator and return behavior is required. Cleanup/restoration failure quarantines. Legacy BlockJournal is not trusted for recovery.
 
-**Question.** Do the NPC and the match instances live on the same Paper server, or on separate
-backends behind Velocity?
+These are requirements, not proof that the current plugin implements them.
 
-**Options**
+## 2. Source/API evidence and limits
 
-* **A — Same server.** NPC + matches + hub in one JVM. Transfers are teleports. No proxy.
-* **B — Hub/Minigames + dedicated match backend.** Faster isolation of load; requires Velocity
-  `Connect` transfers and a configurable return destination.
-* **C — One server per match.** Rejected: explicitly excluded by requirement B.
+**Status: EVIDENCE — static inspection/API lookup only.**
 
-**Evidence.** Hypixel uses one process per match and 20 processes per machine (RESEARCH §2.1), which
-is far beyond our scale and explicitly not what we are building. Velocity's BungeeCord
-`Connect` subchannel exists and needs no proxy plugin (RESEARCH §8.1), so Option B carries no new
-*dependency* — only a deployment concern.
+- Current plugin constructs one global `GameManager`, arena/lobby, clone/mace/freeze/elimination/UI/snapshot managers, listeners and global tick. `GameManager`, `UIManager`, `SwapManager` and `PacketCloneRenderer.sendToAll()` include match-global state/output. One JAR copied to a Hub would currently initialize game/world services and is unsafe.
+- `MatchSession`, game state/geometry/combat/value core are largely pure and can be reused per instance. `BlockJournal` is format 1, name-based, direct-save, not fully validated, skips failures and is not safe recovery. Player snapshots are memory-only. `plugin.yml` has optional SkinsRestorer only; no Citizens or runtime role.
+- Repo Maven and bundled Paper API target 1.21.4; code comments describe Java 21 and Paper 1.21.1 live target. `api-version: '1.21'` is not a compatibility test.
+- Paper 1.21.1 Javadocs expose world creation, async chunk-loading and async teleport API surfaces. This does not prove server behavior/performance or authorize Bukkit access off-thread.
+- Official Velocity 3.3.0 Javadocs expose connect results/statuses, `PluginMessageEvent` source/target and handled/forward result, and `ServerConnectedEvent`. These are not a selected deployed version. Connection request and target connection do not prove application admission/return.
+- Citizens docs/Javadocs expose right-click event, numeric ID and UUID, and say to wait for Citizens enable/load. Exact compatible Citizens build and optional classloading behavior are not certified.
+- No code, tests, build, proxy, Citizens, packet, visual or benchmark run was performed in this phase.
 
-**Recommendation.** **Option A for Phase 1; Option B supported by the same build.** The deciding
-factor is that the *abstraction* is required either way: the plugin must send a player "back to the
-configured main lobby", which is a teleport locally and a `Connect` remotely. `ReturnService` with two
-implementations costs one interface. Retrofitting it later would touch every return path.
+## 3. Resource/world/recovery design
 
-**Why it does not block.** Both are served by the same interface. Nothing in P1–P8 changes based on
-the answer.
+**Status: RECOMMENDED — world layout not yet approved or measured; recovery safety requirements fixed.**
 
----
+Recommend one plugin-owned void world per logical instance, with that instance's waiting area and arena, warm reuse after verified reset, and optional cold destruction under a finite resource cap. World-per-instance is not proven to fit target hardware. `max-instances`, preparation concurrency, warm pool, managed root and cold-destroy policy require live benchmark and operator input.
 
-## 2. One plugin or several (requirement H)
+World lifecycle (`CREATING/RECOVERING/PREPARING/READY/RESETTING/UNLOADING/DESTROYED/FAILED_QUARANTINED`) is separate from match state. Only fully verified READY instances allocate. Use monotonically issued IDs, exact generated world names, world UUID, owner marker and canonical path. Failure or ambiguous ownership is quarantine, never reuse/delete.
 
-**Question.** Should the Network be one plugin, an extension of the existing one, or a set of
-cooperating plugins?
+Legacy format-1 journals are never auto-restored by world name. Future journal must validate the entire schema/identity/path/checksum before writes, retain evidence, use durable preimages and idempotent recovery, and complete before READY. Current generated lobby includes signs, so exact tile state needs an explicit schema or signs must be removed from managed build. Atomic rename/fsync and power-loss guarantees are filesystem-specific. `World#setAutoSave(false)` is not rollback.
 
-**Options**
+## 4. Packaging and Citizens decision
 
-* **A — Extend the existing plugin** (same jar, versioned 2.0).
-* **B — Split: `MaceRouletteCore` (game) + `MaceRouletteNetwork` (instances/allocator/NPC).**
-* **C — Separate hub plugin + match plugin.**
+**Status: RECOMMENDED — one role-gated Paper artifact only if optional-linkage tests pass.**
 
-**Evidence.** BedWars1058 is a multi-module Gradle project but ships as **one** plugin with an API
-module (`bedwars-api`, `bedwars-plugin`) and *optional* adapters (`resetadapter_*`) as separate
-artifacts (RESEARCH §4.3). They split only where genuinely optional.
+Prefer one Paper JAR in mutually exclusive `frontend` or `backend` role plus a small Velocity coordinator. Gate role before constructing game/world services. Isolate Citizens references in a lazy frontend-only adapter; backend must start/recover with Citizens absent; frontend fails clearly if Citizens is missing or binding mismatched. Citizens docs recommend waiting for enable/load; `softdepend` establishes optional ordering/full functionality but does not prove classloader safety.
 
-**Recommendation.** **A — one jar.** Reasons: (1) the game engine and the instance model are not
-independently useful; (2) splitting forces a public API surface that we would have to keep stable
-before we know its shape; (3) the build is a custom offline ECJ script — multi-artifact builds add
-real friction for no current benefit; (4) requirement H asks for an installable *JAR*, singular.
+If no-Citizens backend launch/classloading tests fail, use a small frontend bridge JAR plus backend match JAR. This packaging decision does not change the Option B topology or backend JVM count. SkinsRestorer remains separate and optional.
 
-**Revisit if** a second minigame is ever added and needs the same instance/allocator machinery. At
-that point the extraction is mechanical because the boundaries are already drawn in ARCHITECTURE §12.
+## 5. Admission and transfer result semantics
 
-**Why it does not block.** It is a packaging choice; the component boundaries are identical either way.
+**Status: FIXED safety policy; exact APIs/protocol remain to pin.**
 
----
+One main-thread authoritative UUID ledger holds active attachment and at most one reservation. For new admission, reserve target capacity, transfer/teleport, revalidate token/player/readiness, then commit; pending reservations never satisfy countdown or display occupancy. For Play Again, source spectator attachment may coexist with a different target reservation, but only one active instance attachment exists; target commit atomically replaces source role after teleport success.
 
-## 3. Arena isolation model
+Use a small Velocity coordinator with versioned bounded message schema, random request ID, UUID, source/target/purpose/expiry, strict server-source validation, duplicate/replay rejection and explicit timeout/fallback. Mark the private plugin-message channel handled before parsing and reject client-originated source; never accept player-supplied destination IDs. Keep distinct:
 
-**Question.** World per instance, or spatially separated copies in one world?
+1. message send/receipt;
+2. Velocity connection-request result and target server connection;
+3. target Paper application acknowledgement (`ADMITTED` or frontend return-arrival).
 
-**Recommendation.** **World per instance** (ARCHITECTURE §9.1). Strongest isolation available in one
-JVM; keeps existing absolute-coordinate geometry correct because the centre becomes relative; matches
-the reference implementation's model.
+Only stage 3 is application success. Play Again remains local to backend. Do not promise exactly-once transfer across abrupt failure.
 
-**The genuinely open part** is not *which* model — it is **whether the world lifecycle cost is
-acceptable at our scale**, which cannot be known without measurement:
+## 6. Minimum versions and operational policy
 
-* world creation + spawn chunk load time,
-* heap per loaded instance world,
-* unload behaviour under `setAutoSave(false)` (which is **not** a rollback mechanism — RESEARCH §6.2).
+**Status: OPEN — compatibility/deployment facts needed.**
 
-**This must be measured in P2 before committing to `max-instances` defaults.** If world creation is
-too slow, the mitigation is pre-warmed pools (`keep-warm-instances > 0`), not a different isolation
-model.
+The 1.21.1 Paper/Java 21 proposal is a candidate API floor, not certified: current build API is 1.21.4 and the proposed full feature set has not been compiled/live-tested on either line. Select exact Paper server/API, Java, Velocity and Citizens versions and run a compatibility matrix. NMS fake-player rendering needs packet and human-client tests. Folia remains unsupported (`folia-supported: false`).
 
-**Why it does not block.** P2 is the measurement; the architecture supports both `keep-warm` values.
+Safety-critical role, target server, managed world root, ID state, protocol version and resource caps must fail closed. Return timeout/retry/fallback, planned drain behavior, shutdown policy and storage/backup/quarantine procedures are not chosen. Abrupt server/proxy/node/storage failure cannot guarantee transfer or in-memory snapshot recovery.
 
----
+## 7. Genuine unresolved approvals/inputs
 
-## 4. Post-elimination Play Again when the instance cap is reached
+| ID | Question | Safe default until resolved |
+|---|---|---|
+| O1 | Select the existing front end: Hub or Minigames; what are its Velocity ID and fallback destination? | Keep configurable; bake in neither; no return route claim. |
+| O2 | Exact Paper server/API + Java runtime support floor; can Paper 1.21.1 be compiled and live validated, or should minimum move to tested 1.21.4? | 1.21.1 is proposal only; no certified support statement. |
+| O3 | Exact Citizens build for chosen Paper patch; does one-JAR role-gated classloading pass no-Citizens backend test? | Keep conditional single JAR preference; split frontend artifact if linkage test fails. |
+| O4 | Which Velocity release, coordinator owner, forwarding mode/channel and threat model? Require shared-key MAC or configured server-source validation only? | No protocol artifact/secret chosen; reject client messages and validate trusted server identity at minimum. |
+| O5 | Target hardware budgets for p95/p99 MSPT, heap, world count, storage, startup/recovery time and active players. | Require finite caps; choose no numeric values until measured and accepted. |
+| O6 | Managed world root, filesystem, backups/retention and manual quarantine procedure? | Preserve evidence; no auto-delete or legacy name-based restore. |
+| O7 | Return retry/timeout/fallback and planned drain policy; finish or abort active matches; wait for ack before process stop? | Bounded retry, no false success; safe staging; abrupt failure remains best effort. |
+| O8 | Existing `/forcestart` allows two-player games. Does network backend enforce four admitted players, or may admin explicitly bypass min? | Enforce four-player network baseline unless user approves a below-four gameplay exception. |
+| O9 | Which server owns pre-entry playerdata; is playerdata isolated/shared; should frontend persist a pre-entry checkpoint; is crash-safe restoration required? | Keep frontend and backend snapshots server-local; retain pre-entry checkpoint until confirmed restoration; do not claim exact return until data authority/save ordering/shared inventory plugins are tested. |
+| O10 | Tile-state policy for baseline: preserve signs with full tile serialization or remove tile blocks from managed waiting area? | Do not claim exact restore until solved and tested. |
 
-**Question.** Requirement F says "if no lobby is available, a new one is created subject to the
-capacity policy." When the cap is hit, that is impossible. What then?
+Fixed Option B/backend-JVM and player-count constraints above are not open questions. O8 is a compatibility edge because current legacy admin behavior is below the fixed 4-player network baseline; it is not permission to change normal gameplay silently.
 
-**Options**
+## 8. Approval and implementation gates
 
-* **A — Message and remain a spectator** of the current match until it ends, then return to lobby.
-* **B — Message and return to the lobby immediately.**
-* **C — Queue the player** and place them when a slot frees.
+1. Review [PHASE1_TECHNICAL_DESIGN.md](PHASE1_TECHNICAL_DESIGN.md) and choose/assign O1–O10. Some require evidence collection before a product choice.
+2. Approve exact future test environment and resource acceptance budgets.
+3. Authorize implementation separately. Until then, repository changes are restricted to `docs/network/` Markdown only.
+4. Treat every future phase exit as evidence-specific: compilation is not live world safety; packet capture is not visual proof; a test run on one host is not a universal capacity guarantee.
 
-**Evidence.** Hypixel's auto-queue sends the player to the lobby if no slot is found
-(RESEARCH §2.3) — i.e. their fallback is B. Requirement F's "no choice" rule already says a
-non-choosing player remains a spectator until the match ends, so A is consistent with behaviour we
-have already specified.
+Do not push, merge, deploy or claim tests/build/benchmark success as part of this planning record.
 
-**Recommendation.** **A**, with a clear message ("all matches are full, you'll return to the lobby
-when this match ends"). It is the least surprising (the player stays watching the game they were in),
-consistent with the specified no-choice flow, and avoids dumping a player into a hub they did not ask
-for. Configurable if the user prefers B.
+## 9. Phase 1.6 correction status — A1–A7
 
-**Why it does not block.** A one-line policy, configurable.
+**Authority:** [`PHASE1_CORRECTED_ARCHITECTURE.md`](PHASE1_CORRECTED_ARCHITECTURE.md) adds recommendations and gates without changing fixed requirements or rewriting this historical register. This section is a current status update; none of the findings is implemented or test-closed.
 
----
+- **A1 — legacy journal:** retain legacy arena/lobby journals immutably for manual review; no name-based restore, migration, deletion or modification. New journal must be versioned, fully preflight-validated, identity/path-bound, evidence-preserving and fail-closed. Operator disposition procedure and new recovery proof remain open.
+- **A2 — clones:** recommend instance-scoped exact recipients plus backend-wide live fake-ID lifecycle and verified removal/quiescence before reuse. Exact NMS ID strategy remains unverified; require packet capture and real-client proof.
+- **A3 — entry:** recommend backend-authoritative short-lived reservation before proxy transfer; arrival and safe teleport still precede committed occupancy. The backend-to-proxy reservation channel, TTL and fallback are open. Optimistic transfer is not equivalent and requires explicit approval if pre-reservation is infeasible.
+- **A4 — restoration:** recommend durable staged/idempotent restore, separate per-server locations/checkpoints and retaining state until verified. Playerdata authority, sync plugins, field set, save order and crash requirement need operator decisions and exact-stack tests.
+- **A5 — cleanup:** require structured per-resource outcomes and fail-closed `READY` barrier; unknown cleanup blocks reuse/deletion and retains evidence. Tile-state and verifiability acceptance need implementation tests.
+- **A6 — compatibility:** pin exact Paper/API, Java, Velocity and Citizens builds. Try lazy frontend-only Citizens adapter only if backend-without-Citizens startup passes; otherwise separate Paper artifacts. No exact matrix is certified.
+- **A7 — transfer lifecycle:** recommend durable owner per backend membership/reservation, proxy transport correlation and frontend checkpoint/application ack; restart loss means unknown until reconciled. Record schema, retention, timeout/retry/fallback and planned drain remain open.
 
-## 5. Compile-time vs runtime Minecraft version
+These recommendations do not change Option B, 4–8 rules, audience/resource independence, source-excluding Play Again or legacy journal quarantine. No tests, builds, experiments or deployment validation were performed in Phase 1.6. Use the corrected architecture's pre-implementation checklist before separately authorizing implementation.
 
-**Finding.** The build compiles against **Paper API 1.21.4** (`pom.xml`, `libs/paper-api.jar`) but
-the verified runtime is **Paper 1.21.1** (the live rig), with `api-version: '1.21'`.
+## 10. Phase 1.7 independent acceptance review
 
-**Risk.** Compiling against a newer API than you run on can produce `NoSuchMethodError` /
-`NoClassDefFoundError` at runtime for any newly used API. The existing clone code sidesteps this with
-reflection (`Reflect`), but new world/instance code would not automatically be safe.
+See [`PHASE1_ACCEPTANCE_REVIEW.md`](PHASE1_ACCEPTANCE_REVIEW.md) for the independent requirement trace, A1–A7 review, cross-finding failure matrix and newly identified risks. Review verdict: **CONDITIONALLY ACCEPTED for P2 discovery only**. In particular, do not begin affected admission, packet-ID, durable restore, recovery, or distributed restart implementation until the report's R1–R7 gates and owner decisions are addressed. This status does not alter any fixed requirement or authorize runtime work.
 
-**Recommendation.** For the Network work, either (a) obtain a **1.21.1** API jar for compilation, or
-(b) keep using only API that exists in 1.21.1 and enforce that in review. Option (a) is cleaner and is
-a small, mechanical build change — but it touches `libs/` and `pom.xml`, which the Phase 0 rules forbid
-changing. **Therefore: recommended for P1, not done now.**
+## 11. Phase 2.2 architecture decision gate
 
-**Why it does not block.** It is a build-configuration task at the start of P1.
+[`PHASE2_2_ARCHITECTURE_DECISION_GATE.md`](PHASE2_2_ARCHITECTURE_DECISION_GATE.md) is the current cross-document disposition. It does not replace O1–O14 or D01–D20; it consolidates their implementation impact and makes no unapproved service, dependency, artifact, port, policy, or compatibility promise.
 
----
+**Current status: NOT CLEARED FOR IMPLEMENTATION.** The following remain unresolved/blocking for the affected work:
 
-## 6. Statistics persistence
+- **Pre-transfer control plane:** retain backend-authoritative reservation-before-transfer as target ordering, but Phase 2.1's exact Velocity source finding does not establish a playerless request/ack path with zero connected backend players. Owner must approve a proven channel or explicitly authorize a separately reviewed alternative; no optimistic transfer or external service is silently chosen.
+- **Fake player IDs/audiences:** require instance-scoped recipients and backend-wide lifecycle ownership, but no collision-free namespace, client removal proof, safe reuse or exhaustion strategy is established. Owner must accept evidence or decide whether the packet renderer is supported in network mode.
+- **Player data:** server-local finite snapshots are not durable or exact. Data authority, synchronization plugins, field set/exclusions, save ordering, stale-write fence, checkpoint persistence and crash conflict procedure need owner decisions and exact-stack evidence.
+- **Crash/recovery/cleanup:** abort/no-resume is a recommendation pending owner approval. Legacy format-1 journals remain manual-only and untouched. New WAL/world identity, tile state, storage/durability boundary, observable cleanup results, quarantine and operator disposition remain open.
+- **Citizens/platform/package:** exact Paper/API/Java/Velocity/Citizens/client matrix is not selected or certified. One Paper artifact is conditional on backend-without-Citizens linkage/startup evidence; split artifacts require approval if needed.
+- **Security/operations/capacity/return:** server roles and trust/forwarding, command policy, SLOs and finite cap, return/retry/fallback/drain, backups, retention and recovery runbooks need explicit operator inputs. No numeric cap is claimed.
 
-**Question.** What schema, what storage?
+The fixed Option B topology, one-backend-JVM constraint, lowest eligible numeric instance ID, 4–8 committed occupancy/countdown rules, actual `n/8`, source-excluding Play Again and no-capacity spectator behavior remain fixed. This update authorizes documentation only. It does not close Phase 1.7 gates or authorize code, builds, tests, runtime experiments, deployment, push or merge.
 
-**Recommendation.** Defer entirely to the phase that implements it (roadmap Phase 6). Designing a
-schema now, before any of the instance model exists, would be speculative — and the task rules
-explicitly forbid speculative future features. What is fixed now is only the *constraint*: persistence
-must be asynchronous and must never block the main thread.
+## 12. Phase 2.3 implementation-readiness plan
 
-**Why it does not block.** Not on the critical path.
+See [`PHASE2_3_IMPLEMENTATION_READINESS.md`](PHASE2_3_IMPLEMENTATION_READINESS.md) for the current blocker-by-blocker classification, concise owner packet, first safe code milestone, and prototype stop criteria. The classification deliberately separates owner authority (frontend/route, any new infrastructure or changed admission order, playerdata/crash policy, storage/security/support envelope/SLOs) from reversible engineering choices (pure lifecycle/ledger/config/restore contracts), targeted evidence prototypes (control path, fake IDs, playerdata restore, WAL/cleanup, classloading/capacity), and work deferred until its integration milestone.
 
----
-
-## 7. BLOCKING — repository branch and preservation model
-
-**This is the one item that needs the user, and it prevents Phase 0A from being completed as specified.**
-
-### What the task asked for
-
-Create `feature/mace-roulette-network` from the stable commit, push it with upstream, and do all
-further work there.
-
-### What the repository actually allows
-
-The stable work is on `arena/b0bfdf42-minecraft` at `c3d6c8f`, **not** on `main` (which holds a single
-`README.md`). That much matches exactly the warning in the task. Then:
-
-* This session is **bound to the branch `arena/b0bfdf42-minecraft`**. It is the only branch this
-  session can commit to and push to — creating or pushing any other branch is explicitly outside the
-  session's permitted operations, and work on it would not be associated with this session.
-* Consequently I **cannot** create `feature/mace-roulette-network`, and I cannot switch to it.
-
-### Options
-
-* **A — (Recommended) Do not create a Git branch. Use a preservation tag + this session's branch.**
-  Tag the stable commit (e.g. `stable-1.2.5`), which is an immutable, permanent pointer and is a
-  *stronger* preservation guarantee than a branch. Do the Phase 1+ work on
-  `arena/b0bfdf42-minecraft` (the session branch) and open a PR at the end.
-  **Requires user confirmation**, because tagging is a repository write.
-* **B — User creates `feature/mace-roulette-network` manually** (on GitHub, from `c3d6c8f`) and
-  starts a new Arena session on that branch. Cleanest match to the original instruction; needs the
-  user to act outside this session.
-* **C — Proceed on the current branch with no tag.** Simplest; relies on `c3d6c8f` already being
-  pushed as the preservation point (it is).
-
-### Preservation status (verified, needs no action)
-
-| Item | Value |
-| --- | --- |
-| Stable branch | `arena/b0bfdf42-minecraft` |
-| Stable commit | `c3d6c8f36b1a7097c01c90baa3d3b8c31c3f3753` |
-| Pushed to remote | **Yes** — `origin/arena/b0bfdf42-minecraft` == `c3d6c8f` (0 ahead / 0 behind) |
-| Working tree | **Clean** — no uncommitted or untracked changes |
-| Stashes | None |
-| `main` | `afeaf4e` — 1 file (`README.md`); **not** the stable branch |
-| Force-push needed | **Never** |
-
-**The stable code is already safely preserved on the remote.** No destructive operation is required
-or recommended. The only open question is which branch the *future* work happens on.
-
-**Why it blocks:** it changes where every subsequent commit goes. Doing it wrong would either
-duplicate work onto a second branch or imply a migration the user did not approve.
+**Recommended first code slice:** Phase 3A, an isolated pure-Java domain foundation encoding only fixed rules and lifecycle/cleanup outcomes, with deterministic tests and no plugin startup wiring. It requires a separate, narrow implementation authorization. The control-plane, packet clone, cross-server restore and world lifecycle integrations remain independently gated; a failing prototype stops only its dependent subsystem, not the domain foundation.
