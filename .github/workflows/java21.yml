@@ -62,7 +62,12 @@ jobs:
             echo 'Two clean builds produced different plugin JAR bytes.' >&2
             exit 1
           fi
-          printf 'Reproducible plugin JAR SHA-256: `%s`\n' "$second_hash" >> "$GITHUB_STEP_SUMMARY"
+          jar_path="$(find dist -maxdepth 1 -type f -name 'MaceRoulette-*.jar' -print -quit)"
+          jar_name="$(basename "$jar_path")"
+          jar_size="$(stat -c '%s' "$jar_path")"
+          printf 'Reproducible plugin JAR SHA-256: `%s`\nArtifact: `%s` (%s bytes)\n' \
+            "$second_hash" "$jar_name" "$jar_size" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Reproducible Paper artifact::${jar_name} size=${jar_size} bytes sha256=${second_hash}"
           (cd dist && sha256sum MaceRoulette-*.jar > SHA256SUMS)
 
       - name: Run full server-independent test suite
@@ -92,6 +97,7 @@ jobs:
             exit 1
           fi
           printf '### Server-independent tests\n\n- Passed: %s\n- Failed: %s\n' "$passed_count" "$failed_count" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Server-independent tests::passed=${passed_count} failed=${failed_count}"
 
       - name: Check patch formatting
         run: git diff --check
