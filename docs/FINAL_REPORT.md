@@ -195,9 +195,37 @@ every comment — also measured), each rewritten value is logged, and the previo
 `messages.yml.v<old>.bak`. `consistency_check.py` fails the build if a capacity template goes back to
 `{min}`, if `join.success` stops using `{max}`, or if the marker is missing.
 
+**Third pass — and the reason the screenshot still showed `1/4` after the second pass.** The
+line-by-line migration above was itself broken, and the earlier claim that this was fixed was wrong.
+It scanned the file as **raw lines for flat keys** (`queue.waiting: ...`), but `writeMissingKeys`
+saves through `YamlConfiguration`, which rewrites the file as **nested YAML** (`queue:` /
+`  waiting:`). On any server that had started the plugin once, the pattern matched **nothing**, the
+migration silently did nothing, the file kept `{min}`, and the bar rendered `1/4` forever. The
+pre-fix behaviour was reproduced exactly on Paper 1.21.1: nested `{min}` file, no migration line in
+the log, boss bar `Waiting for players (1/4)` against chat `(1/8)`.
+
+The migration now runs on **the parsed values, not the file text**, so the YAML shape cannot matter:
+`migrateLoadedValues(file)` executes after the values are loaded and before missing keys are written,
+touches only `queue.waiting` and `bossbar.waiting`, rewrites only when `{min}` is present and `{max}` is
+absent (an admin who deliberately writes `({current}/{max}, {min} to start)` is left alone), logs each
+change, backs the file up as `messages.yml.v<version>.bak` and persists in place. The rule is exposed
+as the pure helpers `capacityTemplate` / `showsMinimumAsCapacity` and unit-tested, because the previous
+headless tests only checked the *shipped defaults* — which were always correct — and so could never
+have caught this.
+
+Verified on the final build: 1 player → chat `(1/8)`, above-hotbar `(1/8)`, boss bar `(1/8)`;
+2 players → `(2/8)` on all three. `tools/live/fix_queue_counts.js` 9/9; on the **previous** build the
+same suite reproduces the report (`chat=1/8 bar=1/4 boss=1/4`, 5 of 9 failing).
+
+One more thing that was a test bug, not a plugin bug: the boss bar *looked* frozen at `1/8` when a
+second player joined. Bukkit sends a title change as boss-bar action **3** (`UPDATE_TITLE`); the suite
+only recorded actions 0 (ADD) and 2 (`UPDATE_HEALTH`), so it never saw the update. The server was
+right the whole time. A speculative "re-publish the bar to viewers" change was written, measured, made
+no difference, and was reverted rather than shipped.
+
 ## 4. Tests that prove it
 
-### Headless (no server) — 260 / 0
+### Headless (no server) — 341 / 0
 
 `./tools/run-tests.sh` — including the rewritten spawn-layout suite (`N = 4…8`, 2N distinct slots, no
 player on a clone, minimum gap ≥ 2 blocks), the state-lock matrix, the message-capacity assertions and

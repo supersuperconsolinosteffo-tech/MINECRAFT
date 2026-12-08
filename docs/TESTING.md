@@ -425,6 +425,7 @@ not theorised. The accessor is therefore resolved by name and its serializer com
 |---|---|---|
 | mask bits, byte round-trip, superset of vanilla 126 | headless | +10 (334 total) |
 | mutation: mask := 0x00 | headless | 8 failures (caught) |
+| `fix_queue_counts.js` | live | 9/9 |
 | `fix_skin_layers.js` | live | 14/14 |
 | pre-fix control (same probe, old jar) | live | clone byte `NOT SENT` - the suite would fail |
 | full battery (16 suites) | live | 277 passed / 1 failed |

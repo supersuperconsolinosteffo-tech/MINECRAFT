@@ -190,6 +190,7 @@ public final class Messages {
             overridden++;
         }
         logger.info("[messages] Loaded " + overridden + " custom message(s) of " + DEFAULTS.size() + " known keys.");
+        migrateLoadedValues(file);
         writeMissingKeys(file, yaml);
     }
 
@@ -289,6 +290,88 @@ public final class Messages {
         } catch (IOException ex) {
             logger.warning("[messages] Could not back up messages.yml: " + ex.getMessage());
         }
+    }
+
+    /**
+     * Second, shape-independent half of the migration: fixes a loaded value that still shows the
+     * <em>minimum</em> player count where the <em>maximum</em> capacity belongs.
+     *
+     * <p>Why this exists. {@link #migrate(File)} edits the raw file line by line and therefore only
+     * recognised the <em>flat</em> form ({@code queue.waiting: ...}). But {@link #writeMissingKeys}
+     * saves the file through {@code YamlConfiguration}, which rewrites it as <em>nested</em> YAML
+     * ({@code queue:} / {@code   waiting: ...}). On any server that had ever been started once, the
+     * flat-line scan matched nothing, the migration silently did nothing, and the boss bar and the
+     * action bar kept announcing {@code (1/4)} while chat announced {@code (1/8)} - the same bug the
+     * 1.2.2 note was written about, surviving in a different file layout.</p>
+     *
+     * <p>This pass works on the values actually parsed from the file, so it does not care how the
+     * YAML is laid out. It only rewrites a template that genuinely uses {@code {min}} for capacity
+     * and does not already use {@code {max}}; anything the owner customised differently is left
+     * alone, with a warning when it still looks contradictory.</p>
+     */
+    private void migrateLoadedValues(File file) {
+        boolean changed = false;
+        for (String key : CAPACITY_KEYS) {
+            String value = values.get(key);
+            if (value == null || !value.contains("{min}")) {
+                continue;
+            }
+            if (value.contains("{max}")) {
+                logger.warning("[messages] '" + key + "' uses both {min} and {max}: check that the"
+                        + " capacity shown to players is the intended one.");
+                continue;
+            }
+            String migrated = capacityTemplate(value);
+            values.put(key, migrated);
+            logger.info("[messages] Fixed " + key + " (showed the minimum, not the capacity): \""
+                    + value.trim() + "\" -> \"" + migrated.trim() + "\"");
+            changed = true;
+        }
+        if (changed) {
+            persistKeys(file);
+        }
+    }
+
+    /**
+     * Writes the corrected values of the keys that were changed by {@link #migrateLoadedValues()}
+     * back to {@code messages.yml}, preserving everything else in the file. A backup is kept.
+     */
+    private void persistKeys(File file) {
+        try {
+            YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
+            for (String key : CAPACITY_KEYS) {
+                String value = values.get(key);
+                if (value != null && !value.equals(yaml.getString(key))) {
+                    yaml.set(key, value);
+                }
+            }
+            backup(file, readVersion(java.nio.file.Files.readAllLines(file.toPath(),
+                    java.nio.charset.StandardCharsets.UTF_8)));
+            yaml.save(file);
+        } catch (IOException | RuntimeException ex) {
+            logger.warning("[messages] Could not save the corrected messages.yml: " + ex.getMessage());
+        }
+    }
+
+    /** Keys whose {@code {max}} placeholder means "lobby capacity" and must never show {min}. */
+    private static final List<String> CAPACITY_KEYS = List.of("queue.waiting", "bossbar.waiting");
+
+    /**
+     * Rewrites a player-count template that uses {@code {min}} (the minimum to start a match) so it
+     * shows {@code {max}} (the lobby capacity) instead. Pure, so the rule is unit-testable without a
+     * server: a template that already mentions {@code {max}} is returned unchanged, because the
+     * author may legitimately want both numbers.
+     */
+    public static String capacityTemplate(String template) {
+        if (template == null || !template.contains("{min}") || template.contains("{max}")) {
+            return template;
+        }
+        return template.replace("{min}", "{max}");
+    }
+
+    /** True when a rendered counter would be showing the start minimum instead of the capacity. */
+    public static boolean showsMinimumAsCapacity(String template) {
+        return template != null && template.contains("{min}") && !template.contains("{max}");
     }
 
     /** Adds keys that were introduced in newer versions so the file stays complete. */

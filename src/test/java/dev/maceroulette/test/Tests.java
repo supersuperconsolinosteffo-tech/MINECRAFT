@@ -1081,6 +1081,31 @@ public final class Tests {
                 "current", "2", "max", "6", "min", "5")).replaceAll("[^0-9/]", "");
         checkEquals("a non-default maximum is used as the denominator", "2/6", nonDefault);
 
+        // Regression for the reported bug: a messages.yml written by an older version still says
+        // {min}, and the count is rendered from the *file*, not from the shipped defaults. The
+        // migration must therefore work on the values that were actually loaded - not on a scan of
+        // the file's text, which missed every file already rewritten as nested YAML.
+        checkEquals("an old {min} counter is rewritten to the capacity",
+                "&7Waiting for players &8(&f{current}/{max}&8)",
+                Messages.capacityTemplate("&7Waiting for players &8(&f{current}/{min}&8)"));
+        checkEquals("an old boss bar {min} counter is rewritten to the capacity",
+                "Waiting for players ({current}/{max})",
+                Messages.capacityTemplate("Waiting for players ({current}/{min})"));
+        checkEquals("a template that already uses {max} is left alone",
+                "Waiting for players ({current}/{max})",
+                Messages.capacityTemplate("Waiting for players ({current}/{max})"));
+        checkEquals("a template deliberately showing both numbers is left alone",
+                "Waiting for players ({current}/{max}, {min} to start)",
+                Messages.capacityTemplate("Waiting for players ({current}/{max}, {min} to start)"));
+        checkEquals("upgrading an already-correct value is a no-op",
+                "Waiting for players ({current}/{max})",
+                Messages.capacityTemplate(Messages.capacityTemplate("Waiting for players ({current}/{min})")));
+        check("the shipped counter defaults do not show the minimum",
+                !Messages.showsMinimumAsCapacity(Messages.defaults().get("queue.waiting"))
+                        && !Messages.showsMinimumAsCapacity(Messages.defaults().get("bossbar.waiting")));
+        check("the old upgrade target is detected as wrong",
+                Messages.showsMinimumAsCapacity("&7Waiting for players &8(&f{current}/{min}&8)"));
+
         // Regression guard: the denominator must never be the minimum. This is the exact shape of
         // the reported bug (chat 1/8, action bar 1/4) and it must be impossible to reintroduce it
         // without failing this test.

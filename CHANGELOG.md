@@ -2,6 +2,52 @@
 
 All notable changes to Mace Roulette. The plugin targets Paper 1.21.1+ / Java 21.
 
+## 1.2.5 (third fix) - lobby counter showed the start minimum (1/4) instead of the capacity (1/8)
+
+Reported: in the same lobby, chat said `You joined the queue (1/8)` while the boss bar and the text
+above the hotbar said `Waiting for players (1/4)`. The maximum lobby size is 8; 4 is only the number
+of players needed to start a countdown. Two different numbers were being rendered from two different
+sources, and the wrong one won on the two surfaces players watch while waiting.
+
+### Root cause
+
+The shipped `messages.yml` is correct - `queue.waiting` and `bossbar.waiting` both use `{max}` - so
+this was never a "wrong default" bug. It only appeared on servers that had started the plugin at
+least once, because the migration that rewrites old `{min}` templates never matched:
+
+* `Messages.migrate()` read the file **as raw lines** and looked for **flat** keys (`queue.waiting: ...`).
+* `Messages.writeMissingKeys()` saves through `YamlConfiguration`, which rewrites the file as
+  **nested YAML** (`queue:` / `  waiting:`).
+
+So on every already-running server the pattern matched nothing, migration silently did nothing, the
+file kept `{min}`, and the counter rendered `1/4` forever. Chat was unaffected because that line is
+built through `join.success`, which never used `{min}`. Reproduced on Paper 1.21.1 before the fix:
+planted nested `{min}` file, server logged no migration at all, boss bar read `Waiting for players
+(1/4)` while chat read `(1/8)`.
+
+### Fixed
+
+`Messages` now migrates **the parsed values**, not the file text, so the YAML shape cannot matter:
+
+* `migrateLoadedValues(file)` runs after the values are loaded and before missing keys are written.
+* Only the two capacity keys are touched (`queue.waiting`, `bossbar.waiting`) and only when a template
+  mentions `{min}` and does **not** mention `{max}` already - an admin who deliberately writes
+  `({current}/{max}, {min} to start)` keeps their text.
+* `capacityTemplate` / `showsMinimumAsCapacity` are public pure helpers, so the rule is unit-tested.
+* Each rewrite is logged, the original file is backed up as `messages.yml.v<version>.bak`, and the
+  change is persisted in place.
+
+The start minimum itself is untouched: `match.min-players` still decides when the countdown starts,
+and `{min}` remains available for messages that genuinely want it.
+
+### Verified
+
+* Headless: **341 checks, 0 failures** (+7 for the migration rule).
+* Live, 1 player, min 4 / capacity 8: chat `(1/8)`, above-hotbar `(1/8)`, boss bar `(1/8)`.
+* Live, 2 players: all three surfaces `(2/8)`.
+* `tools/live/fix_queue_counts.js`: **9/9**. Negative control on the previous build reproduces the
+  report: `chat=1/8 bar=1/4 boss=1/4`, 5 of 9 checks failing.
+
 ## 1.2.5 (second fix) - clone skin *layers*: hat, jacket, sleeves, trousers
 
 Reported after the texture fix landed: from the TLauncher client the clone's **base** skin matched
