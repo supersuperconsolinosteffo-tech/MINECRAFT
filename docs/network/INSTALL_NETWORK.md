@@ -4,7 +4,8 @@ This bundle contains three plugin files: the Paper frontend JAR for Hub/Minigame
 
 ## Pinned build targets
 
-- Java 21.
+- Java 21 for the two Paper servers and Paper plugin build.
+- Java 25 for the Velocity 4.3.1 proxy process and Velocity bridge build; Velocity 4.3.1's annotation processor/API is class-file version 69 and cannot run on Java 21. The bridge is compiled with Java 21 bytecode (`--release 21`), but the proxy itself needs Java 25.
 - Paper API 1.21.4 for the two Paper role artifacts.
 - Velocity API 4.3.1 for the proxy artifact.
 - Citizens is accessed through its public runtime API using a soft dependency; this build does not pin or certify a Citizens server release. Verify the Citizens release against the exact Paper deployment before installing.
