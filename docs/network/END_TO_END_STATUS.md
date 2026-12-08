@@ -4,9 +4,9 @@
 
 ## Verified in CI
 
-- Current branch commit: `74abb6884bb56174ddeb6951efa813fdbc868c76` (`Build Velocity bridge with its Java 25 toolchain`). GitHub Actions run [`48169935399`](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/48169935399) succeeded.
+- Current branch commit at this evidence point: `8db73e5e546d241abd354cd48fbd4c10f8dfaaef` (`Document verified network build and acceptance gaps`). GitHub Actions run [`48170197461`](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/48170197461) succeeded.
 - CI ran the Paper Java 21 build twice and verified reproducible hashes for all three Paper role JARs; compiled the Velocity 4.3.1 plugin using Java 25; restored Java 21 and passed the full server-independent suite (**442 passed, 0 failed**); checked patch formatting; and uploaded the generated JARs, bundle, and `SHA256SUMS` as a run artifact.
-- The build's Paper JAR SHA-256 values, in sorted filename order (`MaceRoulette-1.2.5.jar`, `MaceRoulette-Backend-1.2.5.jar`, `MaceRoulette-Frontend-1.2.5.jar`), were `167954fd78cc3cbb7743cd58a4ac3939b8bd947821a18709395dfc880b3ee9be`, `e464c01c99a407d0ae9c45b93f87d68184c316fbb746ee45f03943aa39104183`, and `d995a026a6e4eb51acab8afaca39c1ed729fe856d43e0d2680302b480aec6f66` respectively. The CI artifact itself could not be downloaded from this sandbox because GitHub's artifact blob host is outside the available network hosts; therefore the Velocity JAR and ZIP checksums have not been independently inspected here. Use `dist/SHA256SUMS` in the uploaded artifact as the authoritative complete listing.
+- SHA-256 values emitted by the build in sorted filename order are: `MaceRoulette-1.2.5.jar` `167954fd78cc3cbb7743cd58a4ac3939b8bd947821a18709395dfc880b3ee9be`; `MaceRoulette-Backend-1.2.5.jar` `e464c01c99a407d0ae9c45b93f87d68184c316fbb746ee45f03943aa39104183`; `MaceRoulette-Frontend-1.2.5.jar` `d995a026a6e4eb51acab8afaca39c1ed729fe856d43e0d2680302b480aec6f66`; `MaceRoulette-Velocity-1.3.0.jar` `4166fe2f18de0ec0c95b1fd2debb239560c0f7c3f6d9de7f54ca32a851e42d33`; `MaceRoulette-Network-1.3.0.zip` `66313c0dcea3f14383da9cfab1a06d4768fcf30dac55115ab1bff02bcd22c5a1`. These hashes are from the successful workflow's SHA-256 annotations; the ZIP/JAR bytes themselves could not be downloaded from this sandbox because GitHub's artifact blob host is outside the available network hosts. Verify against `dist/SHA256SUMS` in the uploaded artifact before test installation.
 - A local Python smoke test passed for role-config generation, deterministic bundle creation, and every member checksum. It used dummy Paper JAR inputs and does not validate Java binaries or server behavior.
 - Earlier CI run `48169783105` caught that Velocity 4.3.1's annotation processor is Java 25 class-file version 69. CI was updated to compile the proxy bridge with Java 25 and explicitly return to Java 21 for Paper tests. This also means the **Velocity 4.3.1 proxy process itself requires Java 25**; Paper roles run on Java 21.
 
@@ -31,7 +31,7 @@
 
 ## Artifacts and safe handling
 
-Successful run `48169935399` uploaded `MaceRoulette-74abb6884bb56174ddeb6951efa813fdbc868c76` containing the role JARs, Velocity JAR, `MaceRoulette-Network-1.3.0.zip`, and `SHA256SUMS` (14-day retention). Download the artifact from that run and verify the included sums before any test installation. The bundle is an engineering build only. Keep the control ports private; do not put secrets in config files; preserve world markers and snapshots if startup rejects recovery state.
+Successful run `48170197461` uploaded `MaceRoulette-8db73e5e546d241abd354cd48fbd4c10f8dfaaef` containing the role JARs, Velocity JAR, `MaceRoulette-Network-1.3.0.zip`, and `SHA256SUMS` (14-day retention). Download the artifact from that run and verify the included sums before any test installation. The bundle is an engineering build only. Keep the control ports private; do not put secrets in config files; preserve world markers and snapshots if startup rejects recovery state.
 
 ## Local validation limitations
 
