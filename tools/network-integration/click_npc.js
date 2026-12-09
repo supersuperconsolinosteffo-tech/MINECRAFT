@@ -47,6 +47,16 @@ function runBot(index) {
   let npcVisibleSince = 0;
   let returnRequested = false;
   let nextClick = 0;
+  const originalWrite = bot._client.write.bind(bot._client);
+  bot._client.write = (name, data) => {
+    if (name === 'use_entity') {
+      emit('USE_ENTITY_PACKET_WRITE', {
+        username, target: data.target, action: data.mouse, hand: data.hand ?? null,
+        sneaking: data.sneaking, x: data.x ?? null, y: data.y ?? null, z: data.z ?? null
+      });
+    }
+    return originalWrite(name, data);
+  };
   const deadline = Date.now() + 120_000;
   const timer = setInterval(() => {
     if (failed || completed === count) return;

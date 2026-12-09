@@ -500,6 +500,12 @@ def main() -> int:
                 client_events.extend(json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip())
             click_count = sum(event.get("event") == "NPC_CLICKED" for event in client_events)
             duplicate_clicks = sum(event.get("event") == "NPC_DUPLICATE_CLICK_SENT" for event in client_events)
+            use_entity_packets = [event for event in client_events
+                                  if event.get("event") == "USE_ENTITY_PACKET_WRITE"]
+            invalid_packets = [event for event in use_entity_packets
+                               if event.get("target") != int(npc_id) or event.get("action") != 0
+                               or event.get("hand") != 0 or event.get("sneaking") is not False
+                               or any(event.get(axis) is not None for axis in ("x", "y", "z"))]
             bot_uuids = {event["username"]: event.get("uuid") for event in client_events
                          if event.get("event") == "BOT_SPAWNED"}
             operations_by_player = Counter(player_id for _, player_id in frontend_entries)
@@ -509,6 +515,15 @@ def main() -> int:
                     or operations_by_player != Counter(expected_operations)):
                 raise AcceptanceError(f"duplicate-click dedupe failed: clicks={click_count}, duplicatePackets={duplicate_clicks}, "
                                       f"expectedOperations={expected_operations}, observed={operations_by_player}")
+            if len(use_entity_packets) != click_count + duplicate_clicks or invalid_packets:
+                raise AcceptanceError("Mineflayer emitted malformed or unexpected use_entity payloads: "
+                                      f"writes={len(use_entity_packets)}, clicks={click_count}, "
+                                      f"duplicates={duplicate_clicks}, invalid={invalid_packets[:4]}")
+            evidence["stages"]["mineflayer_use_entity_protocol"] = {
+                "passed": True, "writes": len(use_entity_packets), "target_entity_id": int(npc_id),
+                "action": "interact", "hand": "main", "sneaking": False,
+                "unexpected_hit_position": False,
+                "payloads": use_entity_packets[:4]}
             evidence["stages"]["correlated_npc_to_admission"] = {
                 "passed": True, "correlated_test_entries": completed[:4],
                 "total_completed_click_requests": len(completed), "actual_npc_clicks": click_count,

@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.logging.Level;
+import com.destroystokyo.paper.event.player.PlayerUseUnknownEntityEvent;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -79,11 +80,37 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
+    public void onUnknownEntityInteract(PlayerUseUnknownEntityEvent event) {
+        // Paper fires this only after it has decoded and dispatched a real use-entity packet
+        // whose entity ID does not resolve in the player's current server world.
+        getLogger().warning("MRTEST_USE_ENTITY_UNKNOWN player=" + event.getPlayer().getUniqueId()
+                + " entityId=" + event.getEntityId() + " attack=" + event.isAttack()
+                + " hand=" + event.getHand() + " clickedRelative=" + event.getClickedRelativePosition()
+                + " playerWorld=" + event.getPlayer().getWorld().getName()
+                + " playerXYZ=" + xyz(event.getPlayer().getLocation()));
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
     public void onEntityInteract(PlayerInteractEntityEvent event) {
-        getLogger().info("MRTEST_PLAYER_INTERACT_ENTITY player=" + event.getPlayer().getUniqueId()
-                + " entityId=" + event.getRightClicked().getEntityId()
-                + " entityType=" + event.getRightClicked().getType()
+        Player player = event.getPlayer();
+        var entity = event.getRightClicked();
+        getLogger().info("MRTEST_PLAYER_INTERACT_ENTITY player=" + player.getUniqueId()
+                + " entityId=" + entity.getEntityId()
+                + " entityType=" + entity.getType()
+                + " eventType=" + event.getClass().getSimpleName()
+                + " hand=" + event.getHand()
+                + " playerWorld=" + player.getWorld().getName()
+                + " entityWorld=" + entity.getWorld().getName()
+                + " playerXYZ=" + xyz(player.getLocation())
+                + " entityXYZ=" + xyz(entity.getLocation())
+                + " distanceSquared=" + player.getLocation().distanceSquared(entity.getLocation())
+                + " gameMode=" + player.getGameMode()
+                + " online=" + player.isOnline()
                 + " cancelled=" + event.isCancelled());
+    }
+
+    private static String xyz(Location location) {
+        return String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f", location.getX(), location.getY(), location.getZ());
     }
 
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
