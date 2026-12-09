@@ -116,9 +116,12 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         boolean spawned = (Boolean) npc.getClass().getMethod("spawn", Location.class).invoke(npc, location);
         int id = ((Number) npc.getClass().getMethod("getId").invoke(npc)).intValue();
         UUID uuid = (UUID) npc.getClass().getMethod("getUniqueId").invoke(npc);
-        getLogger().info("MRTEST_NPC_CREATED id=" + id + " uuid=" + uuid + " name=" + args[1]
-                + " spawned=" + spawned + " world=" + world.getName() + " near=" + testPlayer.getName()
-                + " xyz=" + location.getX() + "," + location.getY() + "," + location.getZ());
+        Object entity = npc.getClass().getMethod("getEntity").invoke(npc);
+        int entityId = ((Number) entity.getClass().getMethod("getEntityId").invoke(entity)).intValue();
+        getLogger().info("MRTEST_NPC_CREATED id=" + id + " uuid=" + uuid + " entityId=" + entityId
+                + " name=" + args[1] + " spawned=" + spawned + " world=" + world.getName()
+                + " near=" + testPlayer.getName() + " xyz=" + location.getX() + ","
+                + location.getY() + "," + location.getZ());
     }
 
     private void report(String[] args) throws Exception {
