@@ -150,7 +150,9 @@ function runBot(index) {
 }
 
 for (let offset = 0; offset < count; offset++) {
-  setTimeout(() => runBot(first + offset), offset * 700);
+  // Velocity's configured login-ratelimit is 3000 ms; stay safely outside it so the
+  // concurrency exercise measures admission, not proxy login throttling.
+  setTimeout(() => runBot(first + offset), offset * 4000);
 }
 
 const input = readline.createInterface({ input: process.stdin, terminal: false });
