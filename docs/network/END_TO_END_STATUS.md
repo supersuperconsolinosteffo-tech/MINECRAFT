@@ -1,38 +1,48 @@
 # Mace Roulette Network — end-to-end status
 
-**Verdict: C — INCOMPLETE (2026-12-08).** Source now contains Paper standalone/frontend/backend roles, a Citizens NPC entry bridge, a Velocity plugin, shared authenticated control transport, backend match registry/lifecycle, and deterministic network-bundle packaging. These are build-tested but are not evidence of an installed live multi-server network. Do not represent this as production-ready or acceptance-complete.
+**Verdict: C — NOT ACCEPTED for production (2026-12-09).** The source, reproducible plugin builds, installation bundle, offline installer tests, and disposable real-server acceptance harness are present. GitHub Actions has compiled/tested the Java code and produced checksummed artifacts. The harness has **not** been run against real Paper, Velocity, and Citizens processes, so the requested end-to-end and recovery acceptance is not established. Do not call this production-ready or claim the network has passed live acceptance.
 
-## Verified in CI
+## Repository and CI evidence
 
-- Current branch commit at this evidence point: `a2e08ce33b13c32eb0fddaa67f199d0bae367722` (`Record reproducible proxy artifact evidence`). GitHub Actions run [`48174426049`](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/48174426049) succeeded.
-- CI ran the Paper Java 21 build twice and verified reproducible hashes for all three Paper role JARs; compiled the Velocity 4.3.1 plugin twice on Java 25 and verified identical JAR hashes; restored Java 21 and passed the full server-independent suite (**442 passed, 0 failed**); checked patch formatting; and uploaded the generated JARs, bundle, and `SHA256SUMS` as a run artifact.
-- SHA-256 values emitted by the build in sorted filename order are: `MaceRoulette-1.2.5.jar` `167954fd78cc3cbb7743cd58a4ac3939b8bd947821a18709395dfc880b3ee9be`; `MaceRoulette-Backend-1.2.5.jar` `e464c01c99a407d0ae9c45b93f87d68184c316fbb746ee45f03943aa39104183`; `MaceRoulette-Frontend-1.2.5.jar` `d995a026a6e4eb51acab8afaca39c1ed729fe856d43e0d2680302b480aec6f66`; `MaceRoulette-Velocity-1.3.0.jar` `4bf17a3efd3cdb00abfcdae36e53cfbc1ff579fb2ff5c4097b8abef427c81d5a`; `MaceRoulette-Network-1.3.0.zip` `dac6546d7c6a2cf7a4bf67fa377f418b5a9dc1d720f94e9ceda4b1031efdff8d`. These hashes are from the successful workflow's SHA-256 annotations; the ZIP/JAR bytes themselves could not be downloaded from this sandbox because GitHub's artifact blob host is outside the available network hosts. Verify against `dist/SHA256SUMS` in the uploaded artifact before test installation.
-- A local Python smoke test passed for role-config generation, deterministic bundle creation, and every member checksum. It used dummy Paper JAR inputs and does not validate Java binaries or server behavior.
-- Earlier CI run `48169783105` caught that Velocity 4.3.1's annotation processor is Java 25 class-file version 69. CI was updated to compile the proxy bridge with Java 25 and explicitly return to Java 21 for Paper tests. This also means the **Velocity 4.3.1 proxy process itself requires Java 25**; Paper roles run on Java 21.
+- Active branch: `arena/c7d1f856-minecraft`; current implementation commit before this status-only update: `406def2efc87639bad6ce106d45726e79f91b6d2` (`Report distributable artifact sizes with checksums`).
+- Successful GitHub Actions run: [48277846183](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/48277846183), for `406def2efc87639bad6ce106d45726e79f91b6d2`.
+- CI completed twice-clean Java builds for the Paper roles and Velocity bridge, required matching hashes between clean builds, compiled the test-only Paper probe, validated the live-harness Python/Node syntax and locked Mineflayer install, ran offline installer tests, checked patch formatting, and uploaded the build artifacts. Test summary: **444 passed, 0 failed**. This count is the server-independent suite; it is not a count of live server checks.
+- CI Java/version targets: Java 21 for Paper 1.21.4 plugin builds, probe, and server-independent tests; Java 25 for Velocity 4.3.1 plugin compilation (bridge bytecode is Java 21-compatible). Runtime Paper and Velocity server processes were not started by CI.
+- Citizens: the harness specifies Citizens 2.0.37 metadata, but no Citizens JAR is pinned in the repo or CI, and Citizens/Paper compatibility has not been exercised. There is no live Citizens compatibility result or complete Java/Paper/Velocity/Citizens runtime matrix.
 
-## Implemented components (not equivalent to acceptance proof)
+## Final successful CI artifacts
 
-- `src/main/java/dev/maceroulette/MaceRoulettePlugin.java` has explicit `standalone`, `frontend`, and `backend` startup gates. The frontend binds a Citizens NPC by numeric ID plus UUID, validates the binding at interaction time, and requests a match through the authenticated proxy control client. The backend starts its registry and dedicated admission path without loading Citizens classes.
-- `velocity-plugin/` implements the Velocity-side control bridge, allowlisted frontend source servers, player connection transfer, return routing, pending-transfer handling, and arrival notification. The Paper backend validates the ticket in its actual Paper join-event path before admitting the player.
-- `network-common/` contains the bounded versioned message schema and authenticated client/server transport. Secrets are environment-backed; listeners/configuration reject public/wildcard addresses. This is HMAC authentication, not encryption, and deployment firewalls remain required.
-- The backend registry creates isolated match runtime/world resources and has durable ID/world/player-state primitives. The code and current server-independent tests have not proven restart reconciliation, world/player restoration, or concurrent runtime behavior against a real Paper server.
-- `build.sh`, `tools/create_role_configs.py`, and `tools/package_network_bundle.py` generate standalone/backend/frontend Paper JARs, role config templates, the Velocity JAR, deterministic ZIP layout, and checksums. `docs/network/INSTALL_NETWORK.md` describes manual installation and current limitations.
+Run `48277846183` uploaded artifact `MaceRoulette-406def2efc87639bad6ce106d45726e79f91b6d2` (14-day retention at upload). The workflow verified the role JARs match across clean builds and emitted these file sizes and SHA-256 hashes:
 
-## Acceptance gaps that remain
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| `MaceRoulette-1.2.5.jar` | 334,386 | `e04be7af1a2ce961bc065a7912ad2433a0dcc9843f584c7e43a880e075bd8976` |
+| `MaceRoulette-Backend-1.2.5.jar` | 334,387 | `fba6e216d84762c8d967eb6a08f1e0f6057f2e3c312ed82959a93bdd33cc31d8` |
+| `MaceRoulette-Frontend-1.2.5.jar` | 334,388 | `7948e3707a00904dd61176a9cab8f4959ae10f791eb83cc92f9e33f259b61fbd` |
+| `MaceRoulette-Velocity-1.3.0.jar` | 46,077 | `7184e0bb5ad4f570964d0230a90c69fc35f97500c71fdaca22eb085a1ca271fe` |
+| `MaceRoulette-Network-1.3.0.zip` | 700,485 | `7a116f0dc07b0240d23122102d2af273036f48e731ff84140c688feb2068ec6a` |
 
-| Requirement | Status / evidence still needed |
-| --- | --- |
-| Live Citizens → Velocity → Paper flow | No installed pinned-stack test. Citizens runtime compatibility is a soft-dependency reflection path and is not version-pinned or exercised. No real player click, transfer, Paper join-event admission, rejection/rollback, or return journey has been demonstrated. |
-| One dedicated backend running concurrent matches | Registry/runtime code exists, but no real Paper multi-match isolation test, server/client packet isolation check, load/soak evidence, or failure-injection run exists. |
-| Secure idempotency and recovery across restart | Authenticated messages are bounded and peer-authorized, but reservations, replay guards, transfer state, and idempotency are not a durable cross-process ledger/outbox. Proxy/backend restart reconciliation is incomplete. Ambiguous recovery evidence intentionally fails closed; a verified operator recovery procedure/tool is still missing. |
-| Player experience | NPC entry, `/mrnetwork` diagnostics, reservation transfer, and some lobby return paths exist. Play Again, robust offline/retry handling, full spectator lifecycle, and complete quit/disconnect/failure recovery remain unverified or incomplete. |
-| Upgrade and rollback | A deterministic install bundle and manual installation guide exist. There is no automated installer/upgrade/rollback command or demonstrated clean install/upgrade/rollback cycle. |
-| Pinned reproducible integration evidence | Paper API 1.21.4, Velocity API/plugin 4.3.1, Java 21 Paper / Java 25 proxy are compiled in CI. Citizens is not pinned, and CI runs no Paper/Velocity/Citizens server integration harness. Bundle binary checksums have not been independently retrieved in this sandbox. |
+These values are from successful CI artifact annotations. The ZIP and JAR bytes were not downloaded and independently rehashed in this sandbox. Verify `SHA256SUMS` from the run artifact before local installation. No release was published.
 
-## Artifacts and safe handling
+## Implemented and tested locally/through CI
 
-Successful run `48174426049` uploaded `MaceRoulette-a2e08ce33b13c32eb0fddaa67f199d0bae367722` containing the role JARs, Velocity JAR, `MaceRoulette-Network-1.3.0.zip`, and `SHA256SUMS` (14-day retention). Download the artifact from that run and verify the included sums before any test installation. The bundle is an engineering build only. Keep the control ports private; do not put secrets in config files; preserve world markers and snapshots if startup rejects recovery state.
+- Preserved topology: one dedicated Paper backend JVM manages multiple isolated logical matches; frontend Paper/Citizens and Velocity proxy are separate roles.
+- Backend `/mrnetwork playagain` uses a player-snapshot handoff, queues/validates target admission, detaches an eliminated spectator from the source, and includes recovery/rollback reporting. Reservation responses are idempotent for duplicate request IDs, reject ID reuse with different content, and expire cached responses. These code paths compile and are included in server-independent checks, but have not been exercised in a live server.
+- Added a disposable integration harness that stages actual Hub Paper + Citizens, Velocity, one multi-match backend Paper process, and real Mineflayer protocol clients. Its intended gates include NPC click, reservation/transfer/admission, lobby return, simultaneous logical matches, and match-world block isolation. Test-only probe compilation and harness syntax/dependency checks passed in CI; **the harness itself was not run**.
+- Added deterministic network bundle creation and local-only installer/upgrade/checksum/rollback tooling. Offline installer tests passed **6/6** within the 444-test CI total. No live three-server install or rollback was performed.
+- Java implementation and build tests: green in the successful Java 21/25 CI run. Local `./build.sh` could not run in this sandbox because Java is absent; do not interpret that local failure as a CI failure.
 
-## Local validation limitations
+## Acceptance gates still open
 
-This sandbox has no `java`, `javac`, or `mvn`; local Java build/tests could not run. CI is the evidence for Java compilation and the 442 server-independent tests. Python packaging syntax, role substitutions, and bundle member checksums were exercised locally. No live server or production deployment was touched.
+| Gate | Evidence/status |
+|---|---|
+| Real Citizens NPC click → Velocity reservation/transfer → Paper join and verified admission | Harness implemented, but no run or logs. No real NPC-to-backend acceptance evidence. |
+| Concurrent logical matches and packet/entity isolation | Harness includes multi-match/world checks, but has not run. No runtime evidence for fake entity ID collisions/audience isolation or concurrency under load. |
+| Restart, stale-ticket, fault injection, durable reconciliation, crash recovery | Not established. Harness README explicitly excludes proxy/backend restart reconciliation, stale-ticket/failure injection, crash-time snapshot/world recovery, and full match completion. Ambiguous backend recovery state fails closed; automated operator recovery procedure remains incomplete. |
+| Play Again, return-to-lobby, spectator and completion paths | Code and harness plans exist; no live Play Again or full lifecycle test. Harness only plans/tests lobby return and re-entry when actually run. |
+| Java/Paper/Velocity/Citizens compatibility matrix | Build targets are pinned to Paper API 1.21.4 / Java 21 and Velocity API 4.3.1 with Java 25 compilation. Exact server artifacts are not staged; Citizens 2.0.37 is metadata only, not a pinned or tested runtime. |
+| Complete package and rollback validation | CI produced checksummed five-file artifact set. Installer unit/integration tests passed offline, but no actual staged-server install/upgrade/rollback cycle was run. |
+
+## Safety and limitations
+
+All integration instructions restrict the runner to temporary isolated server folders, loopback listeners, disposable secrets/worlds, and test processes. No production server or credential was accessed. Keep control ports private; HMAC is authentication, not encryption. Preserve unresolved world markers, journals, and snapshots if backend startup refuses recovery state. The harness does not replace a real acceptance run, and this status does not authorize deployment.
