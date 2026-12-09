@@ -418,11 +418,15 @@ def main() -> int:
                 return proc, logfile
             client_one, client_one_log = start_clients(1, 1, True)
             wait_file_pattern(client_one_log, r'"event":"BOT_SPAWNED"', 30, "real test player spawn")
+            tap_line = hub_server.wait_for(r"MRTEST_PACKET_TAP_READY player=[0-9a-f-]{36} .*position=before",
+                                           30, "server-side decoded packet tap before Paper dispatch")
+            evidence["stages"]["server_use_entity_packet_tap"] = {
+                "passed": True, "position": "before Paper packet_handler", "log": tap_line}
             hub_server.send("mrtest npc MRNetEntry")
             npc_line = hub_server.wait_for(r"MRTEST_NPC_CREATED id=\d+ .*spawned=true", 30, "real Citizens NPC spawn")
-            npc = re.search(r"MRTEST_NPC_CREATED id=(\d+) uuid=([0-9a-f-]+)", npc_line)
-            if not npc: raise AcceptanceError("NPC probe did not emit its numeric ID and UUID")
-            npc_id, npc_uuid = npc.group(1), npc.group(2)
+            npc = re.search(r"MRTEST_NPC_CREATED id=(\d+) uuid=([0-9a-f-]+) entityId=(\d+)", npc_line)
+            if not npc: raise AcceptanceError("NPC probe did not emit its registry ID, UUID, and server entity ID")
+            npc_id, npc_uuid, entity_id = npc.group(1), npc.group(2), int(npc.group(3))
             hub_server.send(f"mrnetwork npc bind {npc_id}")
             hub_server.wait_for(rf"Bound Citizens NPC ID {npc_id} with verified UUID", 20, "persisted Citizens ID/UUID binding")
             hub_server.send("mrnetwork npc status")
@@ -433,6 +437,14 @@ def main() -> int:
                 "passed": True, "npc_id": int(npc_id), "npc_uuid": npc_uuid, "status": status_line}
             wait_file_pattern(client_one_log, r'"event":"NPC_CLICKED"', 30,
                               "Mineflayer sent a real NPC interaction packet")
+            received_packet = hub_server.wait_for(
+                rf"MRTEST_USE_ENTITY_RECEIVED player=[0-9a-f-]{{36}} entityId={entity_id} attack=false "
+                r"actionType=InteractionAction hand=MAIN_HAND sneaking=false",
+                15, "Paper Netty pipeline received the decoded main-hand interact packet before dispatch")
+            evidence["stages"]["server_received_valid_use_entity"] = {
+                "passed": True, "player": re.search(r"player=([0-9a-f-]{36})", received_packet).group(1),
+                "entity_id": entity_id, "action": "interact", "hand": "main", "sneaking": False,
+                "log": received_packet}
             hub_server.wait_for(r"MRTEST_PLAYER_INTERACT_ENTITY player=[0-9a-f-]{36} entityId=\d+ entityType=",
                                 15, "Paper received player-to-NPC entity interaction")
             hub_server.wait_for(rf"MRTEST_CITIZENS_RIGHT_CLICK npcId={npc_id} .*clicker=",

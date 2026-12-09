@@ -113,10 +113,48 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
                     + " actionType=" + (action == null ? "unavailable" : action.getClass().getSimpleName())
                     + " hand=" + (hand == null ? "unavailable" : hand)
                     + " sneaking=" + secondary);
+            int receivedEntityId = ((Number) entityId).intValue();
+            getServer().getScheduler().runTaskLater(this,
+                    () -> reportDispatchState(player, receivedEntityId), 1L);
         } catch (Throwable failure) {
             getLogger().log(Level.WARNING, "MRTEST_USE_ENTITY_DECODE_DIAGNOSTIC_FAILED player="
                     + player.getUniqueId() + " reason=" + failure.getClass().getSimpleName(), failure);
         }
+    }
+
+    private void reportDispatchState(Player player, int entityId) {
+        if (!player.isOnline()) return;
+        try {
+            var target = player.getWorld().getEntities().stream()
+                    .filter(entity -> entity.getEntityId() == entityId).findFirst().orElse(null);
+            Object serverPlayer = player.getClass().getMethod("getHandle").invoke(player);
+            Object packetListener = field(serverPlayer, "connection");
+            Object clientLoaded = optionalInvokeNoArg(serverPlayer, "hasClientLoaded");
+            Object immobile = optionalInvokeNoArg(serverPlayer, "isImmobile");
+            Object awaitingPosition = optionalField(packetListener, "awaitingPositionFromClient");
+            double distanceSquared = target == null ? -1.0 : player.getLocation().distanceSquared(target.getLocation());
+            Object interactionRange = player.getAttribute(org.bukkit.attribute.Attribute.ENTITY_INTERACTION_RANGE);
+            getLogger().info("MRTEST_USE_ENTITY_DISPATCH_STATE player=" + player.getUniqueId()
+                    + " entityId=" + entityId + " targetFound=" + (target != null)
+                    + " targetType=" + (target == null ? "none" : target.getType())
+                    + " targetXYZ=" + (target == null ? "none" : xyz(target.getLocation()))
+                    + " playerXYZ=" + xyz(player.getLocation())
+                    + " distanceSquared=" + distanceSquared
+                    + " interactionRange=" + (interactionRange == null ? "unavailable"
+                            : ((org.bukkit.attribute.AttributeInstance) interactionRange).getValue())
+                    + " clientLoaded=" + clientLoaded + " immobile=" + immobile
+                    + " awaitingPosition=" + (awaitingPosition != null)
+                    + " gameMode=" + player.getGameMode());
+        } catch (Throwable failure) {
+            getLogger().log(Level.WARNING, "MRTEST_USE_ENTITY_DISPATCH_STATE_FAILED player="
+                    + player.getUniqueId() + " entityId=" + entityId + " reason="
+                    + failure.getClass().getSimpleName() + ": " + failure.getMessage(), failure);
+        }
+    }
+
+    private static Object optionalInvokeNoArg(Object target, String methodName) {
+        try { return target.getClass().getMethod(methodName).invoke(target); }
+        catch (ReflectiveOperationException unavailable) { return "unavailable"; }
     }
 
     private static Object optionalField(Object target, String name) {
