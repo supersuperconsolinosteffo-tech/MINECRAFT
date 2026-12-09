@@ -90,7 +90,7 @@ def verify_lock(lock_path: Path, artifacts: dict[str, Path]) -> dict:
             or resolved["velocity"]["process_java"] != 25 or "fill.papermc.io/v3/projects/velocity/versions/4.3.1/builds/45" not in resolved["velocity"]["source"]):
         raise AcceptanceError("Velocity runtime lock must be the official 4.3.1 build 45 artifact for Java 25")
     if (resolved["citizens"]["build"] != CITIZENS_BUILD or "2.0.37" not in resolved["citizens"]["version"]
-            or resolved["citizens"]["process_java"] != 21 or "ci.citizensnpcs.co/job/Citizens2/3714/artifact/" not in resolved["citizens"]["source"]):
+            or resolved["citizens"]["process_java"] != 21 or "ci.citizensnpcs.co/view/Citizens/job/Citizens2/3714/artifact/" not in resolved["citizens"]["source"]):
         raise AcceptanceError("Citizens runtime lock must be official Jenkins build 3714 / 2.0.37 hosted by Java 21 Paper")
     with zipfile.ZipFile(artifacts["citizens"]) as archive:
         if "plugin.yml" not in archive.namelist(): raise AcceptanceError("Citizens jar has no root plugin.yml")

@@ -21,7 +21,7 @@ PAPER_VERSION, PAPER_BUILD = "1.21.4", 232
 VELOCITY_VERSION, VELOCITY_BUILD = "4.3.1", 45
 CITIZENS_BUILD, CITIZENS_VERSION = 3714, "2.0.37"
 CITIZENS_SOURCE_COMMIT = "0349b1ecb10aa8fe91fa502e9e5ba110eb85ad08"
-CITIZENS_JOB = "https://ci.citizensnpcs.co/job/Citizens2/3714"
+CITIZENS_JOB = "https://ci.citizensnpcs.co/view/Citizens/job/Citizens2/3714"
 FILL_API = "https://fill.papermc.io/v3"
 
 class AcquisitionError(RuntimeError):
