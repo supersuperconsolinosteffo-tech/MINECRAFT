@@ -59,7 +59,7 @@ public final class NetworkFrontend implements AutoCloseable {
         Plugin citizens = plugin.getServer().getPluginManager().getPlugin("Citizens");
         if (citizens == null || !citizens.isEnabled()) throw new IllegalStateException("Citizens is required for frontend role");
         loadBinding();
-        if (npcId > 0) {
+        if (npcId >= 0) {
             try { verifyBinding(); }
             catch (Exception stale) {
                 bindingStatus = "INVALID";
@@ -79,6 +79,7 @@ public final class NetworkFrontend implements AutoCloseable {
     }
 
     public synchronized void bind(int id) throws Exception {
+        if (id < 0) throw new IllegalArgumentException("Citizens NPC ID must be non-negative");
         Object npc = lookupNpc(id);
         if (npc == null) throw new IllegalArgumentException("Citizens has no NPC with ID " + id);
         int actualId = ((Number) invoke(npc, "getId")).intValue();
@@ -103,7 +104,7 @@ public final class NetworkFrontend implements AutoCloseable {
     }
 
     public String status() {
-        if (npcId < 1 || npcUuid == null) return "UNBOUND";
+        if (npcId < 0 || npcUuid == null) return "UNBOUND";
         try { verifyBinding(); return "VALID Citizens NPC id=" + npcId + " uuid=" + npcUuid; }
         catch (Exception invalid) { return "INVALID Citizens binding id=" + npcId + " (rebind required)"; }
     }
@@ -115,7 +116,7 @@ public final class NetworkFrontend implements AutoCloseable {
             Object clicker = invoke(event, "getClicker");
             if (!(clicker instanceof Player clickedPlayer)) return;
             player = clickedPlayer;
-            if (npcId < 1 || npcUuid == null) {
+            if (npcId < 0 || npcUuid == null) {
                 message(player.getUniqueId(), "This game NPC is not configured yet.");
                 return;
             }
@@ -192,7 +193,7 @@ public final class NetworkFrontend implements AutoCloseable {
         try {
             npcId = Integer.parseInt(properties.getProperty("npc-id", ""));
             npcUuid = UUID.fromString(properties.getProperty("npc-uuid", ""));
-            if (npcId < 1) throw new IllegalArgumentException("invalid NPC ID");
+            if (npcId < 0) throw new IllegalArgumentException("invalid NPC ID");
             bindingStatus = "PENDING_VERIFICATION";
         } catch (RuntimeException invalid) {
             throw new IOException("invalid persisted Citizens numeric ID/UUID pair", invalid);

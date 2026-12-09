@@ -31,7 +31,8 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
     @Override public void onEnable() {
         saveDefaultConfig();
         getServer().getPluginManager().registerEvents(this, this);
-        if ("frontend".equals(getConfig().getString("role"))) registerCitizensClickProbe();
+        var citizens = getServer().getPluginManager().getPlugin("Citizens");
+        if (citizens != null && citizens.isEnabled()) registerCitizensClickProbe();
         getLogger().info("MRTEST_PROBE_READY role=" + getConfig().getString("role", "unknown"));
     }
 

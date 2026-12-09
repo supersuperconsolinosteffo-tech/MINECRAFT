@@ -40,7 +40,7 @@ public final class NetworkFrontendCommand implements CommandExecutor, TabComplet
                     frontend.bind(id);
                     sender.sendMessage("Bound Citizens NPC ID " + id + " with verified UUID.");
                 } catch (NumberFormatException invalid) {
-                    sender.sendMessage("NPC ID must be a positive integer.");
+                    sender.sendMessage("NPC ID must be a non-negative integer.");
                 } catch (Exception failure) {
                     sender.sendMessage("Could not bind that Citizens NPC: " + failure.getMessage());
                 }
