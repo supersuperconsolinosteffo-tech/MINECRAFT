@@ -61,7 +61,8 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
                     executor, this, false);
         } catch (Throwable failure) {
             // Diagnostics must never prevent the actual test probe or production plugin from enabling.
-            getLogger().log(Level.WARNING, "MRTEST_CITIZENS_CLICK_PROBE_UNAVAILABLE", failure);
+            getLogger().log(Level.WARNING, "MRTEST_CITIZENS_CLICK_PROBE_UNAVAILABLE "
+                    + failure.getClass().getName() + ": " + String.valueOf(failure.getMessage()), failure);
         }
     }
 
