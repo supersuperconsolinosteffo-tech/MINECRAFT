@@ -73,7 +73,9 @@ function runBot(index) {
           returnRequested = true;
           stage = 'settling-return';
           emit('RETURNED_TO_HUB', { username });
-          setTimeout(() => { if (!failed) stage = 'spawned'; }, 1500);
+          // Let Velocity's server switch and Citizens' entity re-tracking fully settle before
+          // attempting re-entry; the initial transfer has a different, already-stable connection.
+          setTimeout(() => { if (!failed) stage = 'spawned'; }, 5000);
         }
         if (stage === 'spawned' && joinedMatches === nextClick && nextClick < (roundTripFirst && index === first ? 2 : 1)) {
           try {
