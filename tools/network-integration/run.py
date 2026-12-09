@@ -531,7 +531,7 @@ def main() -> int:
         return 0
     except Exception as failure:
         diagnostic = {"passed": False, "error_type": failure.__class__.__name__, "error": str(failure)}
-        relevant = re.compile(r"MRTEST_|Citizens|network-op|request=|ADMISSION|reservation|transfer|ERROR|WARN|exception|Exception", re.I)
+        relevant = re.compile(r"MRTEST_|network-op|Citizens frontend ready|Citizens interaction rejected|ADMISSION|reservation|transfer|ERROR|WARN|exception|Exception", re.I)
         process_diagnostics = {}
         secret_value = locals().get("secret")
         for process in locals().get("servers", []):
