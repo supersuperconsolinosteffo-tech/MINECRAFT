@@ -18,7 +18,7 @@ public record FrontendSettings(String identity, String destination, InetSocketAd
         if (!ID.matcher(identity).matches() || !ID.matcher(destination).matches()
                 || !ID.matcher(velocityIdentity).matches() || secretEnvironmentVariable.isBlank()
                 || !secretEnvironmentVariable.matches("[A-Z][A-Z0-9_]{2,63}")
-                || timeoutMillis < 100 || timeoutMillis > 20_000) {
+                || timeoutMillis < 100 || timeoutMillis > 28_000) {
             throw new IllegalArgumentException("invalid network.frontend settings");
         }
     }
@@ -37,7 +37,7 @@ public record FrontendSettings(String identity, String destination, InetSocketAd
                     new InetSocketAddress(address, port),
                     config.getString("network.frontend.velocity-identity", "velocity-main").trim(),
                     config.getString("network.frontend.secret-env", "MACE_NETWORK_SECRET").trim(),
-                    config.getInt("network.frontend.timeout-ms", 20_000));
+                    config.getInt("network.frontend.timeout-ms", 28_000));
         } catch (UnknownHostException invalid) {
             throw new IllegalArgumentException("invalid Velocity control address", invalid);
         }

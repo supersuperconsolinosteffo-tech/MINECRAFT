@@ -21,7 +21,7 @@ public final class AuthenticatedControlClient {
             byte[] secret, int timeoutMillis, long restoredOutboundSequence,
             SecureControlFrame.ReplayGuard replayGuard) {
         this.endpoint = Objects.requireNonNull(endpoint, "endpoint");
-        if (endpoint.isUnresolved() || timeoutMillis < 100 || timeoutMillis > 20_000) {
+        if (endpoint.isUnresolved() || timeoutMillis < 100 || timeoutMillis > 28_000) {
             throw new IllegalArgumentException("invalid control endpoint or timeout");
         }
         this.localIdentity = Objects.requireNonNull(localIdentity, "localIdentity");

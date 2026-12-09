@@ -306,7 +306,7 @@ def setup_velocity(root: Path, velocity_jar: Path, velocity_plugin: Path, port: 
                        ("control-peers", "hub-paper,mace-backend"), ("backend-host", "127.0.0.1"),
                        ("backend-port", str(control_backend_port)),  ("backend-identity", "mace-backend"),
                        ("backend-server", "mace-backend"), ("frontend-servers", "hub"),
-                       ("lobby-server", "hub"), ("secret-env", "MACE_NETWORK_SECRET"), ("timeout-ms", "20000")):
+                       ("lobby-server", "hub"), ("secret-env", "MACE_NETWORK_SECRET"), ("timeout-ms", "28000")):
         settings = set_property(settings, key, value)
     plugin_data = root / "plugins" / "maceroulette-velocity"
     plugin_data.mkdir()
@@ -381,7 +381,7 @@ def main() -> int:
             hub_text = set_yaml(hub_text, r"^  role: .+$", "  role: frontend", "Hub frontend role")
             hub_text = set_yaml_section(hub_text, "frontend", "velocity-port",
                                         str(ports["control_velocity"]), "frontend Velocity port")
-            hub_text = set_yaml_section(hub_text, "frontend", "timeout-ms", "20000",
+            hub_text = set_yaml_section(hub_text, "frontend", "timeout-ms", "28000",
                                         "frontend control timeout")
             backend_text = backend_config.read_text(encoding="utf-8")
             backend_text = set_yaml(backend_text, r"^  role: .+$", "  role: backend", "backend role")
@@ -500,7 +500,7 @@ def main() -> int:
             reservation_line = backend_server.wait_for(
                 rf"request={first_request_id} type=RESERVE_REQUEST player={re.escape(first_player_uuid)} "
                 r"peer=velocity-main result=(?:RESERVED_NEW|RESERVED_EXISTING|PLAYER_ALREADY_RESERVED)",
-                20, "backend durably reserved the correlated frontend admission")
+                30, "backend durably reserved the correlated frontend admission")
             evidence["stages"]["provision_before_durable_reservation"] = {
                 "passed": True, "request_id": first_request_id, "match_id": 1,
                 "provision_log": provision_ready_line, "reservation_log": reservation_line}

@@ -46,7 +46,7 @@ import org.bukkit.scheduler.BukkitTask;
 /** Dedicated Paper backend owner: recovery gates control admission and all matches share this JVM. */
 public final class NetworkBackendRegistry implements AutoCloseable {
     // Bounded cold world/runtime creation budget, with margin below the authenticated control socket deadlines.
-    private static final long MAIN_THREAD_TIMEOUT_SECONDS = 15;
+    private static final long MAIN_THREAD_TIMEOUT_SECONDS = 23;
 
     private final MaceRoulettePlugin plugin;
     private final BackendSettings settings;
@@ -87,7 +87,7 @@ public final class NetworkBackendRegistry implements AutoCloseable {
         byte[] secret = settings.loadSecret();
         try {
             velocityClient = new AuthenticatedControlClient(settings.velocityAddress(), settings.identity(),
-                    settings.velocityIdentity(), secret, 20_000, 0, new SecureControlFrame.ReplayGuard());
+                    settings.velocityIdentity(), secret, 28_000, 0, new SecureControlFrame.ReplayGuard());
             controlHandler = new AllocatorControlHandler(settings.identity(), allocator,
                     this::verifyArrival, this::ensureProvisioned, this::commitAdmission);
             controlServer = new AuthenticatedControlServer(settings.bindAddress(), settings.identity(), secret,
