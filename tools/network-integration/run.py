@@ -709,7 +709,8 @@ def main() -> int:
         client_diagnostics = locals().get("client_diagnostic_snapshots", {})
         if client_diagnostics:
             diagnostic["client_diagnostics"] = client_diagnostics
-        key_events = re.compile(r"MRTEST_|network-op|Citizens frontend ready|Citizens interaction rejected|ADMISSION|reservation|transfer", re.I)
+        key_events = re.compile(r"MRTEST_|network-op|match-provision|Citizens frontend ready|Citizens interaction rejected|"
+                                r"ADMISSION|reservation|transfer|Player .* (?:joined the game|lost connection|left the game)", re.I)
         fallback_errors = re.compile(r"ERROR|WARN|exception|Exception", re.I)
         process_diagnostics = {}
         secret_value = locals().get("secret")
