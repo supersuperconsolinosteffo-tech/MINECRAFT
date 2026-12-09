@@ -491,7 +491,7 @@ def main() -> int:
             hub_server.wait_for(rf"MRTEST_CITIZENS_RIGHT_CLICK npcId={npc_id} .*clicker=",
                                 30, "server-observed Citizens NPC right-click event")
             frontend_request_line = hub_server.wait_for(
-                r"\[network-op\] request=[0-9a-f-]{36} stage=NPC_ENTRY player=[0-9a-f-]{36} peer=velocity-main",
+                r"\[network-op\] request=[0-9a-f-]{36} stage=NPC_ENTRY player=[0-9a-f-]{36} .*peer=velocity-main",
                 20, "frontend emitted one correlated admission request")
             request_match = re.search(r"request=([0-9a-f-]{36})", frontend_request_line)
             if not request_match:
