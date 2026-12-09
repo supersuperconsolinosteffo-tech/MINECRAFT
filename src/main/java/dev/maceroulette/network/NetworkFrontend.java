@@ -143,10 +143,15 @@ public final class NetworkFrontend implements AutoCloseable {
     private void requestEntry(UUID playerId) {
         String responseText;
         try {
+            UUID requestId = UUID.randomUUID();
             NetworkMessage request = new NetworkMessage(NetworkMessage.Type.RESERVE_REQUEST,
-                    UUID.randomUUID(), playerId, settings.identity(), settings.destination(),
+                    requestId, playerId, settings.identity(), settings.destination(),
                     0, 0, 0, "", "", "");
+            plugin.getLogger().info("[network-op] request=" + requestId + " stage=NPC_ENTRY player="
+                    + playerId + " peer=" + settings.velocityIdentity());
             NetworkMessage response = proxy.exchange(request);
+            plugin.getLogger().info("[network-op] request=" + requestId + " stage=PROXY_RESULT result="
+                    + response.status() + " match=" + response.matchId() + " generation=" + response.generation());
             if (response.type() == NetworkMessage.Type.ADMISSION_RESULT
                     && (response.status().equals("TRANSFER_PENDING") || response.status().equals("TRANSFER_STARTED"))) {
                 responseText = "Connecting to your Mace Roulette match...";

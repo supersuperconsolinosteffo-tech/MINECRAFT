@@ -1,0 +1,127 @@
+#!/usr/bin/env node
+'use strict';
+const mineflayer = require('mineflayer');
+const readline = require('node:readline');
+
+const [host, portText, firstText, countText, npcName, roundTripText] = process.argv.slice(2);
+if (!host || !portText || !firstText || !countText || !npcName) {
+  console.error('usage: click_npc.js HOST PORT FIRST_INDEX COUNT NPC_NAME ROUND_TRIP_FIRST');
+  process.exit(2);
+}
+const port = Number(portText);
+const first = Number(firstText);
+const count = Number(countText);
+const roundTripFirst = roundTripText === 'true';
+const bots = [];
+let completed = 0;
+let failed = false;
+
+function emit(event, fields = {}) {
+  process.stdout.write(JSON.stringify({ at: new Date().toISOString(), event, ...fields }) + '\n');
+}
+
+function npcEntity(bot) {
+  return Object.values(bot.entities).find(entity => entity &&
+    (entity.username === npcName || entity.name === npcName));
+}
+
+function fail(bot, reason) {
+  if (failed) return;
+  failed = true;
+  emit('BOT_FAILED', { username: bot.username, reason });
+  for (const active of bots) {
+    try { active.quit('integration test stopping'); } catch (_) { }
+  }
+  process.exitCode = 1;
+  setTimeout(() => process.exit(1), 100).unref();
+}
+
+function runBot(index) {
+  const username = `MRTest${String(index).padStart(2, '0')}`;
+  const bot = mineflayer.createBot({ host, port, username, auth: 'offline', version: '1.21.4' });
+  bots.push(bot);
+  let stage = 'connecting';
+  let joinedMatches = 0;
+  let hadNpcBeforeTransfer = false;
+  let sawNpcDisappear = false;
+  let returnRequested = false;
+  let nextClick = 0;
+  const deadline = Date.now() + 120_000;
+  const timer = setInterval(() => {
+    if (failed || completed === count) return;
+    if (Date.now() > deadline) return fail(bot, `timeout at ${stage}`);
+    if (stage === 'spawned' || stage === 'waiting-return') {
+      const npc = npcEntity(bot);
+      if (npc) {
+        hadNpcBeforeTransfer = true;
+        if (stage === 'waiting-return' && sawNpcDisappear && !returnRequested) {
+          returnRequested = true;
+          stage = 'settling-return';
+          emit('RETURNED_TO_HUB', { username });
+          setTimeout(() => { if (!failed) stage = 'spawned'; }, 1500);
+        }
+        if (stage === 'spawned' && joinedMatches === nextClick && nextClick < (roundTripFirst && index === first ? 2 : 1)) {
+          try {
+            bot.activateEntity(npc);
+            nextClick++;
+            stage = 'clicked';
+            emit('NPC_CLICKED', { username, npcName, click: nextClick });
+          } catch (error) { fail(bot, `NPC click failed: ${error.message}`); }
+        }
+      } else if (stage === 'waiting-return' && hadNpcBeforeTransfer) {
+        sawNpcDisappear = true;
+      }
+    }
+  }, 250);
+
+  bot.once('spawn', () => {
+    stage = 'spawned';
+    emit('BOT_SPAWNED', { username });
+  });
+  bot.on('messagestr', message => {
+    const joined = message.match(/You joined Mace Roulette match (\d+)/);
+    if (joined) {
+      joinedMatches++;
+      emit('MATCH_ADMITTED_MESSAGE', { username, matchId: Number(joined[1]), admission: joinedMatches });
+      const willReturn = roundTripFirst && index === first && joinedMatches === 1;
+      if (willReturn) {
+        stage = 'waiting-return';
+        setTimeout(() => {
+          if (!failed && bot.entity) {
+            bot.chat('/mrnetwork lobby');
+            emit('LOBBY_RETURN_REQUESTED', { username });
+          }
+        }, 750);
+      } else {
+        const expected = roundTripFirst && index === first ? 2 : 1;
+        if (joinedMatches >= expected) {
+          clearInterval(timer);
+          completed++;
+          emit('BOT_ACCEPTED', { username, admissions: joinedMatches, completed, total: count });
+          if (completed === count) emit('ALL_BOTS_ACCEPTED', { total: count });
+        } else {
+          stage = 'spawned';
+        }
+      }
+    }
+  });
+  bot.on('error', error => emit('BOT_ERROR', { username, message: error.message }));
+  bot.on('kicked', reason => emit('BOT_KICKED', { username, reason: String(reason).slice(0, 300) }));
+  bot.on('end', reason => {
+    clearInterval(timer);
+    if (!failed && completed < count) fail(bot, `connection ended before admission: ${reason || 'unknown'}`);
+    else emit('BOT_CONNECTION_ENDED', { username, reason: reason || '' });
+  });
+}
+
+for (let offset = 0; offset < count; offset++) {
+  setTimeout(() => runBot(first + offset), offset * 700);
+}
+
+const input = readline.createInterface({ input: process.stdin, terminal: false });
+input.on('line', line => {
+  if (line.trim() === 'STOP') {
+    for (const bot of bots) { try { bot.quit('acceptance test complete'); } catch (_) { } }
+    setTimeout(() => process.exit(failed ? 1 : 0), 250);
+  }
+});

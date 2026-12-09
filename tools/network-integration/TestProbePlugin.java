@@ -1,0 +1,176 @@
+package dev.maceroulette.networktest;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.logging.Level;
+import net.kyori.adventure.text.Component;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.EntityType;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.plugin.java.JavaPlugin;
+
+/** Test-only instrumentation against actual loaded plugins and Bukkit state; never shipped in releases. */
+public final class TestProbePlugin extends JavaPlugin implements Listener {
+    @Override public void onEnable() {
+        saveDefaultConfig();
+        getServer().getPluginManager().registerEvents(this, this);
+        getLogger().info("MRTEST_PROBE_READY role=" + getConfig().getString("role", "unknown"));
+    }
+
+    @EventHandler public void onJoin(PlayerJoinEvent event) {
+        getLogger().info("MRTEST_PLAYER_JOIN role=" + getConfig().getString("role", "unknown")
+                + " uuid=" + event.getPlayer().getUniqueId() + " world=" + event.getPlayer().getWorld().getName());
+    }
+
+    @EventHandler public void onQuit(PlayerQuitEvent event) {
+        getLogger().info("MRTEST_PLAYER_QUIT role=" + getConfig().getString("role", "unknown")
+                + " uuid=" + event.getPlayer().getUniqueId());
+    }
+
+    @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (args.length == 0) return false;
+        try {
+            switch (args[0]) {
+                case "npc" -> createNpc(args);
+                case "report" -> report(args);
+                case "mark" -> marker(args);
+                case "isolation" -> isolation(args);
+                default -> sender.sendMessage("usage: mrtest npc|report|mark|isolation");
+            }
+            return true;
+        } catch (Throwable failure) {
+            getLogger().log(Level.SEVERE, "MRTEST_COMMAND_FAILED action=" + args[0], failure);
+            return true;
+        }
+    }
+
+    private void createNpc(String[] args) throws Exception {
+        if (args.length != 2) throw new IllegalArgumentException("npc <name>");
+        Class<?> api = Class.forName("net.citizensnpcs.api.CitizensAPI");
+        Object registry = api.getMethod("getNPCRegistry").invoke(null);
+        Object npc = registry.getClass().getMethod("createNPC", EntityType.class, String.class)
+                .invoke(registry, EntityType.PLAYER, args[1]);
+        World world = Bukkit.getWorlds().get(0);
+        Location location = world.getSpawnLocation().clone().add(2.0, 0.0, 0.0);
+        boolean spawned = (Boolean) npc.getClass().getMethod("spawn", Location.class).invoke(npc, location);
+        int id = ((Number) npc.getClass().getMethod("getId").invoke(npc)).intValue();
+        UUID uuid = (UUID) npc.getClass().getMethod("getUniqueId").invoke(npc);
+        getLogger().info("MRTEST_NPC_CREATED id=" + id + " uuid=" + uuid + " name=" + args[1]
+                + " spawned=" + spawned + " world=" + world.getName());
+    }
+
+    private void report(String[] args) throws Exception {
+        if (args.length != 2) throw new IllegalArgumentException("report <correlation>");
+        var plugin = Bukkit.getPluginManager().getPlugin("MaceRoulette");
+        if (plugin == null) throw new IllegalStateException("MaceRoulette plugin not loaded");
+        Method backendMethod = plugin.getClass().getMethod("networkBackend");
+        Object backend = backendMethod.invoke(plugin);
+        if (backend == null) throw new IllegalStateException("backend role is not active");
+        @SuppressWarnings("unchecked") List<Integer> ids = (List<Integer>) backend.getClass().getMethod("matchIds").invoke(backend);
+        Field entriesField = backend.getClass().getDeclaredField("entries");
+        entriesField.setAccessible(true);
+        @SuppressWarnings("unchecked") Map<Integer, Object> entries = (Map<Integer, Object>) entriesField.get(backend);
+        List<Map<String, Object>> matches = new ArrayList<>();
+        for (int id : ids) {
+            Object entry = entries.get(id);
+            Object runtime = invoke(entry, "runtime");
+            Object viewOptional = backend.getClass().getMethod("match", int.class).invoke(backend, id);
+            Object view = ((java.util.Optional<?>) viewOptional).orElseThrow();
+            Object game = invoke(runtime, "game");
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", id);
+            row.put("generation", invoke(view, "generation"));
+            row.put("world", invoke(view, "world"));
+            row.put("lifecycle", invoke(view, "lifecycle"));
+            row.put("capacity", invoke(view, "capacityUsed"));
+            row.put("eligible", invoke(view, "eligiblePlayers"));
+            row.put("gameState", invoke(game, "state").toString());
+            List<String> members = new ArrayList<>();
+            for (var player : Bukkit.getOnlinePlayers()) {
+                if ((Boolean) game.getClass().getMethod("ownsPlayer", UUID.class).invoke(game, player.getUniqueId())) {
+                    members.add(player.getUniqueId().toString());
+                }
+            }
+            row.put("members", members);
+            matches.add(row);
+        }
+        getLogger().info("MRTEST_REPORT correlation=" + args[1] + " data=" + json(Map.of(
+                "accepting", backend.getClass().getMethod("isAccepting").invoke(backend),
+                "activeMatches", ids.size(), "matches", matches)));
+    }
+
+    private void marker(String[] args) throws Exception {
+        if (args.length != 3) throw new IllegalArgumentException("mark <match-id> <marker>");
+        Object runtime = runtime(Integer.parseInt(args[1]));
+        Object ui = invoke(runtime, "ui");
+        ui.getClass().getMethod("broadcastRaw", Component.class)
+                .invoke(ui, Component.text("MRTEST_MATCH_MARKER_" + args[2]));
+        getLogger().info("MRTEST_MARKER_SENT match=" + args[1] + " marker=" + args[2]);
+    }
+
+    private void isolation(String[] args) throws Exception {
+        if (args.length != 3) throw new IllegalArgumentException("isolation <match-a> <match-b>");
+        int idA = Integer.parseInt(args[1]);
+        int idB = Integer.parseInt(args[2]);
+        Object runtimeA = runtime(idA);
+        Object runtimeB = runtime(idB);
+        Object arenaA = invoke(runtimeA, "arena");
+        Object arenaB = invoke(runtimeB, "arena");
+        World worldA = (World) invoke(arenaA, "world");
+        World worldB = (World) invoke(arenaB, "world");
+        int x = 1400, y = 80, z = 1400;
+        worldA.getBlockAt(x, y, z).setType(Material.GOLD_BLOCK, false);
+        boolean separateWorlds = !worldA.getUID().equals(worldB.getUID());
+        boolean isolatedBlock = worldB.getBlockAt(x, y, z).getType() == Material.AIR;
+        getLogger().info("MRTEST_ISOLATION matchA=" + idA + " matchB=" + idB
+                + " worldA=" + worldA.getName() + " worldB=" + worldB.getName()
+                + " distinctWorlds=" + separateWorlds + " blockIsolated=" + isolatedBlock);
+        if (!separateWorlds || !isolatedBlock) throw new AssertionError("managed world isolation failed");
+    }
+
+    private Object runtime(int id) throws Exception {
+        Object backend = Bukkit.getPluginManager().getPlugin("MaceRoulette").getClass()
+                .getMethod("networkBackend").invoke(Bukkit.getPluginManager().getPlugin("MaceRoulette"));
+        Field entriesField = backend.getClass().getDeclaredField("entries");
+        entriesField.setAccessible(true);
+        Object entry = ((Map<?, ?>) entriesField.get(backend)).get(id);
+        if (entry == null) throw new IllegalArgumentException("missing active match " + id);
+        return invoke(entry, "runtime");
+    }
+
+    private static Object invoke(Object target, String method) throws Exception {
+        Method reflected = target.getClass().getDeclaredMethod(method);
+        reflected.setAccessible(true);
+        return reflected.invoke(target);
+    }
+
+    private static String json(Object value) {
+        if (value == null) return "null";
+        if (value instanceof String text) return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+        if (value instanceof Number || value instanceof Boolean) return value.toString();
+        if (value instanceof Map<?, ?> map) {
+            List<String> entries = new ArrayList<>();
+            for (var entry : map.entrySet()) entries.add(json(String.valueOf(entry.getKey())) + ":" + json(entry.getValue()));
+            return "{" + String.join(",", entries) + "}";
+        }
+        if (value instanceof Iterable<?> iterable) {
+            List<String> entries = new ArrayList<>();
+            for (Object item : iterable) entries.add(json(item));
+            return "[" + String.join(",", entries) + "]";
+        }
+        return json(value.toString());
+    }
+}

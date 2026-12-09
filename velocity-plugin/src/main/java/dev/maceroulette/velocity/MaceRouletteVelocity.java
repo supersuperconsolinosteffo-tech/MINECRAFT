@@ -129,6 +129,8 @@ public final class MaceRouletteVelocity {
         RegisteredServer destination = proxy.getServer(settings.backendServer()).orElse(null);
         if (destination == null) return error(request, "BACKEND_SERVER_UNREGISTERED");
 
+        logger.info("[network-op] request=" + request.requestId() + " stage=BACKEND_RESERVE player="
+                + request.playerId() + " source=" + sourceServer + " target=" + settings.backendServer());
         NetworkMessage allocate = new NetworkMessage(NetworkMessage.Type.RESERVE_REQUEST, request.requestId(),
                 request.playerId(), settings.identity(), settings.backendIdentity(), 0, 0, 0, "", "", "");
         final NetworkMessage reservation;
@@ -138,6 +140,9 @@ public final class MaceRouletteVelocity {
                     + " (" + unavailable.getClass().getSimpleName() + ")");
             return error(request, "BACKEND_UNAVAILABLE");
         }
+        logger.info("[network-op] request=" + request.requestId() + " stage=BACKEND_RESERVATION player="
+                + request.playerId() + " result=" + reservation.status() + " match=" + reservation.matchId()
+                + " generation=" + reservation.generation());
         if (reservation.type() != NetworkMessage.Type.RESERVATION_RESULT
                 || !reservation.status().startsWith("RESERVED")
                 && !reservation.status().equals("PLAYER_ALREADY_RESERVED")) {
@@ -157,8 +162,13 @@ public final class MaceRouletteVelocity {
                 if (pending.remove(player.getUniqueId(), transfer)) {
                     sendCancel(transfer);
                     player.sendMessage(Component.text("Could not connect to the Mace Roulette backend. Your entry reservation was released."));
-                    logger.info("Mace Roulette transfer failed for player " + player.getUniqueId());
+                    logger.info("[network-op] request=" + transfer.frontendRequestId + " stage=CONNECTION_RESULT player="
+                            + transfer.playerId + " result=FAILED");
                 }
+            } else {
+                logger.info("[network-op] request=" + transfer.frontendRequestId + " stage=CONNECTION_RESULT player="
+                        + transfer.playerId + " result=CONNECTED match=" + transfer.matchId
+                        + " generation=" + transfer.generation);
             }
         });
         return transferPending(request, transfer);
@@ -185,7 +195,8 @@ public final class MaceRouletteVelocity {
     }
 
     private NetworkMessage cancelTransfer(String peer, NetworkMessage request) {
-        if (!peer.equals(request.source())) return error(request, "PEER_MISMATCH");
+        if (!peer.equals(settings.backendIdentity()) || !peer.equals(request.source())
+                || !peer.equals(request.target())) return error(request, "PEER_MISMATCH");
         PendingTransfer transfer = pending.get(request.playerId());
         if (transfer == null) return error(request, "NO_PENDING_TRANSFER");
         if (!transfer.ticket.equals(request.token()) || transfer.matchId != request.matchId()
@@ -205,11 +216,15 @@ public final class MaceRouletteVelocity {
 
     private void notifyBackendArrival(Player player, PendingTransfer transfer) {
         if (!transfer.arrivalSent.compareAndSet(false, true)) return;
+        logger.info("[network-op] request=" + transfer.frontendRequestId + " stage=BACKEND_ARRIVAL player="
+                + transfer.playerId + " match=" + transfer.matchId + " generation=" + transfer.generation);
         NetworkMessage arrival = new NetworkMessage(NetworkMessage.Type.ARRIVAL_REQUEST,
                 transfer.frontendRequestId, transfer.playerId, settings.identity(), settings.backendIdentity(),
                 transfer.matchId, transfer.generation, transfer.expiresAtMillis, transfer.ticket, "", "");
         try {
             NetworkMessage response = backendClient.exchange(arrival);
+            logger.info("[network-op] request=" + transfer.frontendRequestId + " stage=BACKEND_ADMISSION player="
+                    + transfer.playerId + " result=" + response.status() + " match=" + response.matchId() + " generation=" + response.generation());
             if (response.type() == NetworkMessage.Type.ADMISSION_RESULT
                     && response.status().equals("ADMITTED") && response.matchId() == transfer.matchId
                     && response.generation() == transfer.generation) {

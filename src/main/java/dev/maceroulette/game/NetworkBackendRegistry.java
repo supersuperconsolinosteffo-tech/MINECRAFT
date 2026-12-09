@@ -1,6 +1,7 @@
 package dev.maceroulette.game;
 
 import dev.maceroulette.MaceRoulettePlugin;
+import dev.maceroulette.core.MatchSession;
 import dev.maceroulette.network.AllocatorControlHandler;
 import dev.maceroulette.network.BackendSettings;
 import dev.maceroulette.network.control.AuthenticatedControlServer;
@@ -44,7 +45,6 @@ import org.bukkit.scheduler.BukkitTask;
 
 /** Dedicated Paper backend owner: recovery gates control admission and all matches share this JVM. */
 public final class NetworkBackendRegistry implements AutoCloseable {
-    private static final long RESERVATION_TTL_MILLIS = 20_000L;
     private static final long MAIN_THREAD_TIMEOUT_SECONDS = 5;
 
     private final MaceRoulettePlugin plugin;
@@ -56,6 +56,7 @@ public final class NetworkBackendRegistry implements AutoCloseable {
     private final AtomicBoolean accepting = new AtomicBoolean();
     private DurableMatchIdStore durableIds;
     private MatchAllocator allocator;
+    private AllocatorControlHandler controlHandler;
     private AuthenticatedControlServer controlServer;
     private AuthenticatedControlClient velocityClient;
     private Listener connectionObserver;
@@ -86,10 +87,11 @@ public final class NetworkBackendRegistry implements AutoCloseable {
         try {
             velocityClient = new AuthenticatedControlClient(settings.velocityAddress(), settings.identity(),
                     settings.velocityIdentity(), secret, 8000, 0, new SecureControlFrame.ReplayGuard());
-            AllocatorControlHandler handler = new AllocatorControlHandler(settings.identity(), allocator,
+            controlHandler = new AllocatorControlHandler(settings.identity(), allocator,
                     this::verifyArrival, this::ensureProvisioned, this::commitAdmission);
             controlServer = new AuthenticatedControlServer(settings.bindAddress(), settings.identity(), secret,
-                    java.util.Set.copyOf(settings.peers()), settings.workerCount(), settings.queueCapacity(), handler);
+                    java.util.Set.copyOf(settings.peers()), settings.workerCount(), settings.queueCapacity(),
+                    this::handleControlMessage);
             connectionObserver = new BackendConnectionObserver();
             plugin.getServer().getPluginManager().registerEvents(connectionObserver, plugin);
             controlServer.start();
@@ -106,6 +108,16 @@ public final class NetworkBackendRegistry implements AutoCloseable {
         } finally {
             java.util.Arrays.fill(secret, (byte) 0);
         }
+    }
+
+    private NetworkMessage handleControlMessage(String peer, NetworkMessage request) {
+        if (controlHandler == null) return new NetworkMessage(NetworkMessage.Type.ERROR, request.requestId(),
+                request.playerId(), "", settings.identity(), 0, 0, 0, "", "BACKEND_STARTING", "");
+        NetworkMessage response = controlHandler.apply(peer, request);
+        plugin.getLogger().info("[network-op] request=" + request.requestId() + " type=" + request.type()
+                + " player=" + request.playerId() + " peer=" + peer + " result=" + response.status() + " match=" + response.matchId()
+                + " generation=" + response.generation());
+        return response;
     }
 
     private static void rejectOrphanSnapshots(Path root) throws IOException {
@@ -171,7 +183,7 @@ public final class NetworkBackendRegistry implements AutoCloseable {
                 Player player = Bukkit.getPlayer(arrival.playerId());
                 Entry target = entries.get((int) arrival.matchId());
                 Long joined = backendJoinTimes.get(arrival.playerId());
-                long reservedAt = arrival.expiresAtMillis() - RESERVATION_TTL_MILLIS;
+                long reservedAt = arrival.expiresAtMillis() - AllocatorControlHandler.RESERVATION_TTL_MILLIS;
                 if (player == null || !player.isOnline() || target == null || joined == null
                         || joined < reservedAt || joined > arrival.expiresAtMillis()) return false;
                 for (Map.Entry<Integer, Entry> candidate : entries.entrySet()) {
@@ -211,6 +223,7 @@ public final class NetworkBackendRegistry implements AutoCloseable {
 
     private void tick() {
         if (!accepting.get()) return;
+        if (controlHandler != null) controlHandler.expireExpiredReservations();
         for (Map.Entry<Integer, Entry> item : List.copyOf(entries.entrySet())) {
             MatchAggregate aggregate = allocator.find(new MatchId(item.getKey())).orElse(null);
             if (aggregate == null) continue;
@@ -302,17 +315,95 @@ public final class NetworkBackendRegistry implements AutoCloseable {
         }
     }
 
-    /** Prepare an idle/queued player safely, then request a real Velocity connection to the Hub. */
+    /** Local backend Play Again: reserve another match, hand off the durable snapshot, then admit. */
+    public String playAgain(UUID playerId) {
+        if (!accepting.get() || !Bukkit.isPrimaryThread()) return "BACKEND_UNAVAILABLE";
+        Player player = Bukkit.getPlayer(playerId);
+        if (player == null || !player.isOnline()) return "PLAYER_NOT_CONNECTED";
+        Entry source = null;
+        int sourceId = -1;
+        for (Map.Entry<Integer, Entry> item : entries.entrySet()) {
+            MatchAggregate aggregate = allocator.find(new MatchId(item.getKey())).orElse(null);
+            MatchSession session = item.getValue().runtime.game().session();
+            if (aggregate != null && session != null && session.isParticipant(playerId)
+                    && session.isEliminated(playerId)) {
+                source = item.getValue(); sourceId = item.getKey(); break;
+            }
+        }
+        if (source == null) return "PLAYER_NOT_ELIGIBLE";
+        var result = allocator.playAgain(new PlayerId(playerId), new MatchId(sourceId),
+                dev.maceroulette.network.domain.CreationPolicy.CREATE_IF_NEEDED);
+        if (result.status() == dev.maceroulette.network.domain.PlayAgainResult.Status.SPECTATOR_FALLBACK) {
+            return "SPECTATOR_FALLBACK";
+        }
+        if (result.reservation().isEmpty() || result.targetMatch().isEmpty()) return result.status().name();
+        var reservation = result.reservation().orElseThrow();
+        int targetId = reservation.matchId().value();
+        if (!ensureProvisioned(targetId, reservation.matchGeneration())) {
+            allocator.cancel(reservation);
+            return "MATCH_PROVISION_FAILED";
+        }
+        Entry target = entries.get(targetId);
+        if (target == null || !source.runtime.playerStates().handoffSnapshotTo(target.runtime.playerStates(), playerId)) {
+            allocator.cancel(reservation);
+            return "SNAPSHOT_HANDOFF_FAILED";
+        }
+        if (!target.runtime.game().joinNetwork(player)) {
+            boolean restored = rollbackPlayAgain(source, target, player);
+            allocator.cancel(reservation);
+            return restored ? "TARGET_QUEUE_FAILED" : "PLAY_AGAIN_RECOVERY_REQUIRED";
+        }
+        MatchAggregate.ConfirmationAttempt confirmation = allocator.confirm(reservation);
+        if (confirmation.status() != MatchAggregate.ConfirmationStatus.ADMITTED
+                && confirmation.status() != MatchAggregate.ConfirmationStatus.ALREADY_CONFIRMED) {
+            target.runtime.game().leave(player);
+            boolean restored = rollbackPlayAgain(source, target, player);
+            allocator.cancel(reservation);
+            return restored ? "ADMISSION_COMMIT_FAILED" : "PLAY_AGAIN_RECOVERY_REQUIRED";
+        }
+        if (!source.runtime.game().detachEliminated(playerId)) {
+            cleanShutdown = false;
+            plugin.getLogger().severe("Play Again committed to match " + targetId
+                    + " but source spectator detach failed; backend requires operator review.");
+            return "PLAY_AGAIN_RECOVERY_REQUIRED";
+        }
+        target.touchedPlayers.add(playerId);
+        plugin.getLogger().info("[network-op] local-play-again player=" + playerId + " source=" + sourceId
+                + " target=" + targetId + " result=ADMITTED");
+        return "PLAY_AGAIN_STARTED:" + targetId;
+    }
+
+    private boolean rollbackPlayAgain(Entry source, Entry target, Player player) {
+        UUID playerId = player.getUniqueId();
+        if (target.runtime.playerStates().has(playerId)
+                && !target.runtime.playerStates().handoffSnapshotTo(source.runtime.playerStates(), playerId)) return false;
+        if (source.runtime.playerStates().has(playerId) && !source.runtime.playerStates().restore(player)) return false;
+        if (!source.runtime.playerStates().has(playerId)
+                && !source.runtime.playerStates().captureForNetworkAdmission(player)) return false;
+        source.runtime.eliminations().sendToSpectator(player);
+        return true;
+    }
+
+    /** Prepare an idle/queued/eliminated spectator safely, then request a real Velocity connection to the Hub. */
     public String requestLobbyReturn(UUID playerId) {
         if (!accepting.get() || velocityClient == null) return "BACKEND_CLOSED";
         try {
             boolean prepared = callMain(() -> {
                 Player player = Bukkit.getPlayer(playerId);
                 if (player == null || !player.isOnline()) return false;
-                for (Entry entry : entries.values()) {
+                for (Map.Entry<Integer, Entry> item : entries.entrySet()) {
+                    Entry entry = item.getValue();
                     GameManager game = entry.runtime.game();
-                    if (game.session() != null && game.session().isParticipant(playerId)) return false;
-                    if (game.isQueued(player)) {
+                    if (game.session() != null && game.session().isParticipant(playerId)) {
+                        if (!game.session().isEliminated(playerId)
+                                || !entry.runtime.playerStates().restore(player)
+                                || !game.detachEliminated(playerId)) return false;
+                        allocator.find(new MatchId(item.getKey())).ifPresent(aggregate ->
+                                aggregate.memberships().stream()
+                                        .filter(member -> member.token().playerId().value().equals(playerId))
+                                        .findFirst().ifPresent(member -> aggregate.depart(member.token())));
+                        entry.touchedPlayers.remove(playerId);
+                    } else if (game.isQueued(player)) {
                         game.leave(player);
                         entry.touchedPlayers.remove(playerId);
                         if (entry.runtime.playerStates().has(playerId)

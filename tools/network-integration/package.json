@@ -1,0 +1,10 @@
+{
+  "name": "maceroulette-network-acceptance-client",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Offline-protocol Mineflayer clients for isolated Mace Roulette integration tests",
+  "engines": { "node": ">=20 <27" },
+  "dependencies": {
+    "mineflayer": "4.31.0"
+  }
+}

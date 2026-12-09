@@ -24,7 +24,7 @@ record VelocitySettings(String identity, InetSocketAddress bind, List<String> co
             defaults.setProperty("identity", "velocity-main");
             defaults.setProperty("bind", "127.0.0.1");
             defaults.setProperty("port", "25589");
-            defaults.setProperty("control-peers", "hub-paper");
+            defaults.setProperty("control-peers", "hub-paper,mace-backend");
             defaults.setProperty("backend-host", "127.0.0.1");
             defaults.setProperty("backend-port", "25588");
             defaults.setProperty("backend-identity", "mace-backend");

@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+"""Run real Paper/Velocity/Citizens/Mineflayer acceptance in a disposable local cluster.
+
+No production endpoints are accepted or contacted. All server directories, generated credentials,
+ports, players, worlds, logs, and evidence live below a fresh temporary directory.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+INTEGRATION = Path(__file__).resolve().parent
+PAPER_API_LINE = "1.21.4"
+VELOCITY_API_LINE = "4.3.1"
+MINEFLAYER_PIN = "4.31.0"
+
+class AcceptanceError(RuntimeError):
+    pass
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+def require_file(path: str, label: str) -> Path:
+    file = Path(path).expanduser().resolve(strict=True)
+    if not file.is_file() or file.is_symlink(): raise AcceptanceError(f"{label} must be a real file: {file}")
+    return file
+
+def require_executable(path: str, label: str) -> Path:
+    resolved = shutil.which(path) if os.sep not in path else path
+    if not resolved: raise AcceptanceError(f"{label} executable was not found: {path}")
+    executable = Path(resolved).expanduser().resolve(strict=True)
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        raise AcceptanceError(f"{label} must be an executable file: {executable}")
+    return executable
+
+def verify_lock(lock_path: Path, artifacts: dict[str, Path]) -> dict:
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    if lock.get("schema") != 1 or set(lock.get("artifacts", {})) != set(artifacts):
+        raise AcceptanceError("runtime lock must contain schema 1 and exact paper/velocity/citizens artifact records")
+    resolved = {}
+    for role, path in artifacts.items():
+        if not zipfile.is_zipfile(path): raise AcceptanceError(f"{role} input is not a JAR/ZIP archive")
+        row = lock["artifacts"][role]
+        expected = row.get("sha256", "")
+        version = row.get("version", "")
+        if not re.fullmatch(r"[0-9a-f]{64}", expected) or not isinstance(version, str) or not version.strip():
+            raise AcceptanceError(f"runtime lock needs an exact version and lowercase SHA-256 for {role}")
+        actual = sha256(path)
+        if actual != expected: raise AcceptanceError(f"{role} SHA-256 differs from runtime lock")
+        resolved[role] = {"version": version, "path_name": path.name, "sha256": actual}
+    if PAPER_API_LINE not in resolved["paper"]["version"]:
+        raise AcceptanceError(f"Paper lock must identify the pinned {PAPER_API_LINE} compatibility line")
+    if VELOCITY_API_LINE not in resolved["velocity"]["version"]:
+        raise AcceptanceError(f"Velocity lock must identify the pinned {VELOCITY_API_LINE} compatibility line")
+    if "2.0.37" not in resolved["citizens"]["version"]:
+        raise AcceptanceError("Citizens runtime must be pinned to the available 2.0.37 release/source line")
+    with zipfile.ZipFile(artifacts["citizens"]) as archive:
+        if "plugin.yml" not in archive.namelist(): raise AcceptanceError("Citizens jar has no root plugin.yml")
+        citizens_yml = archive.read("plugin.yml").decode("utf-8", errors="strict")
+    version_match = re.search(r'''(?m)^version:\s*["']?([^\s"']+)''', citizens_yml)
+    if not version_match or "2.0.37" not in version_match.group(1):
+        raise AcceptanceError("Citizens jar metadata does not identify the pinned 2.0.37 version line")
+    if MINEFLAYER_PIN not in json.loads((INTEGRATION / "package-lock.json").read_text()).get("packages", {}).get("", {}).get("dependencies", {}).get("mineflayer", ""):
+        raise AcceptanceError("Mineflayer dependency lock is not pinned to the tested version")
+    return {"schema": 1, "artifacts": resolved, "paper_api_line": PAPER_API_LINE,
+            "velocity_api_line": VELOCITY_API_LINE, "mineflayer": MINEFLAYER_PIN,
+            "paper_java": "21", "velocity_java": "25"}
+
+class Server:
+    def __init__(self, name: str, command: list[str], cwd: Path, env: dict[str, str], log_path: Path):
+        self.name, self.command, self.cwd, self.env, self.log_path = name, command, cwd, env, log_path
+        self.lines: queue.Queue[str] = queue.Queue()
+        self.history: list[str] = []
+        self.process: subprocess.Popen | None = None
+        self.reader: threading.Thread | None = None
+
+    def start(self) -> None:
+        log = self.log_path.open("w", encoding="utf-8")
+        self.process = subprocess.Popen(self.command, cwd=self.cwd, env=self.env, stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True)
+        log.close()
+        def pump() -> None:
+            assert self.process and self.process.stdout
+            with self.log_path.open("a", encoding="utf-8") as output:
+                for line in self.process.stdout:
+                    output.write(line); output.flush()
+                    self.lines.put(line.rstrip("\n"))
+                    self.history.append(line.rstrip("\n"))
+        self.reader = threading.Thread(target=pump, name=f"logs-{self.name}", daemon=True)
+        self.reader.start()
+
+    def send(self, command: str) -> None:
+        if not self.process or not self.process.stdin: raise AcceptanceError(f"{self.name} is not running")
+        self.process.stdin.write(command + "\n"); self.process.stdin.flush()
+
+    def wait_for(self, pattern: str, timeout: float, description: str | None = None) -> str:
+        compiled = re.compile(pattern)
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self.process and self.process.poll() is not None:
+                raise AcceptanceError(f"{self.name} exited with {self.process.returncode} while waiting for {description or pattern}")
+            try: line = self.lines.get(timeout=min(0.25, max(0.01, end - time.monotonic())))
+            except queue.Empty: continue
+            if compiled.search(line): return line
+        tail = "\n".join(self.history[-30:])
+        raise AcceptanceError(f"timeout waiting for {self.name}: {description or pattern}\n{tail}")
+
+    def matches(self, pattern: str) -> list[str]:
+        compiled = re.compile(pattern)
+        return [line for line in self.history if compiled.search(line)]
+
+    def stop(self) -> None:
+        if not self.process or self.process.poll() is not None: return
+        try:
+            if self.process.stdin:
+                self.process.stdin.write("stop\n"); self.process.stdin.flush()
+            self.process.wait(timeout=35)
+        except Exception:
+            self.process.terminate()
+            try: self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired: self.process.kill(); self.process.wait(timeout=5)
+
+def set_yaml(text: str, pattern: str, replacement: str, label: str) -> str:
+    result, count = re.subn(pattern, replacement, text, count=1, flags=re.M)
+    if count != 1: raise AcceptanceError(f"could not configure {label} in packaged Paper config")
+    return result
+
+def set_property(text: str, key: str, value: str) -> str:
+    result, count = re.subn(rf"(?m)^{re.escape(key)}=.*$", f"{key}={value}", text, count=1)
+    if count != 1: raise AcceptanceError(f"missing Velocity property {key}")
+    return result
+
+def paper_properties(port: int) -> str:
+    return (f"server-ip=127.0.0.1\nserver-port={port}\nlevel-name=world\n"
+            "online-mode=false\nmax-players=32\nspawn-protection=0\nview-distance=4\n"
+            "simulation-distance=4\nnetwork-compression-threshold=256\nenable-rcon=false\n")
+
+def prepare_paper(root: Path, role: str, port: int, paper_jar: Path, plugin_jar: Path,
+                  citizens_jar: Path | None, config: Path, probe_jar: Path) -> None:
+    (root / "plugins").mkdir(parents=True)
+    shutil.copy2(paper_jar, root / "paper.jar")
+    shutil.copy2(plugin_jar, root / "plugins" / plugin_jar.name)
+    shutil.copy2(probe_jar, root / "plugins" / "MaceRouletteNetworkTestProbe.jar")
+    if citizens_jar: shutil.copy2(citizens_jar, root / "plugins" / citizens_jar.name)
+    (root / "server.properties").write_text(paper_properties(port), encoding="utf-8")
+    (root / "eula.txt").write_text("eula=true\n", encoding="utf-8")
+    (root / "plugins" / "MaceRoulette").mkdir()
+    shutil.copy2(config, root / "plugins" / "MaceRoulette" / "config.yml")
+    (root / "plugins" / "MaceRouletteNetworkTestProbe").mkdir()
+    shutil.copy2(INTEGRATION / "config.yml", root / "plugins" / "MaceRouletteNetworkTestProbe" / "config.yml")
+
+def build_probe(work: Path, java21: str) -> Path:
+    classes = work / "probe-classes"
+    classes.mkdir()
+    classpath = str(ROOT / "libs" / "*")
+    source = INTEGRATION / "TestProbePlugin.java"
+    javac = Path(java21).with_name("javac")
+    if not javac.is_file(): raise AcceptanceError(f"matching javac is missing beside Java 21: {javac}")
+    result = subprocess.run([str(javac), "-encoding", "UTF-8", "-cp", classpath,
+                             "-d", str(classes), str(source)],
+                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+    if result.returncode: raise AcceptanceError("probe compilation failed:\n" + result.stdout[-6000:])
+    probe = work / "MaceRouletteNetworkTestProbe.jar"
+    with zipfile.ZipFile(probe, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.write(classes / "dev/maceroulette/networktest/TestProbePlugin.class",
+                      "dev/maceroulette/networktest/TestProbePlugin.class")
+        archive.write(INTEGRATION / "plugin.yml", "plugin.yml")
+    return probe
+
+def create_velocity_config(directory: Path, port: int, hub_port: int, backend_port: int) -> None:
+    (directory / "velocity.toml").write_text(f'''config-version = "2.7"
+bind = "127.0.0.1:{port}"
+motd = "Mace Roulette Isolated Acceptance"
+show-max-players = 32
+online-mode = false
+player-info-forwarding-mode = "none"
+announce-forge = false
+kick-existing-players = false
+ping-passthrough = "DISABLED"
+[servers]
+hub = "127.0.0.1:{hub_port}"
+mace-backend = "127.0.0.1:{backend_port}"
+try = ["hub"]
+[forced-hosts]
+[advanced]
+compression-threshold = 256
+compression-level = -1
+login-ratelimit = 3000
+connection-timeout = 5000
+read-timeout = 30000
+''', encoding="utf-8")
+
+def setup_velocity(root: Path, velocity_jar: Path, velocity_plugin: Path, port: int,
+                   hub_port: int, backend_port: int, control_velocity_port: int,
+                   control_backend_port: int) -> None:
+    (root / "plugins").mkdir(parents=True)
+    shutil.copy2(velocity_jar, root / "velocity.jar")
+    shutil.copy2(velocity_plugin, root / "plugins" / velocity_plugin.name)
+    create_velocity_config(root, port, hub_port, backend_port)
+    settings = (ROOT / "velocity-plugin/src/main/resources/config.properties").read_text(encoding="utf-8")
+    for key, value in (("bind", "127.0.0.1"), ("port", str(control_velocity_port)),
+                       ("control-peers", "hub-paper,mace-backend"), ("backend-host", "127.0.0.1"),
+                       ("backend-port", str(control_backend_port)),  ("backend-identity", "mace-backend"),
+                       ("backend-server", "mace-backend"), ("frontend-servers", "hub"),
+                       ("lobby-server", "hub"), ("secret-env", "MACE_NETWORK_SECRET"), ("timeout-ms", "8000")):
+        settings = set_property(settings, key, value)
+    plugin_data = root / "plugins" / "maceroulette-velocity"
+    plugin_data.mkdir()
+    (plugin_data / "config.properties").write_text(settings, encoding="utf-8")
+
+def load_artifacts(args: argparse.Namespace) -> tuple[dict[str, Path], dict[str, Path], Path, Path, Path]:
+    external = {key: require_file(getattr(args, key), key) for key in ("paper", "velocity", "citizens")}
+    plugin = {key: require_file(getattr(args, key), key) for key in
+              ("frontend_plugin", "backend_plugin", "velocity_plugin")}
+    runtime = verify_lock(require_file(args.runtime_lock, "runtime lock"), external)
+    return external, plugin, runtime, require_executable(args.java21, "Java 21"), require_executable(args.java25, "Java 25")
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    for option in ("paper", "velocity", "citizens", "frontend-plugin", "backend-plugin", "velocity-plugin", "runtime-lock"):
+        parser.add_argument("--" + option, required=True)
+    parser.add_argument("--java21", default=os.environ.get("JAVA21", "java"))
+    parser.add_argument("--java25", default=os.environ.get("JAVA25", "java"))
+    parser.add_argument("--keep-workdir", action="store_true")
+    args = parser.parse_args()
+    args.frontend_plugin = getattr(args, "frontend_plugin")
+    args.backend_plugin = getattr(args, "backend_plugin")
+    args.velocity_plugin = getattr(args, "velocity_plugin")
+    try:
+        external, plugins, versions, java21, java25 = load_artifacts(args)
+        # Verify the runtime binaries before creating any process or network listener.
+        for executable, major in ((java21, 21), (java25, 25)):
+            result = subprocess.run([str(executable), "-version"], text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, check=False)
+            match = re.search(r'version "(?:1\.)?(\d+)', result.stdout)
+            if result.returncode or not match or int(match.group(1)) != major:
+                raise AcceptanceError(f"{executable} must be Java {major}; got {result.stdout.strip()}")
+        temp = Path(tempfile.mkdtemp(prefix="mr-network-acceptance-"))
+        if not args.keep_workdir:
+            # Persist only sanitized evidence to the repository after the run; disposable server state is removed.
+            cleanup = True
+        else:
+            cleanup = False
+        evidence = {"schema": 1, "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "verdict": "C", "versions": versions,
+                    "plugin_artifacts": {name: {"file": path.name, "sha256": sha256(path)}
+                                         for name, path in plugins.items()},
+                    "stages": {}, "limitations": []}
+        servers: list[Server] = []
+        client_processes: list[subprocess.Popen] = []
+        npm_prefix = temp / "node"
+        try:
+            npm = shutil.which("npm")
+            node = shutil.which("node")
+            if not npm or not node: raise AcceptanceError("Node.js and npm are required for real Mineflayer clients")
+            npm_prefix.mkdir()
+            shutil.copy2(INTEGRATION / "package.json", npm_prefix / "package.json")
+            shutil.copy2(INTEGRATION / "package-lock.json", npm_prefix / "package-lock.json")
+            npm_result = subprocess.run([npm, "ci", "--prefix", str(npm_prefix), "--ignore-scripts", "--no-audit", "--no-fund"],
+                                        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+            if npm_result.returncode: raise AcceptanceError("npm ci failed:\n" + npm_result.stdout[-6000:])
+            probe = build_probe(temp, str(java21))
+            ports = {name: free_port() for name in ("velocity", "hub", "backend", "control_velocity", "control_backend")}
+            while len(set(ports.values())) != len(ports): ports = {name: free_port() for name in ports}
+            secret = os.urandom(32).hex()
+            env = {**os.environ, "MACE_NETWORK_SECRET": secret}
+            hub = temp / "hub"; backend = temp / "backend"; velocity = temp / "velocity"
+            hub_config = ROOT / "dist/config-frontend.yml"
+            backend_config = ROOT / "dist/config-backend.yml"
+            if not hub_config.is_file() or not backend_config.is_file():
+                raise AcceptanceError("build role artifacts first; dist/config-frontend.yml and config-backend.yml are missing")
+            hub_text = hub_config.read_text(encoding="utf-8")
+            hub_text = set_yaml(hub_text, r"^  role: .+$", "  role: frontend", "Hub frontend role")
+            hub_text = set_yaml(hub_text, r"(?m)^    velocity-port: [0-9]+$",
+                                f"    velocity-port: {ports['control_velocity']}", "frontend Velocity port")
+            backend_text = backend_config.read_text(encoding="utf-8")
+            backend_text = set_yaml(backend_text, r"^  role: .+$", "  role: backend", "backend role")
+            backend_text = set_yaml(backend_text, r"(?m)^    port: [0-9]+$", f"    port: {ports['control_backend']}", "backend control port")
+            backend_text = set_yaml(backend_text, r"(?m)^    peers: \[\]$", "    peers:\n      - velocity-main", "backend peer")
+            backend_text = set_yaml(backend_text, r"(?m)^    velocity-port: [0-9]+$", f"    velocity-port: {ports['control_velocity']}", "backend Velocity port")
+            hub.parent.mkdir(parents=True, exist_ok=True); backend.parent.mkdir(parents=True, exist_ok=True)
+            hcfg = temp / "config-frontend.yml"; hcfg.write_text(hub_text, encoding="utf-8")
+            bcfg = temp / "config-backend.yml"; bcfg.write_text(backend_text, encoding="utf-8")
+            shutil.copy2(hcfg, temp / "hub.yml"); shutil.copy2(bcfg, temp / "backend.yml")
+            prepare_paper(hub, "frontend", ports["hub"], external["paper"], plugins["frontend_plugin"],
+                          external["citizens"], hcfg, probe)
+            prepare_paper(backend, "backend", ports["backend"], external["paper"], plugins["backend_plugin"],
+                          None, bcfg, probe)
+            (backend / "plugins" / "MaceRouletteNetworkTestProbe" / "config.yml").write_text("role: backend\n", encoding="utf-8")
+            setup_velocity(velocity, external["velocity"], plugins["velocity_plugin"], ports["velocity"],
+                           ports["hub"], ports["backend"], ports["control_velocity"], ports["control_backend"])
+
+            java21_path = str(java21)
+            java25_path = str(java25)
+            for label, server_root, java_path, jar, logfile in (
+                ("hub", hub, java21_path, "paper.jar", "hub.log"),
+                ("backend", backend, java21_path, "paper.jar", "backend.log"),
+                ("velocity", velocity, java25_path, "velocity.jar", "velocity.log")):
+                server = Server(label, [java_path, "-Xms512M", "-Xmx1536M", "-jar", jar, "--nogui"],
+                                server_root, env, temp / logfile)
+                server.start(); servers.append(server)
+                server.wait_for(r"Done \(.*\)! For help, type \"help\"", 180, f"{label} startup")
+                evidence["stages"][f"{label}_startup"] = {"passed": True, "log": logfile}
+
+            hub.send("mrtest npc MRNetEntry")
+            npc_line = hub.wait_for(r"MRTEST_NPC_CREATED id=\d+ .*spawned=true", 30, "real Citizens NPC spawn")
+            npc = re.search(r"MRTEST_NPC_CREATED id=(\d+) uuid=([0-9a-f-]+)", npc_line)
+            if not npc: raise AcceptanceError("NPC probe did not emit its numeric ID and UUID")
+            npc_id, npc_uuid = npc.group(1), npc.group(2)
+            hub.send(f"mrnetwork npc bind {npc_id}")
+            hub.wait_for(rf"Bound Citizens NPC ID {npc_id} with verified UUID", 20, "persisted Citizens ID/UUID binding")
+            evidence["stages"]["citizens_npc_bound"] = {"passed": True, "npc_id": int(npc_id), "npc_uuid": npc_uuid}
+
+            node = shutil.which("node")
+            script = str(INTEGRATION / "click_npc.js")
+            def start_clients(first: int, count: int, roundtrip: bool) -> tuple[subprocess.Popen, Path]:
+                logfile = temp / f"mineflayer-{first}-{count}.jsonl"
+                proc = subprocess.Popen([node, script, "127.0.0.1", str(ports["velocity"]), str(first), str(count),
+                                         "MRNetEntry", str(roundtrip).lower()], cwd=INTEGRATION,
+                                        env={**env, "NODE_PATH": str(npm_prefix / "node_modules")}, stdin=subprocess.PIPE,
+                                        stdout=logfile.open("w", encoding="utf-8"), stderr=subprocess.STDOUT, text=True)
+                client_processes.append(proc)
+                return proc, logfile
+            client_one, client_one_log = start_clients(1, 1, True)
+            wait_file_pattern(client_one_log, r'"event":"BOT_ACCEPTED"', 240, "NPC click, admission, lobby return and re-entry")
+            evidence["stages"]["citizens_click_transfer_arrival_admission_return"] = {
+                "passed": True, "round_trip_client": "MRTest01", "evidence_file": client_one_log.name}
+            client_rest, client_rest_log = start_clients(2, 11, False)
+            wait_file_pattern(client_rest_log, r'"event":"ALL_BOTS_ACCEPTED"', 300, "eleven real Mineflayer NPC transfers")
+            time.sleep(8)
+            correlation = str(uuid.uuid4())
+            backend.send(f"mrtest report {correlation}")
+            report_line = backend.wait_for(rf"MRTEST_REPORT correlation={correlation} data=", 30, "runtime match report")
+            report_data = json.loads(report_line.split(" data=", 1)[1])
+            matches = report_data.get("matches", [])
+            if len(matches) != 2: raise AcceptanceError(f"expected two active logical matches on one backend, got {len(matches)}")
+            counts = sorted(len(match.get("members", [])) for match in matches)
+            worlds = [match["world"] for match in matches]
+            active_states = {"ROUND_INTRO", "ASSASSIN_ANNOUNCE", "MACE_TRAVEL", "ATTACK",
+                             "ROUND_RESOLVING", "SHRINKING", "ENDING"}
+            if counts != [4, 8] or len(set(worlds)) != 2 or any(
+                    match.get("gameState") not in active_states or match.get("lifecycle") != "RUNNING"
+                    for match in matches):
+                raise AcceptanceError(f"expected two running matches with 4+8 players in separate worlds; got {matches}")
+            ids = sorted(match["id"] for match in matches)
+            backend.send(f"mrtest isolation {ids[0]} {ids[1]}")
+            isolation_line = backend.wait_for(r"MRTEST_ISOLATION .*distinctWorlds=true blockIsolated=true", 30,
+                                              "same-process match world isolation")
+            evidence["stages"]["two_concurrent_matches_and_world_isolation"] = {
+                "passed": True, "match_ids": ids, "member_counts": counts, "worlds": worlds,
+                "lifecycles": [match.get("lifecycle") for match in matches],
+                "game_states": [match.get("gameState") for match in matches],
+                "backend_process": "single process", "isolation_log": isolation_line}
+
+            frontend_entries = re.findall(
+                r"\[network-op\] request=([0-9a-f-]{36}) stage=NPC_ENTRY player=([0-9a-f-]{36})",
+                "\n".join(hub.history))
+            velocity_text = "\n".join(servers[2].history)
+            backend_text_log = "\n".join(servers[1].history)
+            completed = []
+            for request_id, player_id in frontend_entries:
+                proxy_reservation = re.search(
+                    rf"request={request_id} stage=BACKEND_RESERVATION player={player_id} result=(?:RESERVED_NEW|RESERVED_EXISTING|PLAYER_ALREADY_RESERVED)",
+                    velocity_text)
+                backend_reservation = re.search(
+                    rf"request={request_id} type=RESERVE_REQUEST player={player_id} peer=velocity-main result=(?:RESERVED_NEW|RESERVED_EXISTING|PLAYER_ALREADY_RESERVED)",
+                    backend_text_log)
+                if (f"request={request_id} stage=BACKEND_RESERVE player={player_id}" in velocity_text
+                        and proxy_reservation and backend_reservation
+                        and f"request={request_id} stage=CONNECTION_RESULT player={player_id} result=CONNECTED" in velocity_text
+                        and f"request={request_id} stage=BACKEND_ADMISSION player={player_id} result=ADMITTED" in velocity_text
+                        and f"request={request_id} type=ARRIVAL_REQUEST player={player_id} peer=velocity-main result=ADMITTED" in backend_text_log
+                        and f"MRTEST_PLAYER_JOIN role=backend uuid={player_id}" in backend_text_log):
+                    completed.append({"request_id": request_id, "player_id": player_id})
+            if not completed:
+                raise AcceptanceError("no shared request/player identity proves NPC→Velocity→reservation→real backend join→ADMITTED")
+            click_count = sum(len(re.findall(r'"event":"NPC_CLICKED"', log_path.read_text(encoding="utf-8")))
+                              for log_path in (client_one_log, client_rest_log))
+            if click_count != 13:
+                raise AcceptanceError(f"expected 13 actual Mineflayer Citizens clicks (one return/re-entry plus eleven others), got {click_count}")
+            evidence["stages"]["correlated_npc_to_admission"] = {
+                "passed": True, "correlated_test_entries": completed[:4],
+                "total_completed_click_requests": len(completed), "actual_npc_clicks": click_count}
+            evidence["stages"]["all_online_clients"] = {"passed": True, "client_count": 12,
+                "unique_backend_members": sum(counts)}
+            evidence["limitations"].extend([
+                "This harness does not yet exercise match completion, elimination, spectator Play Again, process restart recovery, stale-ticket fault injection, or crash-time world/player-state reconciliation.",
+                "The runtime lock must be built from the exact staging jars and checked-in deployment stack; a successful smoke run is not a release or production deployment."])
+        finally:
+            for proc in client_processes:
+                try:
+                    if proc.stdin: proc.stdin.write("STOP\n"); proc.stdin.flush()
+                except (BrokenPipeError, OSError): pass
+            for proc in client_processes:
+                try: proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
+                    try: proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired: proc.kill(); proc.wait(timeout=5)
+            for server in reversed(servers): server.stop()
+            for server in servers:
+                if server.reader: server.reader.join(timeout=2)
+            evidence["finished_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            evidence["processes"] = {server.name: {"returncode": server.process.returncode if server.process else None,
+                                                     "log": server.log_path.name} for server in servers}
+            clean_shutdown = bool(servers) and all(server.process and server.process.returncode == 0 for server in servers)
+            evidence["stages"]["clean_shutdown"] = {"passed": clean_shutdown,
+                "process_returncodes": {server.name: server.process.returncode if server.process else None
+                                         for server in servers}}
+            if not clean_shutdown:
+                evidence["limitations"].append("At least one server process did not exit cleanly after the isolated test.")
+            evidence_path = temp / "evidence.json"
+            evidence_path.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            if args.keep_workdir:
+                print(f"Retained isolated acceptance run: {temp}")
+                print(f"Evidence: {evidence_path}")
+            else:
+                target = INTEGRATION / "output" / "evidence.json"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(evidence_path, target)
+                shutil.rmtree(temp, ignore_errors=True)
+                print(f"Redacted evidence: {target}")
+        if not evidence["stages"].get("clean_shutdown", {}).get("passed"):
+            raise AcceptanceError("one or more isolated server processes did not shut down cleanly")
+        print(json.dumps(evidence, indent=2))
+        print("PASS: observed real Citizens NPC → Velocity → backend admission, Lobby return, and 4+8 concurrent isolated matches.")
+        return 0
+    except Exception as failure:
+        print(f"ACCEPTANCE FAILED: {failure.__class__.__name__}: {failure}", file=sys.stderr)
+        return 1
+
+def wait_file_pattern(path: Path, pattern: str, timeout: float, label: str) -> str:
+    compiled = re.compile(pattern)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.is_file():
+            text = path.read_text(encoding="utf-8", errors="replace")
+            match = compiled.search(text)
+            if match: return match.group(0)
+        time.sleep(0.25)
+    tail = path.read_text(encoding="utf-8", errors="replace")[-5000:] if path.exists() else ""
+    raise AcceptanceError(f"timeout waiting for {label}\n{tail}")
+
+if __name__ == "__main__":
+    raise SystemExit(main())

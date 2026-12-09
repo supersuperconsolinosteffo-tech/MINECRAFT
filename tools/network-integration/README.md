@@ -1,0 +1,52 @@
+# Isolated live Minecraft network acceptance harness
+
+This is an actual staged three-process Minecraft test: one Citizens-enabled Hub Paper server, one dedicated backend Paper process hosting multiple match runtimes, and one Velocity proxy. It starts real Paper/Velocity plugin jars and real offline-protocol Mineflayer clients, creates and binds a Citizens NPC, clicks it, observes reservation/transfer/backend join/admission, exercises a lobby return, and checks two running logical matches (4+8 clients) for separate managed worlds and a match-scoped block write. It does **not** create one server per match.
+
+The test-only `TestProbePlugin` runs only in the disposable servers and queries actual Bukkit/plugin state. It is not a mock and is not packaged into the release. `click_npc.js` uses Mineflayer 4.31.0 pinned by `package-lock.json`. The runner checks Java 21 and Java 25 executables, pinned Paper 1.21.4 and Velocity 4.3.1 version labels, Citizens 2.0.37 metadata, and SHA-256 for all three external server/plugin runtime jars using a supplied `runtime-lock.json`.
+
+## Required staged inputs
+
+- Paper server jar from the exact reviewed 1.21.4 build.
+- Velocity server jar from the exact reviewed 4.3.1 build.
+- Citizens jar from the reviewed 2.0.37 release/source build compatible with Paper 1.21.4.
+- Locally built `MaceRoulette-Frontend-1.2.5.jar`, `MaceRoulette-Backend-1.2.5.jar`, and `MaceRoulette-Velocity-1.3.0.jar`.
+- JDK 21 (`java` and sibling `javac`), JDK 25, Node.js 20–26, npm, and the repository's bundled Paper API libraries.
+- An independently prepared runtime lock containing the exact versions and SHA-256 digests for the Paper, Velocity, and Citizens jars. The runner refuses an absent/mismatched digest; it does not fetch an unpinned `latest` build.
+
+The runtime-lock format is:
+
+```json
+{
+  "schema": 1,
+  "artifacts": {
+    "paper": {"version": "Paper 1.21.4 build …", "sha256": "<64 lowercase hex>"},
+    "velocity": {"version": "Velocity 4.3.1 build …", "sha256": "<64 lowercase hex>"},
+    "citizens": {"version": "Citizens 2.0.37 …", "sha256": "<64 lowercase hex>"}
+  }
+}
+```
+
+Derive each digest from the reviewed immutable upstream artifact/checksum and preserve the lock beside the test evidence. Paper and Velocity downloads are not checked into Git. No production address, credential, world, or server directory is accepted by the harness.
+
+## Run
+
+Build the project role jars first (`./build.sh`, then the pinned Velocity Maven build under Java 25). Run this from the repository root, pointing only to staged binaries and isolated temporary input files:
+
+```sh
+python3 tools/network-integration/run.py \
+  --paper /staging/paper-1.21.4.jar \
+  --velocity /staging/velocity-4.3.1.jar \
+  --citizens /staging/Citizens-2.0.37.jar \
+  --frontend-plugin dist/MaceRoulette-Frontend-1.2.5.jar \
+  --backend-plugin dist/MaceRoulette-Backend-1.2.5.jar \
+  --velocity-plugin dist/MaceRoulette-Velocity-1.3.0.jar \
+  --runtime-lock /staging/runtime-lock.json \
+  --java21 /path/to/jdk-21/bin/java \
+  --java25 /path/to/jdk-25/bin/java
+```
+
+`--keep-workdir` retains the complete temporary worlds, generated 256-bit secret, server/client logs, and report below `/tmp/mr-network-acceptance-*` for diagnosis. Without it, those are removed after a sanitized `tools/network-integration/output/evidence.json` is written. The harness accepts the Mojang EULA only in its disposable server folders. It binds every Minecraft/control listener to loopback and shuts down every test process on exit.
+
+The current runner's successful gates are specifically: actual Citizens NPC spawn and numeric-ID/UUID binding; real Mineflayer NPC interaction; correlated frontend → Velocity backend reservation → successful proxy connect → actual backend PlayerJoinEvent → backend admission; a real Back-to-Lobby transfer and re-entry; two simultaneously running matches on the same backend Paper process with 4 and 8 admitted clients; and a cross-world block-isolation check. It exits nonzero for a failed gate or unclean process shutdown.
+
+The runner does **not yet** cover elimination, spectator Play Again, full match completion, stale-ticket/failure injection, durable proxy/backend restart reconciliation, or crash-time snapshot/world recovery. Its output is therefore partial staging evidence, never an overall acceptance pass or production deployment claim. In the current sandbox, Java/Maven and upstream Paper/Citizens runtime artifacts are not installed, so the live run has not been executed here.

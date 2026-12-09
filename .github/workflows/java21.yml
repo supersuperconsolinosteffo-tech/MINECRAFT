@@ -148,6 +148,26 @@ jobs:
           printf '### Server-independent tests\n\n- Passed: %s\n- Failed: %s\n' "$passed_count" "$failed_count" >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Server-independent tests::passed=${passed_count} failed=${failed_count}"
 
+      - name: Compile test-only live Paper probe
+        run: |
+          mkdir -p "$RUNNER_TEMP/mr-network-probe-classes"
+          javac -encoding UTF-8 -cp 'libs/*' -d "$RUNNER_TEMP/mr-network-probe-classes" \
+            tools/network-integration/TestProbePlugin.java
+
+      - name: Validate isolated Minecraft integration harness
+        run: |
+          python3 -m py_compile tools/network-integration/run.py
+          node --check tools/network-integration/click_npc.js
+          mkdir -p "$RUNNER_TEMP/mr-network-client"
+          cp tools/network-integration/package.json tools/network-integration/package-lock.json \
+            "$RUNNER_TEMP/mr-network-client/"
+          npm ci --prefix "$RUNNER_TEMP/mr-network-client" --ignore-scripts --no-audit --no-fund
+          NODE_PATH="$RUNNER_TEMP/mr-network-client/node_modules" node -e \
+            'if (require("mineflayer/package.json").version !== "4.31.0") process.exit(1)'
+
+      - name: Test offline install, upgrade, checksum rejection, and rollback
+        run: python3 tools/test_install_network_bundle.py
+
       - name: Check patch formatting
         run: git diff --check
 

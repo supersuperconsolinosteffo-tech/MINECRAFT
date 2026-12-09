@@ -125,6 +125,51 @@ public final class PlayerStateManager {
         return copy;
     }
 
+    /**
+     * Atomically hands the pre-match recovery envelope to another runtime before a spectator is
+     * admitted to that match. Target durability is established before the source record retires.
+     */
+    public boolean handoffSnapshotTo(PlayerStateManager target, UUID playerId) {
+        Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(playerId, "playerId");
+        if (target == this) return false;
+        synchronized (this) {
+            synchronized (target) {
+                DurablePlayerSnapshotStore.Record sourceRecord = persisted.get(playerId);
+                Snapshot snapshot = snapshots.get(playerId);
+                if (sourceRecord == null || snapshot == null || !sourceRecord.state().equals("CAPTURED")
+                        || target.persisted.containsKey(playerId) || target.snapshots.containsKey(playerId)) return false;
+                DurablePlayerSnapshotStore.Record targetRecord = new DurablePlayerSnapshotStore.Record(playerId,
+                        target.matchKey, target.generation, "CAPTURED", sourceRecord.payload());
+                try {
+                    target.store.save(targetRecord);
+                } catch (IOException | RuntimeException failure) {
+                    Bukkit.getLogger().log(Level.SEVERE, "Could not durably hand off player snapshot " + playerId
+                            + "; source record remains authoritative", failure);
+                    return false;
+                }
+                try {
+                    store.deleteVerified(sourceRecord);
+                } catch (IOException failure) {
+                    try { target.store.deleteVerified(targetRecord); }
+                    catch (IOException rollbackFailure) {
+                        failure.addSuppressed(rollbackFailure);
+                        Bukkit.getLogger().log(Level.SEVERE, "Snapshot handoff left duplicate durable evidence for "
+                                + playerId + "; preserve both records", failure);
+                    }
+                    return false;
+                }
+                persisted.remove(playerId);
+                snapshots.remove(playerId);
+                networkAdmissionCaptures.remove(playerId);
+                target.persisted.put(playerId, targetRecord);
+                target.snapshots.put(playerId, snapshot);
+                target.networkAdmissionCaptures.add(playerId);
+                return true;
+            }
+        }
+    }
+
     /** Applies the established clean-survival participant state after durable capture succeeded. */
     public void enterMatchState(Player player) {
         player.setGameMode(GameMode.SURVIVAL);

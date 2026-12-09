@@ -27,6 +27,39 @@ Configure Velocity `control-peers` to include the frontend identities and backen
 
 The Paper backend starts admission only after validating role/configuration, loading the durable numeric ID store, and checking for unresolved managed-world markers or player snapshots. It intentionally refuses startup when such evidence exists. This build has no automated operator recovery UI for those ambiguous records: preserve world folders, markers, journals, and snapshots; do not delete them to force startup. Inspect and restore them with a verified manual recovery procedure before restarting.
 
+## Local install, upgrade, and rollback tool
+
+The bundle includes `tools/install_network_bundle.py`. It modifies only explicitly supplied local server directories and never contacts a panel or remote host. Stop the Hub, backend, and proxy first. Obtain the expected bundle SHA-256 from trusted CI output (`MaceRoulette-Network-1.3.0.zip` line in `SHA256SUMS` or the successful workflow annotation), then run:
+
+```sh
+python3 tools/install_network_bundle.py install \\
+  --bundle MaceRoulette-Network-1.3.0.zip \\
+  --bundle-sha256 <trusted-64-hex-digest> \\
+  --hub-dir /absolute/path/to/hub \\
+  --backend-dir /absolute/path/to/backend \\
+  --velocity-dir /absolute/path/to/velocity \\
+  --backup-dir /absolute/path/outside/all-three-servers \\
+  --java21 /absolute/path/to/java21 \\
+  --java25 /absolute/path/to/java25 \\
+  --servers-stopped
+```
+
+All three server directories must already exist and contain their role marker (`server.properties` for Paper; `velocity.toml` for Velocity). Hub must already contain `plugins/Citizens*.jar`. The tool validates the supplied Java executables, bundle digest and every bundled member checksum, existing role configs, and path/permission constraints. `--dry-run` performs preflight without creating backups or changing targets. Secrets are not accepted as arguments, generated, logged, or placed in the bundle; provide them through each server process environment as described above.
+
+The installer stores a permission-restricted, checksummed backup of prior Mace Roulette JARs and current role configs under the explicit backup directory. It atomically installs the correct role JARs and copies a role config template only when that config does not exist; existing config files and secrets are left untouched. The installed JARs are named `MaceRoulette-Frontend-1.2.5.jar`, `MaceRoulette-Backend-1.2.5.jar`, and `MaceRoulette-Velocity-1.3.0.jar`. Keep the backup directory until startup has been verified. To roll back a transaction, use the printed backup ID with the same roots:
+
+```sh
+python3 tools/install_network_bundle.py rollback \\
+  --backup-id <printed-backup-id> \\
+  --hub-dir /absolute/path/to/hub \\
+  --backend-dir /absolute/path/to/backend \\
+  --velocity-dir /absolute/path/to/velocity \\
+  --backup-dir /absolute/path/outside-all-three-servers \\
+  --servers-stopped
+```
+
+Rollback restores only JARs from the selected verified backup. Configs were not overwritten by install; newly copied defaults are removed on rollback only if their bytes are unchanged. Always review the startup logs and `/mrnetwork status` on both Paper roles and Velocity before reopening the servers.
+
 ## Current implementation limits (not a production acceptance claim)
 
-This package is a build output, not evidence of an end-to-end live deployment. The backend runtime registry creates separate managed worlds and runtimes in one JVM and the generic control path provisions/reserves before Velocity transfer, then only confirms membership after observing a real Paper `PlayerJoinEvent` and validating the ticket. However, replay/request state and reservations are still process-local; a proxy/backend restart reconciliation ledger is not implemented. No pinned Paper/Velocity/Citizens multi-server integration harness has been run. Back-to-Lobby exists for the backend `/mrnetwork lobby` command and post-match return hook, but Play Again, automatic/offline return retry, and complete spectator/quit recovery are not acceptance-verified. Citizens runtime API compatibility is not pinned. Treat this as an engineering build, not a production-ready release.
+This package is a build output, not evidence of an end-to-end live deployment. The backend runtime registry creates separate managed worlds and runtimes in one JVM and the generic control path provisions/reserves before Velocity transfer, then only confirms membership after observing a real Paper `PlayerJoinEvent` and validating the ticket. However, replay/request state and reservations are still process-local; a proxy/backend restart reconciliation ledger is not implemented. No pinned Paper/Velocity/Citizens multi-server integration harness has been run. Back-to-Lobby exists for the backend `/mrnetwork lobby` command and post-match return hook. A local backend `/mrnetwork playagain` command now performs a durable player-snapshot handoff to another logical match; it is not yet validated against a live runtime. Automatic/offline return retry, restart reconciliation, and complete spectator/quit recovery remain unverified. Citizens runtime API compatibility is not pinned. Treat this as an engineering build, not a production-ready release.

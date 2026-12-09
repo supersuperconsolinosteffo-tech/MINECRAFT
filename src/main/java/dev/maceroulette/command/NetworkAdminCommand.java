@@ -11,12 +11,26 @@ import org.bukkit.command.TabCompleter;
 
 /** Backend network diagnostics. NPC subcommands are owned by the frontend role only. */
 public final class NetworkAdminCommand implements CommandExecutor, TabCompleter {
-    private static final List<String> SUBCOMMANDS = List.of("status", "matches", "match", "npc", "lobby");
+    private static final List<String> SUBCOMMANDS = List.of("status", "matches", "match", "npc", "lobby", "playagain");
     private final MaceRoulettePlugin plugin;
 
     public NetworkAdminCommand(MaceRoulettePlugin plugin) { this.plugin = plugin; }
 
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (args.length == 1 && args[0].equalsIgnoreCase("playagain")
+                && sender instanceof org.bukkit.entity.Player player) {
+            NetworkBackendRegistry backend = plugin.networkBackend();
+            if (backend == null) { player.sendMessage("Play Again is unavailable on this role."); return true; }
+            String result = backend.playAgain(player.getUniqueId());
+            if (result.startsWith("PLAY_AGAIN_STARTED:")) {
+                player.sendMessage("Joining Mace Roulette match " + result.substring("PLAY_AGAIN_STARTED:".length()) + ".");
+            } else if (result.equals("SPECTATOR_FALLBACK")) {
+                player.sendMessage("No other match has room. You remain a spectator in this match.");
+            } else {
+                player.sendMessage("Play Again failed safely: " + result);
+            }
+            return true;
+        }
         if (args.length == 1 && args[0].equalsIgnoreCase("lobby") && sender instanceof org.bukkit.entity.Player player) {
             NetworkBackendRegistry backend = plugin.networkBackend();
             if (backend == null) { player.sendMessage("Lobby return is unavailable on this role."); return true; }
@@ -66,7 +80,7 @@ public final class NetworkAdminCommand implements CommandExecutor, TabCompleter 
                 }
             }
             case "npc" -> sender.sendMessage("NPC administration is available only on a configured Citizens frontend.");
-            default -> sender.sendMessage("Usage: /mrnetwork status | matches | match <id> | lobby | npc <bind|unbind|status>");
+            default -> sender.sendMessage("Usage: /mrnetwork status | matches | match <id> | lobby | playagain | npc <bind|unbind|status>");
         }
         return true;
     }

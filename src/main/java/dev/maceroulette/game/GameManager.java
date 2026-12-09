@@ -198,6 +198,19 @@ public final class GameManager {
         return true;
     }
 
+    /** Removes an eliminated spectator after its snapshot was safely restored or handed off. */
+    public boolean detachEliminated(UUID playerId) {
+        if (session == null || !session.leaveEliminated(playerId)) return false;
+        Player player = Bukkit.getPlayer(playerId);
+        if (player != null) {
+            plugin.freeze().release(player);
+            plugin.clones().removeClone(player);
+            plugin.items().purge(player);
+            plugin.ui().hideBossBar(player);
+        }
+        return true;
+    }
+
     public void leave(Player player) {
         UUID uuid = player.getUniqueId();
         if (session != null && session.isParticipant(uuid)) {

@@ -19,6 +19,7 @@ import dev.maceroulette.network.control.AuthenticatedMessageCodec;
 import dev.maceroulette.network.control.AuthenticatedControlServer;
 import dev.maceroulette.network.domain.DurableMatchIdStore;
 import dev.maceroulette.game.clone.FakeEntityIdAllocator;
+import dev.maceroulette.core.MatchSession;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -59,6 +60,7 @@ final class NetworkDomainTests {
         reservationBeforeVerifiedArrival(check);
         durableMatchIds(check);
         fakeEntityIdAllocation(check);
+        reservationExpiry(check);
     }
 
     private static void authenticatedControlFrames(BiConsumer<String, Boolean> check) {
@@ -233,6 +235,35 @@ final class NetworkDomainTests {
                         && noMembershipBeforeVerify && admitted.status().equals("ADMITTED")
                         && repeated.status().equals("ADMITTED")
                         && match.membershipFor(new PlayerId(player)).isPresent());
+    }
+
+    private static void reservationExpiry(BiConsumer<String, Boolean> check) {
+        MatchAllocator allocator = new MatchAllocator();
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong(1_800_000_000_000L);
+        AllocatorControlHandler handler = new AllocatorControlHandler("backend", allocator,
+                (peer, arrival) -> true, (id, generation) -> true, (peer, arrival, member) -> true, clock::get);
+        UUID player = UUID.fromString("a0000000-0000-4000-8000-000000000041");
+        NetworkMessage request = new NetworkMessage(NetworkMessage.Type.RESERVE_REQUEST,
+                UUID.fromString("a0000000-0000-4000-8000-000000000042"), player,
+                "velocity-main", "backend", 0, 0, 0, "", "", "");
+        NetworkMessage reserved = handler.apply("velocity-main", request);
+        NetworkMessage duplicate = handler.apply("velocity-main", request);
+        NetworkMessage reusedId = handler.apply("velocity-main", new NetworkMessage(
+                NetworkMessage.Type.RESERVE_REQUEST, request.requestId(),
+                UUID.fromString("a0000000-0000-4000-8000-000000000043"),
+                "velocity-main", "backend", 0, 0, 0, "", "", ""));
+        MatchAggregate match = allocator.find(new MatchId((int) reserved.matchId())).orElseThrow();
+        boolean duplicateIsStable = duplicate.equals(reserved)
+                && reusedId.status().equals("REQUEST_ID_REUSE") && allocator.matches().size() == 1
+                && match.capacityUsed() == 1;
+        clock.set(reserved.expiresAtMillis() - 1);
+        int beforeExpiry = handler.expireExpiredReservations();
+        clock.set(reserved.expiresAtMillis());
+        int atExpiry = handler.expireExpiredReservations();
+        check.accept("backend heartbeat releases pending reservation at its absolute expiry",
+                reserved.status().startsWith("RESERVED") && duplicateIsStable && match.capacityUsed() == 0
+                        && beforeExpiry == 0 && atExpiry == 1
+                        && handler.expireExpiredReservations() == 0);
     }
 
     private static void durableMatchIds(BiConsumer<String, Boolean> check) {
@@ -578,6 +609,18 @@ final class NetworkDomainTests {
         check.accept("non-eliminated player cannot invoke Play Again",
                 createOnAgain.playAgain(player(3999), loneSource.id(), CreationPolicy.EXISTING_ONLY).status()
                         == PlayAgainResult.Status.PLAYER_NOT_ELIGIBLE);
+
+        MatchSession session = new MatchSession(4, true);
+        UUID eliminatedPlayer = UUID.fromString("a0000000-0000-4000-8000-000000000051");
+        UUID lastPlayer = UUID.fromString("a0000000-0000-4000-8000-000000000052");
+        session.join(eliminatedPlayer);
+        session.join(lastPlayer);
+        session.markStarted();
+        session.eliminate(eliminatedPlayer);
+        check.accept("explicit eliminated detach removes only spectator bookkeeping and preserves winner",
+                session.leaveEliminated(eliminatedPlayer) && !session.isParticipant(eliminatedPlayer)
+                        && session.participantCount() == 1 && session.winner().orElseThrow().equals(lastPlayer)
+                        && !session.leaveEliminated(eliminatedPlayer));
     }
 
     private static void cleanupContract(BiConsumer<String, Boolean> check) {
