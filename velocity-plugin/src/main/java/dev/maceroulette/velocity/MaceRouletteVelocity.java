@@ -64,7 +64,7 @@ public final class MaceRouletteVelocity {
             frontendListener = new AuthenticatedControlServer(settings.bind(), settings.identity(), secret,
                     java.util.Set.copyOf(settings.controlPeers()), 8, 128, this::handleControlRequest);
             frontendListener.start();
-            proxy.getEventManager().register(this, this);
+            // Velocity automatically registers the @Plugin main instance as an event listener.
             accepting.set(true);
             proxy.getCommandManager().register(proxy.getCommandManager().metaBuilder("mrnetwork")
                     .plugin(this).build(), new SimpleCommand() {
