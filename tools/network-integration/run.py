@@ -417,8 +417,9 @@ def main() -> int:
                 client_processes.append(proc)
                 return proc, logfile
             client_one, client_one_log = start_clients(1, 1, True)
-            first_spawn = json.loads(wait_file_pattern(client_one_log, r'"event":"BOT_SPAWNED"',
-                                                       30, "real test player spawn"))
+            wait_file_pattern(client_one_log, r'"event":"BOT_SPAWNED"', 30, "real test player spawn")
+            first_spawn = next(json.loads(line) for line in client_one_log.read_text(encoding="utf-8").splitlines()
+                               if '"event":"BOT_SPAWNED"' in line)
             first_player_uuid = first_spawn.get("uuid")
             if not first_player_uuid:
                 raise AcceptanceError("Mineflayer spawn event did not expose the player's authenticated test UUID")
