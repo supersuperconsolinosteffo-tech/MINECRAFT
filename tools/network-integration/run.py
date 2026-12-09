@@ -736,8 +736,11 @@ def main() -> int:
                 player_uuid = next((event.get("uuid") for event in client_events
                                     if event.get("event") == "BOT_SPAWNED" and event.get("uuid")), None)
                 relevant = [event for event in client_events if event.get("event") in {
-                    "BOT_CONNECTED_TO_PROXY", "BOT_SPAWNED", "NPC_ENTITY_TRACKED", "USE_ENTITY_PACKET_WRITE",
-                    "NPC_CLICKED", "MATCH_ADMITTED_MESSAGE", "BOT_KICKED", "BOT_FAILED"}]
+                    "BOT_CONNECTED_TO_PROXY", "BOT_SPAWNED", "CLIENT_PLAYER_LOADED_SENT",
+                    "CLIENT_SERVER_JOIN_OBSERVED", "NPC_ENTITY_TRACKED", "USE_ENTITY_PACKET_WRITE",
+                    "NPC_CLICKED", "NPC_DUPLICATE_CLICK_SENT", "MATCH_ADMITTED_MESSAGE",
+                    "LOBBY_RETURN_REQUESTED", "CLIENT_HUB_JOIN_OBSERVED", "RETURNED_TO_HUB",
+                    "BOT_ACCEPTED", "BOT_KICKED", "BOT_FAILED"}]
                 server_lines = [line for line in all_server_lines if player_uuid and player_uuid in line
                                 and re.search(r"stage=|MRTEST_USE_ENTITY|MRTEST_PLAYER_INTERACT|"
                                               r"MRTEST_CITIZENS_RIGHT_CLICK|MRTEST_PLAYER_JOIN|MATCH_MEMBER", line)]
@@ -767,8 +770,11 @@ def main() -> int:
             print("ACCEPTANCE CLIENT DIAGNOSTICS:\n" + "\n".join(client_flow[-14:])[-1400:], file=sys.stderr)
         server_flow = []
         for process in locals().get("servers", []):
-            flow_pattern = re.compile(r"\[network-op\].*stage=(?:BACKEND_RESERVATION|BACKEND_ADMISSION|"
-                                      r"BACKEND_ARRIVAL|POST_CONNECT_EVENT|CONNECTION_RESULT|PROXY_RESULT)|match-provision.*stage=READY|"
+            flow_pattern = re.compile(r"\[network-op\].*stage=(?:CITIZENS_CLICK_ACCEPTED|NPC_ENTRY|CONTROL_RECEIVED|"
+                                      r"CONTROL_COMPLETED|BACKEND_RESERVE|BACKEND_RESERVATION|BACKEND_ARRIVAL|"
+                                      r"BACKEND_ARRIVAL_VALIDATED|BACKEND_ADMISSION|BACKEND_MATCH_MEMBERSHIP_CONFIRMED|"
+                                      r"BACKEND_ADMISSION_REJECTED|TRANSFER_REQUESTED|POST_CONNECT_EVENT|"
+                                      r"CONNECTION_RESULT|PROXY_RESULT)|match-provision.*stage=READY|"
                                       r"Verified backend arrival|Could not connect to the Mace Roulette backend|"
                                       r"Backend rejected verified-connection admission|"
                                       r"Admission confirmation failed|Player .* disconnected", re.I)
@@ -788,7 +794,20 @@ def main() -> int:
         server_tail = "\n".join(server_flow[-6:])
         if server_tail:
             print("ACCEPTANCE FAILURE SERVER TAIL:\n" + server_tail[-1800:], file=sys.stderr)
-        print(f"ACCEPTANCE FAILED: {failure.__class__.__name__}: {failure}", file=sys.stderr)
+        concise_trace = {}
+        for username in ("MRTest01", "MRTest02"):
+            trace = correlated_players.get(username)
+            if not trace:
+                continue
+            client_tail = [{key: event.get(key) for key in
+                            ("at", "event", "uuid", "entityId", "npcUuid", "click", "matchId", "reason")
+                            if event.get(key) is not None} for event in trace["client_stages"][-7:]]
+            concise_trace[username] = {"uuid": trace["uuid"], "client": client_tail,
+                                       "server": [line[:220] for line in trace["server_stages"][-4:]]}
+        failure_text = f"ACCEPTANCE FAILED: {failure.__class__.__name__}: {failure}"
+        if concise_trace:
+            failure_text += " | MRTest01/MRTest02 correlated trace=" + json.dumps(concise_trace, separators=(",", ":"))
+        print(failure_text[:6000], file=sys.stderr)
         return 1
 
 def wait_file_pattern(path: Path, pattern: str, timeout: float, label: str) -> str:

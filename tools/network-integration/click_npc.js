@@ -32,20 +32,6 @@ function npcEntity(bot) {
     (entity.username === npcName || entity.name === npcName));
 }
 
-function fail(bot, reason) {
-  if (failed) return;
-  failed = true;
-  emit('BOT_FAILED', {
-    username: bot.username, uuid: bot.player?.uuid || bot.uuid || null, reason, stage,
-    admissions: joinedMatches, clicks: nextClick, lastNpcEntityId: lastTrackedNpcEntity
-  });
-  for (const active of bots) {
-    try { active.quit('integration test stopping'); } catch (_) { }
-  }
-  process.exitCode = 1;
-  setTimeout(() => process.exit(1), 100).unref();
-}
-
 function runBot(index) {
   const username = `MRTest${String(index).padStart(2, '0')}`;
   const bot = mineflayer.createBot({ host, port, username, auth: 'offline', version: '1.21.4' });
@@ -79,6 +65,19 @@ function runBot(index) {
     return originalWrite(name, data);
   };
   const deadline = Date.now() + 120_000;
+  function fail(reason) {
+    if (failed) return;
+    failed = true;
+    emit('BOT_FAILED', {
+      username, uuid: bot.player?.uuid || bot.uuid || null, reason, stage,
+      admissions: joinedMatches, clicks: nextClick, lastNpcEntityId: lastTrackedNpcEntity
+    });
+    for (const active of bots) {
+      try { active.quit('integration test stopping'); } catch (_) { }
+    }
+    process.exitCode = 1;
+    setTimeout(() => process.exit(1), 100).unref();
+  }
   function maybeRequestLobbyReturn() {
     if (!returnPlanned || returnCommandSent || firstAdmissionAt === 0
         || lastJoinGameAt === 0 || lastPlayerLoadedAt < lastJoinGameAt) return;
@@ -90,7 +89,7 @@ function runBot(index) {
   }
   const timer = setInterval(() => {
     if (failed || completed === count) return;
-    if (Date.now() > deadline) return fail(bot, `timeout at ${stage}`);
+    if (Date.now() > deadline) return fail(`timeout at ${stage}`);
     if (stage === 'spawned' || stage === 'waiting-return' || stage === 'settling-return') {
       const npc = npcEntity(bot);
       if (npc) {
@@ -133,8 +132,8 @@ function runBot(index) {
                 username, uuid: bot.player?.uuid || bot.uuid || null,
                 npcName, npcUuid: npc.uuid ?? null, entityId: npc.id, click: nextClick
               });
-            }).catch(error => fail(bot, `NPC interaction failed: ${error.message}`));
-          } catch (error) { fail(bot, `NPC click failed: ${error.message}`); }
+            }).catch(error => fail(`NPC interaction failed: ${error.message}`));
+          } catch (error) { fail(`NPC click failed: ${error.message}`); }
         }
       } else if ((stage === 'waiting-return' || stage === 'settling-return') && hadNpcBeforeTransfer) {
         if (!sawNpcDisappear) emit('NPC_ENTITY_UNTRACKED', { username, entityId: lastTrackedNpcEntity });
@@ -203,7 +202,7 @@ function runBot(index) {
   }));
   bot.on('end', reason => {
     clearInterval(timer);
-    if (!failed && completed < count) fail(bot, `connection ended before admission: ${reason || 'unknown'}`);
+    if (!failed && completed < count) fail(`connection ended before admission: ${reason || 'unknown'}`);
     else emit('BOT_CONNECTION_ENDED', { username, reason: reason || '' });
   });
 }
