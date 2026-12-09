@@ -20,10 +20,12 @@ class ConfigEditingTests(unittest.TestCase):
             "    velocity-port: 25589\n"
             "  frontend:\n"
             "    velocity-port: 25589\n"
+            "    timeout-ms: 8000\n"
         )
         rendered = RUN.set_yaml_section(source, "frontend", "velocity-port", "34567", "frontend Velocity port")
+        rendered = RUN.set_yaml_section(rendered, "frontend", "timeout-ms", "10000", "frontend control timeout")
         self.assertIn("  backend:\n    velocity-port: 25589\n", rendered)
-        self.assertIn("  frontend:\n    velocity-port: 34567\n", rendered)
+        self.assertIn("  frontend:\n    velocity-port: 34567\n    timeout-ms: 10000\n", rendered)
 
     def test_missing_section_child_fails_closed(self):
         with self.assertRaisesRegex(RUN.AcceptanceError, "frontend\\.velocity-port"):

@@ -32,7 +32,7 @@ network:
     velocity-identity: velocity-main
     destination: mace-backend
     secret-env: MACE_NETWORK_SECRET
-    timeout-ms: 8000
+    timeout-ms: 10000
 
 match:
   # Minimum players required before the automatic countdown starts (4 = spec default).

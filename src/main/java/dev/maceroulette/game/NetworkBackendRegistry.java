@@ -45,7 +45,8 @@ import org.bukkit.scheduler.BukkitTask;
 
 /** Dedicated Paper backend owner: recovery gates control admission and all matches share this JVM. */
 public final class NetworkBackendRegistry implements AutoCloseable {
-    private static final long MAIN_THREAD_TIMEOUT_SECONDS = 5;
+    // Must stay below the control clients' 10s socket deadline while allowing a cold Paper world/runtime to initialize.
+    private static final long MAIN_THREAD_TIMEOUT_SECONDS = 8;
 
     private final MaceRoulettePlugin plugin;
     private final BackendSettings settings;

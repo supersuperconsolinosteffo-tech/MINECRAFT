@@ -32,7 +32,7 @@ record VelocitySettings(String identity, InetSocketAddress bind, List<String> co
             defaults.setProperty("frontend-servers", "hub,minigames");
             defaults.setProperty("lobby-server", "hub");
             defaults.setProperty("secret-env", "MACE_NETWORK_SECRET");
-            defaults.setProperty("timeout-ms", "8000");
+            defaults.setProperty("timeout-ms", "10000");
             try (var out = Files.newOutputStream(file)) { defaults.store(out, "Mace Roulette Velocity role configuration"); }
         }
         Properties p = new Properties();
