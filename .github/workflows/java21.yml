@@ -236,7 +236,7 @@ jobs:
                   continue
               client = [{'at': event.get('at'), 'event': event.get('event'),
                          'stage': event.get('stage'), 'reason': event.get('reason'),
-                         'matchId': event.get('matchId')}
+                         'matchId': event.get('matchId'), 'source': event.get('source')}
                         for event in trace.get('client_stages', [])[-12:]]
               detail = json.dumps({'failure': (evidence.get('error') or '').splitlines()[0],
                                    'errorType': evidence.get('error_type'), 'uuid': trace.get('uuid'),

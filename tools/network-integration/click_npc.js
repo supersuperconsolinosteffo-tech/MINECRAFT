@@ -78,6 +78,17 @@ function runBot(index) {
     process.exitCode = 1;
     setTimeout(() => process.exit(1), 100).unref();
   }
+  function sendPlayerLoaded(source) {
+    // Paper requires this acknowledgement for each backend connection. Mineflayer may emit spawn
+    // for a backend respawn before Velocity completes the return-to-hub switch, without another
+    // spawn event after the new hub login; re-ack after that server's join message when necessary.
+    bot._client.write('player_loaded', {});
+    lastPlayerLoadedAt = Date.now();
+    if (returnCommandAt > 0) returnSpawnAt = lastPlayerLoadedAt;
+    emit('CLIENT_PLAYER_LOADED_SENT', {
+      username, source, respawn: stage !== 'connecting', returnSpawnAt: returnSpawnAt || null
+    });
+  }
   function maybeRequestLobbyReturn() {
     if (!returnPlanned || returnCommandSent || firstAdmissionAt === 0
         || lastJoinGameAt === 0 || lastPlayerLoadedAt < lastJoinGameAt) return;
@@ -150,12 +161,7 @@ function runBot(index) {
   bot.on('spawn', () => {
     // Paper 1.21.4 gates normal interaction packet dispatch until this vanilla client-load
     // acknowledgement arrives. Mineflayer 4.31.0 does not emit it itself.
-    bot._client.write('player_loaded', {});
-    lastPlayerLoadedAt = Date.now();
-    if (returnCommandAt > 0) returnSpawnAt = lastPlayerLoadedAt;
-    emit('CLIENT_PLAYER_LOADED_SENT', {
-      username, respawn: stage !== 'connecting', returnSpawnAt: returnSpawnAt || null
-    });
+    sendPlayerLoaded('spawn');
     maybeRequestLobbyReturn();
   });
   bot.once('spawn', () => {
@@ -170,6 +176,7 @@ function runBot(index) {
       if (returnCommandAt > 0) {
         returnJoinAt = lastJoinGameAt;
         emit('CLIENT_HUB_JOIN_OBSERVED', { username, atMs: returnJoinAt });
+        if (lastPlayerLoadedAt < lastJoinGameAt) sendPlayerLoaded('hub-join');
       }
       maybeRequestLobbyReturn();
     }
