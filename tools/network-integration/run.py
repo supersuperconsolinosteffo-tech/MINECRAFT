@@ -394,6 +394,18 @@ def main() -> int:
                     "probe_enabled": label != "velocity"}
 
             hub_server, backend_server = servers[0], servers[1]
+            node = shutil.which("node")
+            script = str(INTEGRATION / "click_npc.js")
+            def start_clients(first: int, count: int, roundtrip: bool) -> tuple[subprocess.Popen, Path]:
+                logfile = temp / f"mineflayer-{first}-{count}.jsonl"
+                proc = subprocess.Popen([node, script, "127.0.0.1", str(ports["velocity"]), str(first), str(count),
+                                         "MRNetEntry", str(roundtrip).lower()], cwd=INTEGRATION,
+                                        env={**env, "NODE_PATH": str(npm_prefix / "node_modules")}, stdin=subprocess.PIPE,
+                                        stdout=logfile.open("w", encoding="utf-8"), stderr=subprocess.STDOUT, text=True)
+                client_processes.append(proc)
+                return proc, logfile
+            client_one, client_one_log = start_clients(1, 1, True)
+            wait_file_pattern(client_one_log, r'"event":"BOT_SPAWNED"', 30, "real test player spawn")
             hub_server.send("mrtest npc MRNetEntry")
             npc_line = hub_server.wait_for(r"MRTEST_NPC_CREATED id=\d+ .*spawned=true", 30, "real Citizens NPC spawn")
             npc = re.search(r"MRTEST_NPC_CREATED id=(\d+) uuid=([0-9a-f-]+)", npc_line)
@@ -407,18 +419,6 @@ def main() -> int:
                 20, "validated Citizens ID/UUID binding status")
             evidence["stages"]["citizens_npc_bound"] = {
                 "passed": True, "npc_id": int(npc_id), "npc_uuid": npc_uuid, "status": status_line}
-
-            node = shutil.which("node")
-            script = str(INTEGRATION / "click_npc.js")
-            def start_clients(first: int, count: int, roundtrip: bool) -> tuple[subprocess.Popen, Path]:
-                logfile = temp / f"mineflayer-{first}-{count}.jsonl"
-                proc = subprocess.Popen([node, script, "127.0.0.1", str(ports["velocity"]), str(first), str(count),
-                                         "MRNetEntry", str(roundtrip).lower()], cwd=INTEGRATION,
-                                        env={**env, "NODE_PATH": str(npm_prefix / "node_modules")}, stdin=subprocess.PIPE,
-                                        stdout=logfile.open("w", encoding="utf-8"), stderr=subprocess.STDOUT, text=True)
-                client_processes.append(proc)
-                return proc, logfile
-            client_one, client_one_log = start_clients(1, 1, True)
             hub_server.wait_for(rf"MRTEST_CITIZENS_RIGHT_CLICK npcId={npc_id} .*clicker=",
                                 30, "server-observed Citizens NPC right-click event")
             hub_server.wait_for(r"stage=NPC_ENTRY player=[0-9a-f-]{36} peer=velocity-main",

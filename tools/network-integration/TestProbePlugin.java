@@ -17,6 +17,7 @@ import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.EntityType;
+import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -99,13 +100,16 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         Object registry = api.getMethod("getNPCRegistry").invoke(null);
         Object npc = registry.getClass().getMethod("createNPC", EntityType.class, String.class)
                 .invoke(registry, EntityType.PLAYER, args[1]);
-        World world = Bukkit.getWorlds().get(0);
-        Location location = world.getSpawnLocation().clone().add(2.0, 0.0, 0.0);
+        Player testPlayer = Bukkit.getOnlinePlayers().stream().findFirst()
+                .orElseThrow(() -> new IllegalStateException("a real test player must be online before NPC creation"));
+        Location location = testPlayer.getLocation().clone().add(2.0, 0.0, 0.0);
+        World world = location.getWorld();
         boolean spawned = (Boolean) npc.getClass().getMethod("spawn", Location.class).invoke(npc, location);
         int id = ((Number) npc.getClass().getMethod("getId").invoke(npc)).intValue();
         UUID uuid = (UUID) npc.getClass().getMethod("getUniqueId").invoke(npc);
         getLogger().info("MRTEST_NPC_CREATED id=" + id + " uuid=" + uuid + " name=" + args[1]
-                + " spawned=" + spawned + " world=" + world.getName());
+                + " spawned=" + spawned + " world=" + world.getName() + " near=" + testPlayer.getName()
+                + " xyz=" + location.getX() + "," + location.getY() + "," + location.getZ());
     }
 
     private void report(String[] args) throws Exception {
