@@ -319,6 +319,7 @@ def main() -> int:
                     "stages": {}, "limitations": []}
         servers: list[Server] = []
         client_processes: list[subprocess.Popen] = []
+        client_log_paths: list[Path] = []
         npm_prefix = temp / "node"
         try:
             npm = shutil.which("npm")
@@ -398,6 +399,7 @@ def main() -> int:
             script = str(INTEGRATION / "click_npc.js")
             def start_clients(first: int, count: int, roundtrip: bool) -> tuple[subprocess.Popen, Path]:
                 logfile = temp / f"mineflayer-{first}-{count}.jsonl"
+                client_log_paths.append(logfile)
                 proc = subprocess.Popen([node, script, "127.0.0.1", str(ports["velocity"]), str(first), str(count),
                                          "MRNetEntry", str(roundtrip).lower()], cwd=INTEGRATION,
                                         env={**env, "NODE_PATH": str(npm_prefix / "node_modules")}, stdin=subprocess.PIPE,
@@ -419,6 +421,8 @@ def main() -> int:
                 20, "validated Citizens ID/UUID binding status")
             evidence["stages"]["citizens_npc_bound"] = {
                 "passed": True, "npc_id": int(npc_id), "npc_uuid": npc_uuid, "status": status_line}
+            wait_file_pattern(client_one_log, r'"event":"NPC_CLICKED"', 30,
+                              "Mineflayer sent a real NPC interaction packet")
             hub_server.wait_for(rf"MRTEST_CITIZENS_RIGHT_CLICK npcId={npc_id} .*clicker=",
                                 30, "server-observed Citizens NPC right-click event")
             hub_server.wait_for(r"stage=NPC_ENTRY player=[0-9a-f-]{36} peer=velocity-main",
@@ -561,6 +565,16 @@ def main() -> int:
         return 0
     except Exception as failure:
         diagnostic = {"passed": False, "error_type": failure.__class__.__name__, "error": str(failure)}
+        client_diagnostics = {}
+        for log_path in locals().get("client_log_paths", []):
+            if log_path.is_file():
+                lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                client_diagnostics[log_path.name] = lines[-30:]
+        if client_diagnostics:
+            diagnostic["client_diagnostics"] = client_diagnostics
+            excerpts = "\n".join(f"[{name}] {line}" for name, lines in client_diagnostics.items()
+                                 for line in lines[-15:])
+            print("ACCEPTANCE CLIENT DIAGNOSTICS:\n" + excerpts[-2500:], file=sys.stderr)
         key_events = re.compile(r"MRTEST_|network-op|Citizens frontend ready|Citizens interaction rejected|ADMISSION|reservation|transfer", re.I)
         fallback_errors = re.compile(r"ERROR|WARN|exception|Exception", re.I)
         process_diagnostics = {}
