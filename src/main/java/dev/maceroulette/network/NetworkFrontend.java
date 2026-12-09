@@ -143,8 +143,8 @@ public final class NetworkFrontend implements AutoCloseable {
 
     private void requestEntry(UUID playerId) {
         String responseText;
+        UUID requestId = UUID.randomUUID();
         try {
-            UUID requestId = UUID.randomUUID();
             NetworkMessage request = new NetworkMessage(NetworkMessage.Type.RESERVE_REQUEST,
                     requestId, playerId, settings.identity(), settings.destination(),
                     0, 0, 0, "", "", "");
@@ -162,6 +162,10 @@ public final class NetworkFrontend implements AutoCloseable {
                 responseText = "Match entry was not accepted. Please try again shortly.";
             }
         } catch (IOException | RuntimeException failure) {
+            String detail = String.valueOf(failure.getMessage()).replaceAll("[\\r\\n\\t]", " ");
+            if (detail.length() > 180) detail = detail.substring(0, 180);
+            plugin.getLogger().warning("[network-op] request=" + requestId + " stage=PROXY_EXCHANGE_FAILED player="
+                    + playerId + " failure=" + failure.getClass().getSimpleName() + " detail=" + detail);
             responseText = "Could not reach the game network. Please try again shortly.";
         } finally {
             inFlight.remove(playerId);
