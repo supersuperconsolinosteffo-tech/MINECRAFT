@@ -173,6 +173,32 @@ def set_yaml(text: str, pattern: str, replacement: str, label: str) -> str:
     if count != 1: raise AcceptanceError(f"could not configure {label} in packaged Paper config")
     return result
 
+def set_yaml_section(text: str, section: str, key: str, value: str, label: str) -> str:
+    """Update a child key only inside the named two-space YAML section."""
+    lines = text.splitlines(keepends=True)
+    section_pattern = re.compile(rf"^  {re.escape(section)}:\s*(?:#.*)?(?:\r?\n)?$")
+    section_indexes = [index for index, line in enumerate(lines) if section_pattern.match(line)]
+    if len(section_indexes) != 1:
+        raise AcceptanceError(f"could not uniquely locate {label} section {section}")
+    start = section_indexes[0] + 1
+    end = len(lines)
+    for index in range(start, len(lines)):
+        line = lines[index]
+        if line.strip() and not line.lstrip().startswith("#"):
+            indent = len(line) - len(line.lstrip(" "))
+            if indent <= 2:
+                end = index
+                break
+    child_pattern = re.compile(rf"^    {re.escape(key)}:[ \t]*.*$")
+    children = [index for index in range(start, end) if child_pattern.match(lines[index].rstrip("\r\n"))]
+    if len(children) != 1:
+        raise AcceptanceError(f"could not uniquely locate {label} key {section}.{key}")
+    index = children[0]
+    newline = "\r\n" if lines[index].endswith("\r\n") else "\n"
+    lines[index] = f"    {key}: {value}{newline}"
+    return "".join(lines)
+
+
 def set_property(text: str, key: str, value: str) -> str:
     result, count = re.subn(rf"(?m)^{re.escape(key)}=.*$", f"{key}={value}", text, count=1)
     if count != 1: raise AcceptanceError(f"missing Velocity property {key}")
@@ -353,8 +379,8 @@ def main() -> int:
                 raise AcceptanceError("build role artifacts first; dist/config-frontend.yml and config-backend.yml are missing")
             hub_text = hub_config.read_text(encoding="utf-8")
             hub_text = set_yaml(hub_text, r"^  role: .+$", "  role: frontend", "Hub frontend role")
-            hub_text = set_yaml(hub_text, r"(?m)^    velocity-port: [0-9]+$",
-                                f"    velocity-port: {ports['control_velocity']}", "frontend Velocity port")
+            hub_text = set_yaml_section(hub_text, "frontend", "velocity-port",
+                                        str(ports["control_velocity"]), "frontend Velocity port")
             backend_text = backend_config.read_text(encoding="utf-8")
             backend_text = set_yaml(backend_text, r"^  role: .+$", "  role: backend", "backend role")
             backend_text = set_yaml(backend_text, r"(?m)^    port: [0-9]+$", f"    port: {ports['control_backend']}", "backend control port")
