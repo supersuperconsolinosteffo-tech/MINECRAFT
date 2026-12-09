@@ -111,7 +111,7 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
                 .invoke(registry, EntityType.PLAYER, args[1]);
         Player testPlayer = Bukkit.getOnlinePlayers().stream().findFirst()
                 .orElseThrow(() -> new IllegalStateException("a real test player must be online before NPC creation"));
-        Location location = testPlayer.getLocation().clone().add(2.0, 0.0, 0.0);
+        Location location = testPlayer.getLocation().clone().add(1.0, 0.0, 0.0);
         World world = location.getWorld();
         boolean spawned = (Boolean) npc.getClass().getMethod("spawn", Location.class).invoke(npc, location);
         int id = ((Number) npc.getClass().getMethod("getId").invoke(npc)).intValue();
