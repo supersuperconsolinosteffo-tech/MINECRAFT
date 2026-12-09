@@ -109,6 +109,7 @@ function runBot(index) {
     emit('BOT_SPAWNED', { username, uuid: bot.player?.uuid || bot.uuid || null });
   });
   bot.on('messagestr', message => {
+    emit('CHAT_MESSAGE', { username, message: message.slice(0, 240) });
     const joined = message.match(/You joined Mace Roulette match (\d+)/);
     if (joined) {
       joinedMatches++;

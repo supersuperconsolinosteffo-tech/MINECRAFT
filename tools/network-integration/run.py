@@ -645,9 +645,21 @@ def main() -> int:
                                  for line in info["relevant"][-12:])
             print("ACCEPTANCE SERVER DIAGNOSTICS:\n" + excerpts[-2200:], file=sys.stderr)
         if client_diagnostics:
-            excerpts = "\n".join(f"[{name}] {line}" for name, lines in client_diagnostics.items()
-                                 for line in lines[-15:])
-            print("ACCEPTANCE CLIENT DIAGNOSTICS:\n" + excerpts[-2200:], file=sys.stderr)
+            client_flow = []
+            for name, lines in client_diagnostics.items():
+                for line in lines:
+                    if '"event":"CHAT_MESSAGE"' not in line or re.search(
+                            r"mace roulette|match|connect|request|network|entry", line, re.I):
+                        client_flow.append(f"[{name}] {line}")
+            print("ACCEPTANCE CLIENT DIAGNOSTICS:\n" + "\n".join(client_flow[-24:])[-2200:], file=sys.stderr)
+        server_flow = []
+        for process in locals().get("servers", []):
+            flow_pattern = re.compile(r"\[network-op\]|MRTEST_CITIZENS_RIGHT_CLICK|MRTEST_PLAYER_INTERACT|"
+                                      r"MRTEST_USE_ENTITY|MRTEST_CLIENT_LOADED|Citizens interaction rejected|"
+                                      r"ADMISSION|RESERVATION|TRANSFER|ARRIVAL", re.I)
+            server_flow.extend(f"[{process.name}] {line}" for line in process.history if flow_pattern.search(line))
+        if server_flow:
+            print("ACCEPTANCE CORRELATED SERVER FLOW:\n" + "\n".join(server_flow[-24:])[-2600:], file=sys.stderr)
         artifact_dir = getattr(args, "artifact_dir", None)
         if artifact_dir:
             try:
