@@ -109,8 +109,11 @@ jobs:
           python3 tools/package_network_bundle.py dist velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar 1.3.0
           (cd dist && sha256sum MaceRoulette-*.jar MaceRoulette-Network-*.zip > SHA256SUMS)
           cat dist/SHA256SUMS
+          printf '\n### Artifact file sizes\n\n| Artifact | Bytes | SHA-256 |\n|---|---:|---|\n' >> "$GITHUB_STEP_SUMMARY"
           while read -r checksum artifact; do
-            echo "::notice title=Network artifact SHA-256::$artifact $checksum"
+            size="$(stat -c '%s' "dist/$artifact")"
+            echo "::notice title=Network artifact SHA-256::$artifact $checksum bytes=$size"
+            printf '| `%s` | %s | `%s` |\n' "$artifact" "$size" "$checksum" >> "$GITHUB_STEP_SUMMARY"
           done < dist/SHA256SUMS
 
       - name: Restore Java 21 for Paper tests
