@@ -698,12 +698,12 @@ def main() -> int:
         server_flow = []
         for process in locals().get("servers", []):
             flow_pattern = re.compile(r"\[network-op\].*stage=(?:BACKEND_RESERVATION|BACKEND_ADMISSION|"
-                                      r"BACKEND_ARRIVAL|CONNECTION_RESULT|PROXY_RESULT)|match-provision.*stage=READY|"
+                                      r"BACKEND_ARRIVAL|POST_CONNECT_EVENT|CONNECTION_RESULT|PROXY_RESULT)|match-provision.*stage=READY|"
                                       r"Verified backend arrival|Could not connect to the Mace Roulette backend|"
                                       r"Backend rejected verified-connection admission|"
                                       r"Admission confirmation failed|Player .* disconnected", re.I)
             relevant = [line for line in process.history if flow_pattern.search(line)]
-            server_flow.extend(f"[{process.name}] {line[:420]}" for line in relevant[-8:])
+            server_flow.extend(f"[{process.name}] {line[:300]}" for line in relevant[-6:])
         if server_flow:
             print("ACCEPTANCE CORRELATED SERVER FLOW:\n" + "\n".join(server_flow[-12:])[-2600:], file=sys.stderr)
         artifact_dir = getattr(args, "artifact_dir", None)
@@ -715,6 +715,9 @@ def main() -> int:
                                                             encoding="utf-8")
             except OSError as evidence_error:
                 print(f"Could not save acceptance failure evidence: {evidence_error}", file=sys.stderr)
+        server_tail = "\n".join(server_flow[-6:])
+        if server_tail:
+            print("ACCEPTANCE FAILURE SERVER TAIL:\n" + server_tail[-1800:], file=sys.stderr)
         print(f"ACCEPTANCE FAILED: {failure.__class__.__name__}: {failure}", file=sys.stderr)
         return 1
 

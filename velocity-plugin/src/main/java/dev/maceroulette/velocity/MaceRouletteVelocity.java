@@ -208,10 +208,15 @@ public final class MaceRouletteVelocity {
 
     @Subscribe(async = true)
     public void onServerPostConnect(ServerPostConnectEvent event) {
-        PendingTransfer transfer = pending.get(event.getPlayer().getUniqueId());
-        if (transfer == null || !transfer.backendServer.equals(serverName(event.getPlayer().getCurrentServer()
-                .map(connection -> connection.getServer()).orElse(null)))) return;
-        notifyBackendArrival(event.getPlayer(), transfer);
+        Player player = event.getPlayer();
+        PendingTransfer transfer = pending.get(player.getUniqueId());
+        String connectedServer = serverName(player.getCurrentServer()
+                .map(connection -> connection.getServer()).orElse(null));
+        logger.info("[network-op] stage=POST_CONNECT_EVENT player=" + player.getUniqueId()
+                + " server=" + connectedServer + " pending=" + (transfer != null)
+                + (transfer == null ? "" : " target=" + transfer.backendServer));
+        if (transfer == null || !transfer.backendServer.equals(connectedServer)) return;
+        notifyBackendArrival(player, transfer);
     }
 
     private void notifyBackendArrival(Player player, PendingTransfer transfer) {
