@@ -194,8 +194,11 @@ jobs:
           cat build/ci/runtime/runtime-lock.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run real disposable Paper-Citizens-Velocity acceptance
+        shell: bash
         timeout-minutes: 30
         run: |
+          mkdir -p build/ci/runtime-evidence
+          set +e
           python3 tools/network-integration/run.py \
             --paper build/ci/runtime/paper-1.21.4-232.jar \
             --velocity build/ci/runtime/velocity-4.3.1-45.jar \
@@ -205,7 +208,17 @@ jobs:
             --velocity-plugin dist/MaceRoulette-Velocity-1.3.0.jar \
             --runtime-lock build/ci/runtime/runtime-lock.json \
             --java21 "$JAVA21" --java25 "$JAVA25" \
-            --artifact-dir build/ci/runtime-evidence
+            --artifact-dir build/ci/runtime-evidence \
+            > build/ci/runtime-acceptance.log 2>&1
+          acceptance_status=$?
+          set -e
+          cat build/ci/runtime-acceptance.log
+          if [[ "$acceptance_status" -ne 0 ]]; then
+            diagnostic="$(tail -30 build/ci/runtime-acceptance.log | tr '\n' ' ' | cut -c1-4000)"
+            echo "::error title=Live runtime acceptance failed::$diagnostic"
+            exit "$acceptance_status"
+          fi
+          cat build/ci/runtime-evidence/evidence.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check patch formatting
         run: git diff --check
@@ -221,6 +234,7 @@ jobs:
             dist/SHA256SUMS
             build/ci/runtime/runtime-lock.json
             build/ci/runtime-acquisition.log
+            build/ci/runtime-acceptance.log
             build/ci/runtime-evidence/**
           if-no-files-found: warn
           retention-days: 14

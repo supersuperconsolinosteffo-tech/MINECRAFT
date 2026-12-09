@@ -512,6 +512,16 @@ def main() -> int:
         print("PASS: observed real Citizens NPC → Velocity → backend admission, Lobby return, and 4+8 concurrent isolated matches.")
         return 0
     except Exception as failure:
+        diagnostic = {"passed": False, "error_type": failure.__class__.__name__, "error": str(failure)}
+        artifact_dir = getattr(args, "artifact_dir", None)
+        if artifact_dir:
+            try:
+                artifact_dir = artifact_dir.resolve()
+                artifact_dir.mkdir(parents=True, exist_ok=True)
+                (artifact_dir / "failure.json").write_text(json.dumps(diagnostic, indent=2) + "\n",
+                                                            encoding="utf-8")
+            except OSError as evidence_error:
+                print(f"Could not save acceptance failure evidence: {evidence_error}", file=sys.stderr)
         print(f"ACCEPTANCE FAILED: {failure.__class__.__name__}: {failure}", file=sys.stderr)
         return 1
 

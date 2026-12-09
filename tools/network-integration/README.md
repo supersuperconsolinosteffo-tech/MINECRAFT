@@ -13,6 +13,18 @@ The test-only `TestProbePlugin` runs only in the disposable servers and queries 
 - JDK 21 (`java` and sibling `javac`), JDK 25, Node.js 20–26, npm, and the repository's bundled Paper API libraries.
 - An independently prepared runtime lock containing the exact versions and SHA-256 digests for the Paper, Velocity, and Citizens jars. The runner refuses an absent/mismatched digest; it does not fetch an unpinned `latest` build.
 
+## Exact pinned runtime inputs and acquisition
+
+The CI acquisition script uses these immutable version/build coordinates, never a floating `latest` selector:
+
+| Role | Exact runtime | Official source | Process Java |
+|---|---|---|---:|
+| Paper frontend and backend | Paper 1.21.4 build 232 | PaperMC Fill v3 build metadata and the API-provided `server:default` URL/checksum | 21 |
+| Velocity proxy | Velocity 4.3.1 build 45 | PaperMC Fill v3 build metadata and the API-provided `server:default` URL/checksum | 25 |
+| Citizens on frontend | Citizens 2.0.37 build 3714, Paper 1.21.4 `v1_21_R3` | Official Citizens Jenkins job build 3714, upstream source revision `0349b1ecb10aa8fe91fa502e9e5ba110eb85ad08` | 21 (host Paper process) |
+
+`python3 tools/network-integration/acquire_runtime.py --output /tmp/mr-runtime` resolves and downloads only those pinned artifacts. It verifies the PaperMC-published SHA-256 values, validates the Citizens Jenkins build page/source revision and plugin metadata, and computes Citizens' SHA-256 locally because the pinned Jenkins build exposes no publisher SHA-256. It writes `runtime-lock.json` with source URLs, build IDs, versions, Java matrix, checksums, and provenance. Citizens is OSL-3.0; it is staged only for the disposable test and is not placed in the distributable package or Git. Paper and Velocity are also temporary integration inputs, not package members.
+
 The runtime-lock format is:
 
 ```json
