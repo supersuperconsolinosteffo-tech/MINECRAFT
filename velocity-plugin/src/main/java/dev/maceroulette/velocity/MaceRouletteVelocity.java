@@ -162,8 +162,12 @@ public final class MaceRouletteVelocity {
                 if (pending.remove(player.getUniqueId(), transfer)) {
                     sendCancel(transfer);
                     player.sendMessage(Component.text("Could not connect to the Mace Roulette backend. Your entry reservation was released."));
-                    logger.info("[network-op] request=" + transfer.frontendRequestId + " stage=CONNECTION_RESULT player="
-                            + transfer.playerId + " result=FAILED");
+                    String detail = failure != null ? failure.getClass().getSimpleName() + ":" + failure.getMessage()
+                            : result == null ? "no-result" : String.valueOf(result.getStatus());
+                    detail = detail.replaceAll("[\\r\\n\\t]", " ");
+                    if (detail.length() > 240) detail = detail.substring(0, 240);
+                    logger.warning("[network-op] request=" + transfer.frontendRequestId + " stage=CONNECTION_RESULT "
+                            + "player=" + transfer.playerId + " result=FAILED detail=" + detail);
                 }
             } else {
                 logger.info("[network-op] request=" + transfer.frontendRequestId + " stage=CONNECTION_RESULT player="
