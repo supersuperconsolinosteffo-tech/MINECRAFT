@@ -329,7 +329,7 @@ def main() -> int:
             backend_text = set_yaml(backend_text, r"(?m)^    peers: \[\]$", "    peers:\n      - velocity-main", "backend peer")
             backend_text = set_yaml(backend_text, r"(?m)^    velocity-port: [0-9]+$", f"    velocity-port: {ports['control_velocity']}", "backend Velocity port")
             backend_text = set_yaml(backend_text, r"(?m)^  start-countdown-seconds: [0-9]+$",
-                                    "  start-countdown-seconds: 2", "short integration countdown")
+                                    "  start-countdown-seconds: 3", "short integration countdown")
             backend_text = set_yaml(backend_text, r"(?m)^  attack-seconds: [0-9.]+$",
                                     "  attack-seconds: 180.0", "extended integration gameplay window")
             hub.parent.mkdir(parents=True, exist_ok=True); backend.parent.mkdir(parents=True, exist_ok=True)
@@ -535,14 +535,16 @@ def main() -> int:
         process_diagnostics = {}
         secret_value = locals().get("secret")
         for process in locals().get("servers", []):
-            lines = [line for line in process.history if relevant.search(line)]
+            matching = [line for line in process.history if relevant.search(line)]
+            lines = matching[-40:] if matching else process.history[-20:]
             if secret_value:
                 lines = [line.replace(secret_value, "[REDACTED]") for line in lines]
-            process_diagnostics[process.name] = lines[-80:]
+            process_diagnostics[process.name] = {"captured_lines": len(process.history), "relevant": lines}
         diagnostic["server_diagnostics"] = process_diagnostics
         if process_diagnostics:
-            excerpts = "\n".join(f"[{name}] {line}" for name, lines in process_diagnostics.items() for line in lines[-30:])
-            print("ACCEPTANCE SERVER DIAGNOSTICS:\n" + excerpts[-6500:], file=sys.stderr)
+            excerpts = "\n".join(f"[{name}] {line}" for name, info in process_diagnostics.items()
+                                 for line in info["relevant"][-12:])
+            print("ACCEPTANCE SERVER DIAGNOSTICS:\n" + excerpts[-2800:], file=sys.stderr)
         artifact_dir = getattr(args, "artifact_dir", None)
         if artifact_dir:
             try:
