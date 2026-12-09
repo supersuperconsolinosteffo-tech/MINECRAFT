@@ -22,6 +22,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.plugin.EventExecutor;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -32,13 +33,14 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         saveDefaultConfig();
         getServer().getPluginManager().registerEvents(this, this);
         var citizens = getServer().getPluginManager().getPlugin("Citizens");
-        if (citizens != null && citizens.isEnabled()) registerCitizensClickProbe();
+        if (citizens != null && citizens.isEnabled()) registerCitizensClickProbe(citizens);
         getLogger().info("MRTEST_PROBE_READY role=" + getConfig().getString("role", "unknown"));
     }
 
-    private void registerCitizensClickProbe() {
+    private void registerCitizensClickProbe(Plugin citizens) {
         try {
-            Class<?> raw = Class.forName("net.citizensnpcs.api.event.NPCRightClickEvent");
+            Class<?> raw = Class.forName("net.citizensnpcs.api.event.NPCRightClickEvent", true,
+                    citizens.getClass().getClassLoader());
             if (!Event.class.isAssignableFrom(raw)) throw new IllegalStateException("Citizens click event is not a Bukkit Event");
             @SuppressWarnings("unchecked") Class<? extends Event> eventType = (Class<? extends Event>) raw;
             Listener listener = new Listener() { };
