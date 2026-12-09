@@ -238,12 +238,14 @@ jobs:
                          'stage': event.get('stage'), 'reason': event.get('reason'),
                          'matchId': event.get('matchId')}
                         for event in trace.get('client_stages', [])[-12:]]
-              server = trace.get('server_stages', [])[-12:]
               detail = json.dumps({'failure': (evidence.get('error') or '').splitlines()[0],
                                    'errorType': evidence.get('error_type'), 'uuid': trace.get('uuid'),
-                                   'client': client, 'server': server},
-                                  separators=(',', ':')).replace('\n', ' ')
-              print(f'::error title={username} correlated trace::{detail[:3000]}')
+                                   'client': client}, separators=(',', ':')).replace('\n', ' ')
+              print(f'::error title={username} client trace::{detail[:2800]}')
+              network = [line for line in trace.get('server_stages', [])
+                         if '[network-op]' in line and 'stage=' in line][-8:]
+              print(f'::error title={username} server network stages::'
+                    + json.dumps(network, separators=(',', ':')).replace('\n', ' ')[:3000])
           PY
             fi
             diagnostic="$(tail -c 3500 build/ci/runtime-acceptance.log | tr '\n' ' ')"
