@@ -65,10 +65,10 @@ function runBot(index) {
             stage = 'aiming';
             bot.lookAt(npc.position.offset(0, 1, 0), true).then(async () => {
               if (failed) return;
-              await bot.activateEntityAt(npc, npc.position.offset(0, 1.5, 0));
+              await bot.activateEntity(npc);
               if (index === first && nextClick === 0) {
                 // Deliberately send a real duplicate interaction packet to exercise frontend dedupe.
-                await bot.activateEntityAt(npc, npc.position.offset(0, 1.5, 0));
+                await bot.activateEntity(npc);
                 emit('NPC_DUPLICATE_CLICK_SENT', { username, npcName, entityId: npc.id });
               }
               nextClick++;
