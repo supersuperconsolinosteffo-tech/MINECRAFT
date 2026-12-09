@@ -225,6 +225,24 @@ jobs:
                 cat build/ci/runtime-evidence/failure.json
                 printf '\n```\n'
               } >> "$GITHUB_STEP_SUMMARY"
+              python3 - <<'PY'
+          import json
+          from pathlib import Path
+          evidence = json.loads(Path('build/ci/runtime-evidence/failure.json').read_text())
+          for username in ('MRTest01', 'MRTest02'):
+              trace = evidence.get('correlated_player_traces', {}).get(username)
+              if not trace:
+                  print(f'::error title={username} correlated trace::No trace file captured for this player.')
+                  continue
+              client = [{'at': event.get('at'), 'event': event.get('event'),
+                         'stage': event.get('stage'), 'reason': event.get('reason'),
+                         'matchId': event.get('matchId')}
+                        for event in trace.get('client_stages', [])[-12:]]
+              server = trace.get('server_stages', [])[-12:]
+              detail = json.dumps({'uuid': trace.get('uuid'), 'client': client, 'server': server},
+                                  separators=(',', ':')).replace('\n', ' ')
+              print(f'::error title={username} correlated trace::{detail[:3000]}')
+          PY
             fi
             diagnostic="$(tail -c 3500 build/ci/runtime-acceptance.log | tr '\n' ' ')"
             echo "::error title=Live runtime acceptance failed::$diagnostic"
