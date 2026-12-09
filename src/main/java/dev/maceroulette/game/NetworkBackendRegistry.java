@@ -45,8 +45,8 @@ import org.bukkit.scheduler.BukkitTask;
 
 /** Dedicated Paper backend owner: recovery gates control admission and all matches share this JVM. */
 public final class NetworkBackendRegistry implements AutoCloseable {
-    // Must stay below the control clients' 10s socket deadline while allowing a cold Paper world/runtime to initialize.
-    private static final long MAIN_THREAD_TIMEOUT_SECONDS = 8;
+    // Bounded cold world/runtime creation budget, with margin below the authenticated control socket deadlines.
+    private static final long MAIN_THREAD_TIMEOUT_SECONDS = 15;
 
     private final MaceRoulettePlugin plugin;
     private final BackendSettings settings;
@@ -87,7 +87,7 @@ public final class NetworkBackendRegistry implements AutoCloseable {
         byte[] secret = settings.loadSecret();
         try {
             velocityClient = new AuthenticatedControlClient(settings.velocityAddress(), settings.identity(),
-                    settings.velocityIdentity(), secret, 8000, 0, new SecureControlFrame.ReplayGuard());
+                    settings.velocityIdentity(), secret, 20_000, 0, new SecureControlFrame.ReplayGuard());
             controlHandler = new AllocatorControlHandler(settings.identity(), allocator,
                     this::verifyArrival, this::ensureProvisioned, this::commitAdmission);
             controlServer = new AuthenticatedControlServer(settings.bindAddress(), settings.identity(), secret,
@@ -136,11 +136,19 @@ public final class NetworkBackendRegistry implements AutoCloseable {
 
     private boolean ensureProvisioned(int matchId, long generation) {
         if (!accepting.get() && controlServer != null) return false;
+        long started = System.nanoTime();
+        plugin.getLogger().info("[network-op] match-provision id=" + matchId + " generation=" + generation
+                + " stage=QUEUED_ON_MAIN");
         try {
-            return callMain(() -> provisionOnMain(matchId, generation));
+            boolean ready = callMain(() -> provisionOnMain(matchId, generation));
+            plugin.getLogger().info("[network-op] match-provision id=" + matchId + " generation=" + generation
+                    + " stage=FINISHED result=" + ready + " elapsedMs="
+                    + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+            return ready;
         } catch (Exception failure) {
             plugin.getLogger().log(Level.SEVERE, "Could not provision match " + matchId
-                    + "; reservation will be rejected and evidence retained", failure);
+                    + "; reservation will be rejected and evidence retained after "
+                    + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) + "ms", failure);
             return false;
         }
     }
@@ -151,12 +159,20 @@ public final class NetworkBackendRegistry implements AutoCloseable {
         ManagedMatchWorlds.OwnedWorld world = null;
         MatchRuntime runtime = null;
         try {
+            plugin.getLogger().info("[network-op] match-provision id=" + matchId + " stage=WORLD_CREATE_START");
+            long phaseStarted = System.nanoTime();
             world = worlds.create(matchId, generation);
+            plugin.getLogger().info("[network-op] match-provision id=" + matchId + " stage=WORLD_CREATED elapsedMs="
+                    + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStarted));
+            phaseStarted = System.nanoTime();
             var scopedConfig = MatchConfigFactory.forWorld(plugin.getConfig(), world.name());
             runtime = new MatchRuntime(plugin, "match-" + matchId, generation, scopedConfig,
                     plugin.getDataFolder(), true, true);
+            plugin.getLogger().info("[network-op] match-provision id=" + matchId + " stage=RUNTIME_CREATED elapsedMs="
+                    + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - phaseStarted));
             runtime.registerListeners();
             world = worlds.markReady(world);
+            plugin.getLogger().info("[network-op] match-provision id=" + matchId + " stage=READY");
             Entry entry = new Entry(world, runtime);
             entry.tickTask = plugin.getServer().getScheduler().runTaskTimer(plugin, runtime::tick, 10L, 10L);
             entries.put(matchId, entry);

@@ -306,7 +306,7 @@ def setup_velocity(root: Path, velocity_jar: Path, velocity_plugin: Path, port: 
                        ("control-peers", "hub-paper,mace-backend"), ("backend-host", "127.0.0.1"),
                        ("backend-port", str(control_backend_port)),  ("backend-identity", "mace-backend"),
                        ("backend-server", "mace-backend"), ("frontend-servers", "hub"),
-                       ("lobby-server", "hub"), ("secret-env", "MACE_NETWORK_SECRET"), ("timeout-ms", "10000")):
+                       ("lobby-server", "hub"), ("secret-env", "MACE_NETWORK_SECRET"), ("timeout-ms", "20000")):
         settings = set_property(settings, key, value)
     plugin_data = root / "plugins" / "maceroulette-velocity"
     plugin_data.mkdir()
@@ -381,7 +381,7 @@ def main() -> int:
             hub_text = set_yaml(hub_text, r"^  role: .+$", "  role: frontend", "Hub frontend role")
             hub_text = set_yaml_section(hub_text, "frontend", "velocity-port",
                                         str(ports["control_velocity"]), "frontend Velocity port")
-            hub_text = set_yaml_section(hub_text, "frontend", "timeout-ms", "10000",
+            hub_text = set_yaml_section(hub_text, "frontend", "timeout-ms", "20000",
                                         "frontend control timeout")
             backend_text = backend_config.read_text(encoding="utf-8")
             backend_text = set_yaml(backend_text, r"^  role: .+$", "  role: backend", "backend role")
@@ -487,8 +487,23 @@ def main() -> int:
                                 15, "Paper received player-to-NPC entity interaction")
             hub_server.wait_for(rf"MRTEST_CITIZENS_RIGHT_CLICK npcId={npc_id} .*clicker=",
                                 30, "server-observed Citizens NPC right-click event")
-            hub_server.wait_for(r"stage=NPC_ENTRY player=[0-9a-f-]{36} peer=velocity-main",
-                                20, "frontend emitted one correlated admission request")
+            frontend_request_line = hub_server.wait_for(
+                r"\[network-op\] request=[0-9a-f-]{36} stage=NPC_ENTRY player=[0-9a-f-]{36} peer=velocity-main",
+                20, "frontend emitted one correlated admission request")
+            request_match = re.search(r"request=([0-9a-f-]{36})", frontend_request_line)
+            if not request_match:
+                raise AcceptanceError("frontend NPC entry log lacked a correlated request UUID")
+            first_request_id = request_match.group(1)
+            provision_ready_line = backend_server.wait_for(
+                r"match-provision id=1 stage=READY", 30,
+                "backend completed and durably marked the first isolated match before reservation")
+            reservation_line = backend_server.wait_for(
+                rf"request={first_request_id} type=RESERVE_REQUEST player={re.escape(first_player_uuid)} "
+                r"peer=velocity-main result=(?:RESERVED_NEW|RESERVED_EXISTING|PLAYER_ALREADY_RESERVED)",
+                20, "backend durably reserved the correlated frontend admission")
+            evidence["stages"]["provision_before_durable_reservation"] = {
+                "passed": True, "request_id": first_request_id, "match_id": 1,
+                "provision_log": provision_ready_line, "reservation_log": reservation_line}
             wait_file_pattern(client_one_log, r'"event":"BOT_ACCEPTED"', 240, "NPC click, admission, lobby return and re-entry")
             evidence["stages"]["citizens_click_transfer_arrival_admission_return"] = {
                 "passed": True, "round_trip_client": "MRTest01", "evidence_file": client_one_log.name}
@@ -682,7 +697,7 @@ def main() -> int:
             print("ACCEPTANCE CLIENT DIAGNOSTICS:\n" + "\n".join(client_flow[-24:])[-2200:], file=sys.stderr)
         server_flow = []
         for process in locals().get("servers", []):
-            flow_pattern = re.compile(r"\[network-op\]|MRTEST_CITIZENS_RIGHT_CLICK|MRTEST_PLAYER_INTERACT|"
+            flow_pattern = re.compile(r"\[network-op\]|match-provision|MRTEST_CITIZENS_RIGHT_CLICK|MRTEST_PLAYER_INTERACT|"
                                       r"MRTEST_USE_ENTITY|MRTEST_CLIENT_LOADED|Citizens interaction rejected|"
                                       r"ADMISSION|RESERVATION|TRANSFER|ARRIVAL", re.I)
             server_flow.extend(f"[{process.name}] {line}" for line in process.history if flow_pattern.search(line))

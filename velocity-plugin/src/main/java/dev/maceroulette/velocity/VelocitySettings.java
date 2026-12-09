@@ -32,7 +32,7 @@ record VelocitySettings(String identity, InetSocketAddress bind, List<String> co
             defaults.setProperty("frontend-servers", "hub,minigames");
             defaults.setProperty("lobby-server", "hub");
             defaults.setProperty("secret-env", "MACE_NETWORK_SECRET");
-            defaults.setProperty("timeout-ms", "10000");
+            defaults.setProperty("timeout-ms", "20000");
             try (var out = Files.newOutputStream(file)) { defaults.store(out, "Mace Roulette Velocity role configuration"); }
         }
         Properties p = new Properties();
@@ -50,7 +50,7 @@ record VelocitySettings(String identity, InetSocketAddress bind, List<String> co
             if (peers.isEmpty() || frontends.isEmpty() || !env.matches("[A-Z][A-Z0-9_]{2,63}")) {
                 throw new IllegalArgumentException("control-peers, frontend-servers and secret-env are required");
             }
-            int timeout = integer(p, "timeout-ms", 100, 10_000);
+            int timeout = integer(p, "timeout-ms", 100, 20_000);
             return new VelocitySettings(identity, bind, peers, backend, backendIdentity, backendServer,
                     frontends, lobbyServer, env, timeout);
         } catch (RuntimeException | UnknownHostException invalid) {

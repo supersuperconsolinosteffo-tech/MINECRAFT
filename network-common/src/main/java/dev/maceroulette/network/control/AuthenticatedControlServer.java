@@ -28,7 +28,7 @@ import java.util.function.BiFunction;
  * and restore them before enabling admission after restart.
  */
 public final class AuthenticatedControlServer implements AutoCloseable {
-    private static final int SOCKET_TIMEOUT_MILLIS = 10_000;
+    private static final int SOCKET_TIMEOUT_MILLIS = 20_000;
     private static final int MAX_REQUESTS_PER_SECOND = 32;
 
     private final InetSocketAddress bindAddress;
