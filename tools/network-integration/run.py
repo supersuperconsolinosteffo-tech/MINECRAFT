@@ -423,6 +423,8 @@ def main() -> int:
                 "passed": True, "npc_id": int(npc_id), "npc_uuid": npc_uuid, "status": status_line}
             wait_file_pattern(client_one_log, r'"event":"NPC_CLICKED"', 30,
                               "Mineflayer sent a real NPC interaction packet")
+            hub_server.wait_for(r"MRTEST_PLAYER_INTERACT_ENTITY player=[0-9a-f-]{36} entityId=\d+ entityType=",
+                                15, "Paper received player-to-NPC entity interaction")
             hub_server.wait_for(rf"MRTEST_CITIZENS_RIGHT_CLICK npcId={npc_id} .*clicker=",
                                 30, "server-observed Citizens NPC right-click event")
             hub_server.wait_for(r"stage=NPC_ENTRY player=[0-9a-f-]{36} peer=velocity-main",
@@ -572,9 +574,6 @@ def main() -> int:
                 client_diagnostics[log_path.name] = lines[-30:]
         if client_diagnostics:
             diagnostic["client_diagnostics"] = client_diagnostics
-            excerpts = "\n".join(f"[{name}] {line}" for name, lines in client_diagnostics.items()
-                                 for line in lines[-15:])
-            print("ACCEPTANCE CLIENT DIAGNOSTICS:\n" + excerpts[-2500:], file=sys.stderr)
         key_events = re.compile(r"MRTEST_|network-op|Citizens frontend ready|Citizens interaction rejected|ADMISSION|reservation|transfer", re.I)
         fallback_errors = re.compile(r"ERROR|WARN|exception|Exception", re.I)
         process_diagnostics = {}
@@ -590,7 +589,11 @@ def main() -> int:
         if process_diagnostics:
             excerpts = "\n".join(f"[{name}] {line}" for name, info in process_diagnostics.items()
                                  for line in info["relevant"][-12:])
-            print("ACCEPTANCE SERVER DIAGNOSTICS:\n" + excerpts[-2800:], file=sys.stderr)
+            print("ACCEPTANCE SERVER DIAGNOSTICS:\n" + excerpts[-2200:], file=sys.stderr)
+        if client_diagnostics:
+            excerpts = "\n".join(f"[{name}] {line}" for name, lines in client_diagnostics.items()
+                                 for line in lines[-15:])
+            print("ACCEPTANCE CLIENT DIAGNOSTICS:\n" + excerpts[-2200:], file=sys.stderr)
         artifact_dir = getattr(args, "artifact_dir", None)
         if artifact_dir:
             try:

@@ -24,6 +24,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.plugin.EventExecutor;
 import org.bukkit.plugin.Plugin;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -75,6 +76,14 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
     @EventHandler public void onQuit(PlayerQuitEvent event) {
         getLogger().info("MRTEST_PLAYER_QUIT role=" + getConfig().getString("role", "unknown")
                 + " uuid=" + event.getPlayer().getUniqueId());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onEntityInteract(PlayerInteractEntityEvent event) {
+        getLogger().info("MRTEST_PLAYER_INTERACT_ENTITY player=" + event.getPlayer().getUniqueId()
+                + " entityId=" + event.getRightClicked().getEntityId()
+                + " entityType=" + event.getRightClicked().getType()
+                + " cancelled=" + event.isCancelled());
     }
 
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
