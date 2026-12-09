@@ -70,8 +70,72 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void onJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
         getLogger().info("MRTEST_PLAYER_JOIN role=" + getConfig().getString("role", "unknown")
-                + " uuid=" + event.getPlayer().getUniqueId() + " world=" + event.getPlayer().getWorld().getName());
+                + " uuid=" + player.getUniqueId() + " world=" + player.getWorld().getName());
+        installPacketTap(player);
+    }
+
+    private void installPacketTap(Player player) {
+        try {
+            Object serverPlayer = player.getClass().getMethod("getHandle").invoke(player);
+            Object packetListener = field(serverPlayer, "connection");
+            Object networkConnection = field(packetListener, "connection");
+            Object channel = field(networkConnection, "channel");
+            Object pipeline = channel.getClass().getMethod("pipeline").invoke(channel);
+            Class<?> pipelineType = Class.forName("io.netty.channel.ChannelPipeline", true,
+                    getClass().getClassLoader());
+            String handlerName = "mrtest_use_entity_" + player.getUniqueId().toString().replace("-", "");
+            if (pipelineType.getMethod("get", String.class).invoke(pipeline, handlerName) != null) return;
+            TestPacketReceiveHandler handler = new TestPacketReceiveHandler(packet -> inspectInbound(player, packet));
+            Class<?> handlerType = Class.forName("io.netty.channel.ChannelHandler", true,
+                    getClass().getClassLoader());
+            pipelineType.getMethod("addBefore", String.class, String.class, handlerType)
+                    .invoke(pipeline, "packet_handler", handlerName, handler);
+            getLogger().info("MRTEST_PACKET_TAP_READY player=" + player.getUniqueId()
+                    + " pipelineAnchor=packet_handler position=before");
+        } catch (Throwable failure) {
+            getLogger().log(Level.WARNING, "MRTEST_PACKET_TAP_UNAVAILABLE player=" + player.getUniqueId()
+                    + " reason=" + failure.getClass().getSimpleName() + ": " + failure.getMessage(), failure);
+        }
+    }
+
+    private void inspectInbound(Player player, Object packet) {
+        if (!packet.getClass().getSimpleName().equals("ServerboundInteractPacket")) return;
+        try {
+            Object entityId = packet.getClass().getMethod("getEntityId").invoke(packet);
+            Object attack = packet.getClass().getMethod("isAttack").invoke(packet);
+            Object secondary = packet.getClass().getMethod("isUsingSecondaryAction").invoke(packet);
+            Object action = optionalField(packet, "action");
+            Object hand = action == null ? null : optionalField(action, "hand");
+            getLogger().info("MRTEST_USE_ENTITY_RECEIVED player=" + player.getUniqueId()
+                    + " entityId=" + entityId + " attack=" + attack
+                    + " actionType=" + (action == null ? "unavailable" : action.getClass().getSimpleName())
+                    + " hand=" + (hand == null ? "unavailable" : hand)
+                    + " sneaking=" + secondary);
+        } catch (Throwable failure) {
+            getLogger().log(Level.WARNING, "MRTEST_USE_ENTITY_DECODE_DIAGNOSTIC_FAILED player="
+                    + player.getUniqueId() + " reason=" + failure.getClass().getSimpleName(), failure);
+        }
+    }
+
+    private static Object optionalField(Object target, String name) {
+        try { return field(target, name); }
+        catch (ReflectiveOperationException missing) { return null; }
+    }
+
+    private static Object field(Object target, String name) throws ReflectiveOperationException {
+        Class<?> type = target.getClass();
+        while (type != null) {
+            try {
+                Field declared = type.getDeclaredField(name);
+                declared.setAccessible(true);
+                return declared.get(target);
+            } catch (NoSuchFieldException missing) {
+                type = type.getSuperclass();
+            }
+        }
+        throw new NoSuchFieldException(name + " on " + target.getClass().getName());
     }
 
     @EventHandler public void onQuit(PlayerQuitEvent event) {

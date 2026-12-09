@@ -52,7 +52,9 @@ function runBot(index) {
     if (name === 'use_entity') {
       emit('USE_ENTITY_PACKET_WRITE', {
         username, target: data.target, action: data.mouse, hand: data.hand ?? null,
-        sneaking: data.sneaking, x: data.x ?? null, y: data.y ?? null, z: data.z ?? null
+        sneaking: data.sneaking, x: data.x ?? null, y: data.y ?? null, z: data.z ?? null,
+        playerPosition: bot.entity ? bot.entity.position : null,
+        targetPosition: bot.entities[data.target]?.position ?? null
       });
     }
     return originalWrite(name, data);

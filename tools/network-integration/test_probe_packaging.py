@@ -22,7 +22,10 @@ class ProbePackagingTests(unittest.TestCase):
             package = classes / "dev/maceroulette/networktest"
             package.mkdir(parents=True)
             (package / "TestProbePlugin.class").write_bytes(b"main class fixture")
+            (package / "TestPacketReceiveHandler.class").write_bytes(b"packet tap fixture")
             (package / "TestProbePlugin$1.class").write_bytes(b"generated inner class fixture")
+            (classes / "io/netty/channel").mkdir(parents=True)
+            (classes / "io/netty/channel/ChannelInboundHandlerAdapter.class").write_bytes(b"compile-only stub")
             jar = root / "probe.jar"
 
             RUN.package_probe_jar(classes, jar)
@@ -31,6 +34,7 @@ class ProbePackagingTests(unittest.TestCase):
                 contents = set(archive.namelist())
             self.assertEqual(contents, {
                 "dev/maceroulette/networktest/TestProbePlugin.class",
+                "dev/maceroulette/networktest/TestPacketReceiveHandler.class",
                 "dev/maceroulette/networktest/TestProbePlugin$1.class",
                 "plugin.yml",
                 "config.yml",

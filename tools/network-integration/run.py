@@ -200,10 +200,16 @@ def prepare_paper(root: Path, role: str, port: int, paper_jar: Path, plugin_jar:
 def package_probe_jar(classes: Path, probe: Path) -> None:
     """Package every javac output plus plugin resources; never silently omit generated classes."""
     class_files = sorted(classes.rglob("*.class"))
-    main_class = "dev/maceroulette/networktest/TestProbePlugin.class"
-    relative_classes = {path.relative_to(classes).as_posix(): path for path in class_files}
-    if main_class not in relative_classes:
-        raise AcceptanceError(f"probe compilation did not produce required class {main_class}")
+    required_classes = {
+        "dev/maceroulette/networktest/TestProbePlugin.class",
+        "dev/maceroulette/networktest/TestPacketReceiveHandler.class",
+    }
+    compiled_classes = {path.relative_to(classes).as_posix(): path for path in class_files}
+    relative_classes = {name: path for name, path in compiled_classes.items()
+                        if not name.startswith("io/netty/channel/")}
+    missing_classes = sorted(required_classes - set(relative_classes))
+    if missing_classes:
+        raise AcceptanceError(f"probe compilation did not produce required classes: {missing_classes}")
     resources = {"plugin.yml": INTEGRATION / "plugin.yml",
                  "config.yml": INTEGRATION / "config.yml"}
     missing_resources = [name for name, path in resources.items() if not path.is_file()]
@@ -220,16 +226,19 @@ def package_probe_jar(classes: Path, probe: Path) -> None:
     missing = sorted(required - packaged)
     if missing:
         raise AcceptanceError(f"probe jar is missing compiled classes or resources: {missing}")
+    if any(name.startswith("io/netty/channel/") for name in packaged):
+        raise AcceptanceError("compile-only Netty signature stubs must never be packaged")
 
 def build_probe(work: Path, java21: str) -> Path:
     classes = work / "probe-classes"
     classes.mkdir()
     classpath = str(ROOT / "libs" / "*")
-    source = INTEGRATION / "TestProbePlugin.java"
+    sources = [INTEGRATION / "TestProbePlugin.java", INTEGRATION / "TestPacketReceiveHandler.java"]
+    sourcepath = os.pathsep.join((str(INTEGRATION), str(INTEGRATION / "compile-stubs")))
     javac = Path(java21).with_name("javac")
     if not javac.is_file(): raise AcceptanceError(f"matching javac is missing beside Java 21: {javac}")
-    result = subprocess.run([str(javac), "-encoding", "UTF-8", "-cp", classpath,
-                             "-d", str(classes), str(source)],
+    result = subprocess.run([str(javac), "-encoding", "UTF-8", "-sourcepath", sourcepath,
+                             "-cp", classpath, "-d", str(classes), *(str(source) for source in sources)],
                             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
     if result.returncode: raise AcceptanceError("probe compilation failed:\n" + result.stdout[-6000:])
     probe = work / "MaceRouletteNetworkTestProbe.jar"

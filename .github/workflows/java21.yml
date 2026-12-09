@@ -158,8 +158,11 @@ jobs:
       - name: Compile test-only live Paper probe
         run: |
           mkdir -p "$RUNNER_TEMP/mr-network-probe-classes"
-          javac -encoding UTF-8 -cp 'libs/*' -d "$RUNNER_TEMP/mr-network-probe-classes" \
-            tools/network-integration/TestProbePlugin.java
+          javac -encoding UTF-8 \
+            -sourcepath "tools/network-integration:tools/network-integration/compile-stubs" \
+            -cp 'libs/*' -d "$RUNNER_TEMP/mr-network-probe-classes" \
+            tools/network-integration/TestProbePlugin.java \
+            tools/network-integration/TestPacketReceiveHandler.java
 
       - name: Validate isolated Minecraft integration harness
         run: |
