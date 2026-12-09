@@ -114,7 +114,7 @@ def citizens(output: Path) -> dict:
         raise AcquisitionError(f"official Citizens Jenkins page {page_url} does not show pinned artifact {expected_name}")
     if CITIZENS_SOURCE_COMMIT not in page:
         raise AcquisitionError("Citizens pinned Jenkins build page does not report the reviewed upstream source commit")
-    candidates = [href for href in parsed.links if expected_name in href and "artifact/" in href]
+    candidates = [href for href in parsed.links if href.endswith(expected_name) and "artifact/" in href]
     if len(candidates) != 1:
         raise AcquisitionError(f"Citizens Jenkins page must link exactly one {expected_name}; found {candidates}")
     artifact_url = urllib.parse.urljoin(page_url, candidates[0])

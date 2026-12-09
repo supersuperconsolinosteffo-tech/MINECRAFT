@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.logging.Level;
 import net.kyori.adventure.text.Component;
@@ -97,7 +98,8 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
             row.put("lifecycle", invoke(view, "lifecycle"));
             row.put("capacity", invoke(view, "capacityUsed"));
             row.put("eligible", invoke(view, "eligiblePlayers"));
-            row.put("gameState", invoke(game, "state").toString());
+            String gameState = invoke(game, "state").toString();
+            row.put("gameState", gameState);
             List<String> members = new ArrayList<>();
             for (var player : Bukkit.getOnlinePlayers()) {
                 if ((Boolean) game.getClass().getMethod("ownsPlayer", UUID.class).invoke(game, player.getUniqueId())) {
@@ -105,6 +107,25 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
                 }
             }
             row.put("members", members);
+            Object session = game.getClass().getMethod("session").invoke(game);
+            String assassin = "";
+            boolean weaponDelivered = false;
+            if (session != null) {
+                @SuppressWarnings("unchecked") Optional<UUID> chosen = (Optional<UUID>)
+                        session.getClass().getMethod("assassin").invoke(session);
+                assassin = chosen.map(UUID::toString).orElse("");
+                if (chosen.isPresent()) {
+                    var player = Bukkit.getPlayer(chosen.get());
+                    weaponDelivered = player != null && player.isOnline()
+                            && player.getInventory().getItem(0) != null
+                            && player.getInventory().getItem(0).getType() == Material.MACE
+                            && player.getInventory().getItem(1) != null
+                            && player.getInventory().getItem(1).getType() == Material.WIND_CHARGE;
+                }
+                row.put("livingPlayers", session.getClass().getMethod("livingCount").invoke(session));
+            }
+            row.put("assassin", assassin);
+            row.put("weaponDelivered", weaponDelivered);
             matches.add(row);
         }
         getLogger().info("MRTEST_REPORT correlation=" + args[1] + " data=" + json(Map.of(

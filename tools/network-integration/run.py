@@ -325,6 +325,10 @@ def main() -> int:
             backend_text = set_yaml(backend_text, r"(?m)^    port: [0-9]+$", f"    port: {ports['control_backend']}", "backend control port")
             backend_text = set_yaml(backend_text, r"(?m)^    peers: \[\]$", "    peers:\n      - velocity-main", "backend peer")
             backend_text = set_yaml(backend_text, r"(?m)^    velocity-port: [0-9]+$", f"    velocity-port: {ports['control_velocity']}", "backend Velocity port")
+            backend_text = set_yaml(backend_text, r"(?m)^  start-countdown-seconds: [0-9]+$",
+                                    "  start-countdown-seconds: 2", "short integration countdown")
+            backend_text = set_yaml(backend_text, r"(?m)^  attack-seconds: [0-9.]+$",
+                                    "  attack-seconds: 180.0", "extended integration gameplay window")
             hub.parent.mkdir(parents=True, exist_ok=True); backend.parent.mkdir(parents=True, exist_ok=True)
             hcfg = temp / "config-frontend.yml"; hcfg.write_text(hub_text, encoding="utf-8")
             bcfg = temp / "config-backend.yml"; bcfg.write_text(backend_text, encoding="utf-8")
@@ -388,21 +392,32 @@ def main() -> int:
                 "passed": True, "round_trip_client": "MRTest01", "evidence_file": client_one_log.name}
             client_rest, client_rest_log = start_clients(2, 11, False)
             wait_file_pattern(client_rest_log, r'"event":"ALL_BOTS_ACCEPTED"', 300, "eleven real Mineflayer NPC transfers")
-            time.sleep(8)
-            correlation = str(uuid.uuid4())
-            backend.send(f"mrtest report {correlation}")
-            report_line = backend.wait_for(rf"MRTEST_REPORT correlation={correlation} data=", 30, "runtime match report")
-            report_data = json.loads(report_line.split(" data=", 1)[1])
-            matches = report_data.get("matches", [])
-            if len(matches) != 2: raise AcceptanceError(f"expected two active logical matches on one backend, got {len(matches)}")
+            report_deadline = time.monotonic() + 150
+            report_data = {}
+            report_line = ""
+            matches = []
+            while time.monotonic() < report_deadline:
+                correlation = str(uuid.uuid4())
+                backend.send(f"mrtest report {correlation}")
+                report_line = backend.wait_for(rf"MRTEST_REPORT correlation={correlation} data=", 30,
+                                               "runtime match and gameplay report")
+                report_data = json.loads(report_line.split(" data=", 1)[1])
+                matches = report_data.get("matches", [])
+                counts = sorted(len(match.get("members", [])) for match in matches)
+                worlds = [match.get("world") for match in matches]
+                if (len(matches) == 2 and counts == [4, 8] and len(set(worlds)) == 2
+                        and all(match.get("lifecycle") == "RUNNING" for match in matches)
+                        and all(match.get("gameState") == "ATTACK" and match.get("weaponDelivered") is True
+                                and match.get("assassin") in match.get("members", []) for match in matches)):
+                    break
+                time.sleep(1)
             counts = sorted(len(match.get("members", [])) for match in matches)
-            worlds = [match["world"] for match in matches]
-            active_states = {"ROUND_INTRO", "ASSASSIN_ANNOUNCE", "MACE_TRAVEL", "ATTACK",
-                             "ROUND_RESOLVING", "SHRINKING", "ENDING"}
-            if counts != [4, 8] or len(set(worlds)) != 2 or any(
-                    match.get("gameState") not in active_states or match.get("lifecycle") != "RUNNING"
-                    for match in matches):
-                raise AcceptanceError(f"expected two running matches with 4+8 players in separate worlds; got {matches}")
+            worlds = [match.get("world") for match in matches]
+            if (len(matches) != 2 or counts != [4, 8] or len(set(worlds)) != 2
+                    or any(match.get("gameState") != "ATTACK" or match.get("lifecycle") != "RUNNING"
+                           or match.get("weaponDelivered") is not True
+                           or match.get("assassin") not in match.get("members", []) for match in matches)):
+                raise AcceptanceError(f"expected two concurrent running matches in ATTACK with delivered weapons and 4+8 real players; got {matches}")
             ids = sorted(match["id"] for match in matches)
             backend.send(f"mrtest isolation {ids[0]} {ids[1]}")
             isolation_line = backend.wait_for(r"MRTEST_ISOLATION .*distinctWorlds=true blockIsolated=true", 30,
@@ -411,6 +426,8 @@ def main() -> int:
                 "passed": True, "match_ids": ids, "member_counts": counts, "worlds": worlds,
                 "lifecycles": [match.get("lifecycle") for match in matches],
                 "game_states": [match.get("gameState") for match in matches],
+                "assassins": [match.get("assassin") for match in matches],
+                "weapon_delivery_verified": [match.get("weaponDelivered") for match in matches],
                 "backend_process": "single process", "isolation_log": isolation_line}
 
             frontend_entries = re.findall(
