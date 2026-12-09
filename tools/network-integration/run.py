@@ -372,13 +372,14 @@ def main() -> int:
                 evidence["stages"][f"{label}_startup"] = {"passed": True, "log": logfile,
                     "probe_enabled": label != "velocity"}
 
-            hub.send("mrtest npc MRNetEntry")
-            npc_line = hub.wait_for(r"MRTEST_NPC_CREATED id=\d+ .*spawned=true", 30, "real Citizens NPC spawn")
+            hub_server, backend_server = servers[0], servers[1]
+            hub_server.send("mrtest npc MRNetEntry")
+            npc_line = hub_server.wait_for(r"MRTEST_NPC_CREATED id=\d+ .*spawned=true", 30, "real Citizens NPC spawn")
             npc = re.search(r"MRTEST_NPC_CREATED id=(\d+) uuid=([0-9a-f-]+)", npc_line)
             if not npc: raise AcceptanceError("NPC probe did not emit its numeric ID and UUID")
             npc_id, npc_uuid = npc.group(1), npc.group(2)
-            hub.send(f"mrnetwork npc bind {npc_id}")
-            hub.wait_for(rf"Bound Citizens NPC ID {npc_id} with verified UUID", 20, "persisted Citizens ID/UUID binding")
+            hub_server.send(f"mrnetwork npc bind {npc_id}")
+            hub_server.wait_for(rf"Bound Citizens NPC ID {npc_id} with verified UUID", 20, "persisted Citizens ID/UUID binding")
             evidence["stages"]["citizens_npc_bound"] = {"passed": True, "npc_id": int(npc_id), "npc_uuid": npc_uuid}
 
             node = shutil.which("node")
@@ -403,8 +404,8 @@ def main() -> int:
             matches = []
             while time.monotonic() < report_deadline:
                 correlation = str(uuid.uuid4())
-                backend.send(f"mrtest report {correlation}")
-                report_line = backend.wait_for(rf"MRTEST_REPORT correlation={correlation} data=", 30,
+                backend_server.send(f"mrtest report {correlation}")
+                report_line = backend_server.wait_for(rf"MRTEST_REPORT correlation={correlation} data=", 30,
                                                "runtime match and gameplay report")
                 report_data = json.loads(report_line.split(" data=", 1)[1])
                 matches = report_data.get("matches", [])
@@ -424,8 +425,8 @@ def main() -> int:
                            or match.get("assassin") not in match.get("members", []) for match in matches)):
                 raise AcceptanceError(f"expected two concurrent running matches in ATTACK with delivered weapons and 4+8 real players; got {matches}")
             ids = sorted(match["id"] for match in matches)
-            backend.send(f"mrtest isolation {ids[0]} {ids[1]}")
-            isolation_line = backend.wait_for(r"MRTEST_ISOLATION .*distinctWorlds=true blockIsolated=true", 30,
+            backend_server.send(f"mrtest isolation {ids[0]} {ids[1]}")
+            isolation_line = backend_server.wait_for(r"MRTEST_ISOLATION .*distinctWorlds=true blockIsolated=true", 30,
                                               "same-process match world isolation")
             evidence["stages"]["two_concurrent_matches_and_world_isolation"] = {
                 "passed": True, "match_ids": ids, "member_counts": counts, "worlds": worlds,
@@ -437,7 +438,7 @@ def main() -> int:
 
             frontend_entries = re.findall(
                 r"\[network-op\] request=([0-9a-f-]{36}) stage=NPC_ENTRY player=([0-9a-f-]{36})",
-                "\n".join(hub.history))
+                "\n".join(hub_server.history))
             velocity_text = "\n".join(servers[2].history)
             backend_text_log = "\n".join(servers[1].history)
             completed = []
