@@ -43,7 +43,7 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
                     citizens.getClass().getClassLoader());
             if (!Event.class.isAssignableFrom(raw)) throw new IllegalStateException("Citizens click event is not a Bukkit Event");
             @SuppressWarnings("unchecked") Class<? extends Event> eventType = (Class<? extends Event>) raw;
-            Listener listener = new Listener() { };
+            Listener listener = this;
             EventExecutor executor = (registered, event) -> {
                 try {
                     Object npc = event.getClass().getMethod("getNPC").invoke(event);
