@@ -531,11 +531,13 @@ def main() -> int:
         return 0
     except Exception as failure:
         diagnostic = {"passed": False, "error_type": failure.__class__.__name__, "error": str(failure)}
-        relevant = re.compile(r"MRTEST_|network-op|Citizens frontend ready|Citizens interaction rejected|ADMISSION|reservation|transfer|ERROR|WARN|exception|Exception", re.I)
+        key_events = re.compile(r"MRTEST_|network-op|Citizens frontend ready|Citizens interaction rejected|ADMISSION|reservation|transfer", re.I)
+        fallback_errors = re.compile(r"ERROR|WARN|exception|Exception", re.I)
         process_diagnostics = {}
         secret_value = locals().get("secret")
         for process in locals().get("servers", []):
-            matching = [line for line in process.history if relevant.search(line)]
+            matching = [line for line in process.history if key_events.search(line)]
+            if not matching: matching = [line for line in process.history if fallback_errors.search(line)]
             lines = matching[-40:] if matching else process.history[-20:]
             if secret_value:
                 lines = [line.replace(secret_value, "[REDACTED]") for line in lines]
