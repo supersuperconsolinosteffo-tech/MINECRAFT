@@ -417,7 +417,16 @@ def main() -> int:
                 client_processes.append(proc)
                 return proc, logfile
             client_one, client_one_log = start_clients(1, 1, True)
-            wait_file_pattern(client_one_log, r'"event":"BOT_SPAWNED"', 30, "real test player spawn")
+            first_spawn = json.loads(wait_file_pattern(client_one_log, r'"event":"BOT_SPAWNED"',
+                                                       30, "real test player spawn"))
+            first_player_uuid = first_spawn.get("uuid")
+            if not first_player_uuid:
+                raise AcceptanceError("Mineflayer spawn event did not expose the player's authenticated test UUID")
+            loaded_line = hub_server.wait_for(
+                rf"MRTEST_CLIENT_LOADED player={re.escape(first_player_uuid)} timeout=false",
+                15, "Paper observed the protocol player-loaded acknowledgement without timeout")
+            evidence["stages"]["client_loaded_protocol_handshake"] = {
+                "passed": True, "player": first_player_uuid, "timeout": False, "log": loaded_line}
             tap_line = hub_server.wait_for(r"MRTEST_PACKET_TAP_READY player=[0-9a-f-]{36} .*position=before",
                                            30, "server-side decoded packet tap before Paper dispatch")
             evidence["stages"]["server_use_entity_packet_tap"] = {
@@ -521,6 +530,8 @@ def main() -> int:
                 client_events.extend(json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip())
             click_count = sum(event.get("event") == "NPC_CLICKED" for event in client_events)
             duplicate_clicks = sum(event.get("event") == "NPC_DUPLICATE_CLICK_SENT" for event in client_events)
+            player_loaded_packets = [event for event in client_events
+                                     if event.get("event") == "CLIENT_PLAYER_LOADED_SENT"]
             use_entity_packets = [event for event in client_events
                                   if event.get("event") == "USE_ENTITY_PACKET_WRITE"]
             invalid_packets = [event for event in use_entity_packets
@@ -536,10 +547,15 @@ def main() -> int:
                     or operations_by_player != Counter(expected_operations)):
                 raise AcceptanceError(f"duplicate-click dedupe failed: clicks={click_count}, duplicatePackets={duplicate_clicks}, "
                                       f"expectedOperations={expected_operations}, observed={operations_by_player}")
+            if len(player_loaded_packets) < 12:
+                raise AcceptanceError(f"expected player-loaded protocol acknowledgements for all 12 clients, got {len(player_loaded_packets)}")
             if len(use_entity_packets) != click_count + duplicate_clicks or invalid_packets:
                 raise AcceptanceError("Mineflayer emitted malformed or unexpected use_entity payloads: "
                                       f"writes={len(use_entity_packets)}, clicks={click_count}, "
                                       f"duplicates={duplicate_clicks}, invalid={invalid_packets[:4]}")
+            evidence["stages"]["client_loaded_handshakes"] = {
+                "passed": True, "acknowledgements": len(player_loaded_packets),
+                "players_spawned": len(bot_uuids)}
             evidence["stages"]["mineflayer_use_entity_protocol"] = {
                 "passed": True, "writes": len(use_entity_packets), "target_entity_id": int(npc_id),
                 "action": "interact", "hand": "main", "sneaking": False,

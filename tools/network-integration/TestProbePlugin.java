@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.logging.Level;
 import com.destroystokyo.paper.event.player.PlayerUseUnknownEntityEvent;
+import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -179,6 +180,12 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
     @EventHandler public void onQuit(PlayerQuitEvent event) {
         getLogger().info("MRTEST_PLAYER_QUIT role=" + getConfig().getString("role", "unknown")
                 + " uuid=" + event.getPlayer().getUniqueId());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onClientLoaded(PlayerClientLoadedWorldEvent event) {
+        getLogger().info("MRTEST_CLIENT_LOADED player=" + event.getPlayer().getUniqueId()
+                + " timeout=" + event.isTimeout());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

@@ -98,6 +98,12 @@ function runBot(index) {
     }
   }, 250);
 
+  bot.on('spawn', () => {
+    // Paper 1.21.4 gates normal interaction packet dispatch until this vanilla client-load
+    // acknowledgement arrives. Mineflayer 4.31.0 does not emit it itself.
+    bot._client.write('player_loaded', {});
+    emit('CLIENT_PLAYER_LOADED_SENT', { username, respawn: stage !== 'connecting' });
+  });
   bot.once('spawn', () => {
     stage = 'spawned';
     emit('BOT_SPAWNED', { username, uuid: bot.player?.uuid || bot.uuid || null });
