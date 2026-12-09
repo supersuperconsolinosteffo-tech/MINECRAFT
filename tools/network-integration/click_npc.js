@@ -44,6 +44,7 @@ function runBot(index) {
   let joinedMatches = 0;
   let hadNpcBeforeTransfer = false;
   let sawNpcDisappear = false;
+  let npcVisibleSince = 0;
   let returnRequested = false;
   let nextClick = 0;
   const deadline = Date.now() + 120_000;
@@ -54,6 +55,8 @@ function runBot(index) {
       const npc = npcEntity(bot);
       if (npc) {
         hadNpcBeforeTransfer = true;
+        if (!npcVisibleSince) { npcVisibleSince = Date.now(); return; }
+        if (Date.now() - npcVisibleSince < 1000) return;
         if (stage === 'waiting-return' && sawNpcDisappear && !returnRequested) {
           returnRequested = true;
           stage = 'settling-return';
