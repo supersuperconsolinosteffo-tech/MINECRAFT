@@ -119,8 +119,10 @@ function runBot(index) {
         stage = 'waiting-return';
         setTimeout(() => {
           if (!failed && bot.entity) {
-            bot.chat('/mrnetwork lobby');
-            emit('LOBBY_RETURN_REQUESTED', { username });
+            // Bypass the identically named Velocity admin command and invoke the backend Paper plugin's
+            // player-safe lobby flow, which detaches/restores match membership before proxy transfer.
+            bot.chat('/maceroulette:mrnetwork lobby');
+            emit('LOBBY_RETURN_REQUESTED', { username, command: '/maceroulette:mrnetwork lobby' });
           }
         }, 750);
       } else {
