@@ -248,7 +248,7 @@ jobs:
                                  or 'MRTEST_PLAYER_INTERACT_ENTITY' in line)][-10:]
               print(f'::error title={username} server path::'
                     + json.dumps(server_path, separators=(',', ':')).replace('\n', ' ')[:3000])
-              for service in ('backend', 'velocity'):
+              for service in ('hub', 'backend', 'velocity'):
                   logs = evidence.get('server_diagnostics', {}).get(service, {}).get('relevant', [])[-12:]
                   print(f'::error title={username} {service} diagnostics::'
                         + json.dumps(logs, separators=(',', ':')).replace('\n', ' ')[:2800])
