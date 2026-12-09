@@ -8,8 +8,8 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from html.parser import HTMLParser
 import re
-import shutil
 import sys
 import urllib.error
 import urllib.parse
@@ -87,21 +87,39 @@ def paper_velocity(output: Path, project: str, version: str, build: int, filenam
             "upstream_sha256_verified": True, "process_java": process_java,
             "api_metadata": {key: metadata.get(key) for key in ("channel", "time", "commit") if key in metadata}}
 
+class JenkinsPage(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links: list[str] = []
+        self.text: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() == "a":
+            href = dict(attrs).get("href")
+            if href: self.links.append(href)
+
+    def handle_data(self, data):
+        self.text.append(data)
+
 def citizens(output: Path) -> dict:
-    api_url = f"{CITIZENS_JOB}/api/json?tree=number,result,artifacts[fileName,relativePath]"
-    info = json_from(api_url)
-    if info.get("number") != CITIZENS_BUILD or info.get("result") != "SUCCESS":
-        raise AcquisitionError("Citizens pinned Jenkins build 3714 is not a successful immutable build")
-    artifacts = info.get("artifacts", [])
+    page_url = CITIZENS_JOB + "/"
+    page = request(page_url).decode("utf-8", errors="replace")
+    parsed = JenkinsPage()
+    parsed.feed(page)
+    page_text = " ".join(parsed.text)
     expected_name = f"Citizens-{CITIZENS_VERSION}-b{CITIZENS_BUILD}.jar"
-    candidates = [row for row in artifacts if row.get("fileName") == expected_name]
+    if "Success" not in page_text:
+        raise AcquisitionError(f"official Citizens Jenkins build {CITIZENS_BUILD} is not marked successful")
+    if expected_name not in page_text and not any(expected_name in href for href in parsed.links):
+        raise AcquisitionError(f"official Citizens Jenkins page {page_url} does not show pinned artifact {expected_name}")
+    if CITIZENS_SOURCE_COMMIT not in page:
+        raise AcquisitionError("Citizens pinned Jenkins build page does not report the reviewed upstream source commit")
+    candidates = [href for href in parsed.links if expected_name in href and "artifact/" in href]
     if len(candidates) != 1:
-        raise AcquisitionError(f"Citizens build 3714 does not expose exactly one {expected_name}; got {[x.get('fileName') for x in artifacts]}")
-    relative = candidates[0].get("relativePath")
-    if not isinstance(relative, str) or not relative:
-        raise AcquisitionError("Citizens Jenkins response has no artifact relativePath")
-    encoded = urllib.parse.quote(relative, safe="/")
-    artifact_url = f"{CITIZENS_JOB}/artifact/{encoded}"
+        raise AcquisitionError(f"Citizens Jenkins page must link exactly one {expected_name}; found {candidates}")
+    artifact_url = urllib.parse.urljoin(page_url, candidates[0])
+    if not artifact_url.startswith(CITIZENS_JOB + "/artifact/") and not artifact_url.startswith(CITIZENS_JOB + "/"):
+        raise AcquisitionError("Citizens artifact link escaped the pinned official Jenkins build")
     path = output / expected_name
     actual = download(artifact_url, path)
     if not zipfile.is_zipfile(path):
@@ -117,7 +135,7 @@ def citizens(output: Path) -> dict:
             "build": CITIZENS_BUILD, "source": artifact_url,
             "upstream_source_commit": CITIZENS_SOURCE_COMMIT, "sha256": actual,
             "upstream_sha256_verified": False,
-            "checksum_note": "No publisher SHA-256 was exposed by the pinned Jenkins build API; computed SHA-256 over the downloaded immutable artifact.",
+            "checksum_note": "No publisher SHA-256 was exposed by the pinned Jenkins build page; computed SHA-256 over the downloaded immutable artifact.",
             "process_java": 21, "license": "OSL-3.0; temporary CI test use only, not redistributed in the install bundle"}
 
 def main() -> int:
