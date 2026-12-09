@@ -176,7 +176,21 @@ jobs:
         run: python3 tools/test_install_network_bundle.py
 
       - name: Acquire immutable official Paper, Velocity, and Citizens runtimes
-        run: python3 tools/network-integration/acquire_runtime.py --output build/ci/runtime
+        shell: bash
+        run: |
+          mkdir -p build/ci/runtime
+          set +e
+          python3 tools/network-integration/acquire_runtime.py --output build/ci/runtime \
+            > build/ci/runtime-acquisition.log 2>&1
+          acquire_status=$?
+          set -e
+          cat build/ci/runtime-acquisition.log
+          if [[ "$acquire_status" -ne 0 ]]; then
+            diagnostic="$(tail -30 build/ci/runtime-acquisition.log | tr '\n' ' ' | cut -c1-4000)"
+            echo "::error title=Official runtime acquisition failed::$diagnostic"
+            exit "$acquire_status"
+          fi
+          cat build/ci/runtime/runtime-lock.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run real disposable Paper-Citizens-Velocity acceptance
         timeout-minutes: 30
@@ -205,6 +219,7 @@ jobs:
             dist/MaceRoulette-Network-*.zip
             dist/SHA256SUMS
             build/ci/runtime/runtime-lock.json
+            build/ci/runtime-acquisition.log
             build/ci/runtime-evidence/**
           if-no-files-found: warn
           retention-days: 14
