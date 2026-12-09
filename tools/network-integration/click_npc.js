@@ -63,6 +63,11 @@ function runBot(index) {
         if (stage === 'spawned' && joinedMatches === nextClick && nextClick < (roundTripFirst && index === first ? 2 : 1)) {
           try {
             bot.activateEntity(npc);
+            if (index === first && nextClick === 0) {
+              // Deliberately send a real duplicate interaction packet to exercise frontend dedupe.
+              bot.activateEntity(npc);
+              emit('NPC_DUPLICATE_CLICK_SENT', { username, npcName });
+            }
             nextClick++;
             stage = 'clicked';
             emit('NPC_CLICKED', { username, npcName, click: nextClick });
@@ -76,7 +81,7 @@ function runBot(index) {
 
   bot.once('spawn', () => {
     stage = 'spawned';
-    emit('BOT_SPAWNED', { username });
+    emit('BOT_SPAWNED', { username, uuid: bot.uuid });
   });
   bot.on('messagestr', message => {
     const joined = message.match(/You joined Mace Roulette match (\d+)/);

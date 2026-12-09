@@ -157,6 +157,8 @@ def main() -> int:
                 "artifacts": artifacts}
         (output / "runtime-lock.json").write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(json.dumps(lock, indent=2, sort_keys=True))
+        for role, row in artifacts.items():
+            print(f"::notice title=Runtime dependency SHA-256::{role} {row['version']} {row['sha256']} source={row['source']} upstream_sha256_verified={row['upstream_sha256_verified']}")
         return 0
     except Exception as error:
         print(f"RUNTIME ACQUISITION FAILED: {error.__class__.__name__}: {error}", file=sys.stderr)

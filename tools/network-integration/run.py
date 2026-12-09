@@ -6,6 +6,7 @@ ports, players, worlds, logs, and evidence live below a fresh temporary director
 """
 from __future__ import annotations
 import argparse
+from collections import Counter
 import hashlib
 import json
 import os
@@ -143,7 +144,8 @@ class Server:
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             if self.process and self.process.poll() is not None:
-                raise AcceptanceError(f"{self.name} exited with {self.process.returncode} while waiting for {description or pattern}")
+                tail = "\n".join(self.history[-30:])
+                raise AcceptanceError(f"{self.name} exited with {self.process.returncode} while waiting for {description or pattern}; log tail:\n{tail}")
             try: line = self.lines.get(timeout=min(0.25, max(0.01, end - time.monotonic())))
             except queue.Empty: continue
             if compiled.search(line): return line
@@ -158,7 +160,8 @@ class Server:
         if not self.process or self.process.poll() is not None: return
         try:
             if self.process.stdin:
-                self.process.stdin.write("stop\n"); self.process.stdin.flush()
+                command = "shutdown" if self.name == "velocity" else "stop"
+                self.process.stdin.write(command + "\n"); self.process.stdin.flush()
             self.process.wait(timeout=35)
         except Exception:
             self.process.terminate()
@@ -347,16 +350,18 @@ def main() -> int:
                 ("hub", hub, java21_path, "paper.jar", "hub.log"),
                 ("backend", backend, java21_path, "paper.jar", "backend.log"),
                 ("velocity", velocity, java25_path, "velocity.jar", "velocity.log")):
-                server = Server(label, [java_path, "-Xms512M", "-Xmx1536M", "-jar", jar, "--nogui"],
-                                server_root, env, temp / logfile)
+                command = [java_path, "-Xms512M", "-Xmx1536M", "-jar", jar]
+                if label != "velocity": command.append("--nogui")
+                server = Server(label, command, server_root, env, temp / logfile)
                 server.start(); servers.append(server)
-                server.wait_for(r"Done \(.*\)! For help, type \"help\"", 180, f"{label} startup")
-                if label in {"hub", "backend"}:
+                if label == "velocity":
+                    server.wait_for(r"Booting up Velocity 4\.3\.1", 180, "Velocity startup")
+                else:
+                    server.wait_for(r"Done \(.*\)! For help, type \"help\"", 180, f"{label} startup")
                     server.send("version")
                     server.wait_for(r"Paper version 1\.21\.4-232", 20, f"{label} exact Paper build")
-                else:
-                    server.wait_for(r"Booting up Velocity 4\.3\.1", 30, "exact Velocity runtime version")
-                server.wait_for(r"MRTEST_PROBE_READY role=", 30, f"{label} test probe enabled")
+                if label != "velocity":
+                    server.wait_for(r"MRTEST_PROBE_READY role=", 30, f"{label} test probe enabled")
                 if label == "hub":
                     server.wait_for(r"\[Citizens\] Enabling Citizens v2\.0\.37.*3714", 30, "pinned Citizens plugin enabled")
                     server.wait_for(r"Citizens frontend ready as hub-paper; binding UNBOUND", 30, "frontend role and Citizens API registration")
@@ -365,7 +370,7 @@ def main() -> int:
                 if label == "velocity":
                     server.wait_for(r"Mace Roulette Velocity bridge ready as velocity-main", 30, "Velocity bridge plugin enabled")
                 evidence["stages"][f"{label}_startup"] = {"passed": True, "log": logfile,
-                    "probe_enabled": True}
+                    "probe_enabled": label != "velocity"}
 
             hub.send("mrtest npc MRNetEntry")
             npc_line = hub.wait_for(r"MRTEST_NPC_CREATED id=\d+ .*spawned=true", 30, "real Citizens NPC spawn")
@@ -450,15 +455,27 @@ def main() -> int:
                         and f"request={request_id} type=ARRIVAL_REQUEST player={player_id} peer=velocity-main result=ADMITTED" in backend_text_log
                         and f"MRTEST_PLAYER_JOIN role=backend uuid={player_id}" in backend_text_log):
                     completed.append({"request_id": request_id, "player_id": player_id})
-            if not completed:
-                raise AcceptanceError("no shared request/player identity proves NPC→Velocity→reservation→real backend join→ADMITTED")
-            click_count = sum(len(re.findall(r'"event":"NPC_CLICKED"', log_path.read_text(encoding="utf-8")))
-                              for log_path in (client_one_log, client_rest_log))
-            if click_count != 13:
-                raise AcceptanceError(f"expected 13 actual Mineflayer Citizens clicks (one return/re-entry plus eleven others), got {click_count}")
+            if len(completed) != 13:
+                raise AcceptanceError(f"expected all 13 correlated frontend→proxy→backend admissions, got {len(completed)}")
+            client_events = []
+            for log_path in (client_one_log, client_rest_log):
+                client_events.extend(json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip())
+            click_count = sum(event.get("event") == "NPC_CLICKED" for event in client_events)
+            duplicate_clicks = sum(event.get("event") == "NPC_DUPLICATE_CLICK_SENT" for event in client_events)
+            bot_uuids = {event["username"]: event.get("uuid") for event in client_events
+                         if event.get("event") == "BOT_SPAWNED"}
+            operations_by_player = Counter(player_id for _, player_id in frontend_entries)
+            expected_operations = {bot_uuids.get(f"MRTest{index:02d}"): (2 if index == 1 else 1)
+                                   for index in range(1, 13)}
+            if (click_count != 13 or duplicate_clicks != 1 or None in expected_operations
+                    or operations_by_player != Counter(expected_operations)):
+                raise AcceptanceError(f"duplicate-click dedupe failed: clicks={click_count}, duplicatePackets={duplicate_clicks}, "
+                                      f"expectedOperations={expected_operations}, observed={operations_by_player}")
             evidence["stages"]["correlated_npc_to_admission"] = {
                 "passed": True, "correlated_test_entries": completed[:4],
-                "total_completed_click_requests": len(completed), "actual_npc_clicks": click_count}
+                "total_completed_click_requests": len(completed), "actual_npc_clicks": click_count,
+                "duplicate_click_packets_sent": duplicate_clicks,
+                "operations_per_player": dict(operations_by_player)}
             evidence["stages"]["all_online_clients"] = {"passed": True, "client_count": 12,
                 "unique_backend_members": sum(counts)}
             evidence["limitations"].extend([
