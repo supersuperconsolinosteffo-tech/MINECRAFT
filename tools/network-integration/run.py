@@ -320,6 +320,7 @@ def main() -> int:
         servers: list[Server] = []
         client_processes: list[subprocess.Popen] = []
         client_log_paths: list[Path] = []
+        client_diagnostic_snapshots: dict[str, list[str]] = {}
         npm_prefix = temp / "node"
         try:
             npm = shutil.which("npm")
@@ -532,6 +533,10 @@ def main() -> int:
             for server in reversed(servers): server.stop()
             for server in servers:
                 if server.reader: server.reader.join(timeout=2)
+            for log_path in client_log_paths:
+                if log_path.is_file():
+                    client_diagnostic_snapshots[log_path.name] = log_path.read_text(
+                        encoding="utf-8", errors="replace").splitlines()[-30:]
             evidence["finished_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             evidence["processes"] = {server.name: {"returncode": server.process.returncode if server.process else None,
                                                      "log": server.log_path.name} for server in servers}
@@ -567,11 +572,7 @@ def main() -> int:
         return 0
     except Exception as failure:
         diagnostic = {"passed": False, "error_type": failure.__class__.__name__, "error": str(failure)}
-        client_diagnostics = {}
-        for log_path in locals().get("client_log_paths", []):
-            if log_path.is_file():
-                lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
-                client_diagnostics[log_path.name] = lines[-30:]
+        client_diagnostics = locals().get("client_diagnostic_snapshots", {})
         if client_diagnostics:
             diagnostic["client_diagnostics"] = client_diagnostics
         key_events = re.compile(r"MRTEST_|network-op|Citizens frontend ready|Citizens interaction rejected|ADMISSION|reservation|transfer", re.I)
