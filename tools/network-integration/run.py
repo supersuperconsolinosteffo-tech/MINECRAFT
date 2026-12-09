@@ -197,6 +197,30 @@ def prepare_paper(root: Path, role: str, port: int, paper_jar: Path, plugin_jar:
     (root / "plugins" / "MaceRouletteNetworkTestProbe").mkdir()
     shutil.copy2(INTEGRATION / "config.yml", root / "plugins" / "MaceRouletteNetworkTestProbe" / "config.yml")
 
+def package_probe_jar(classes: Path, probe: Path) -> None:
+    """Package every javac output plus plugin resources; never silently omit generated classes."""
+    class_files = sorted(classes.rglob("*.class"))
+    main_class = "dev/maceroulette/networktest/TestProbePlugin.class"
+    relative_classes = {path.relative_to(classes).as_posix(): path for path in class_files}
+    if main_class not in relative_classes:
+        raise AcceptanceError(f"probe compilation did not produce required class {main_class}")
+    resources = {"plugin.yml": INTEGRATION / "plugin.yml",
+                 "config.yml": INTEGRATION / "config.yml"}
+    missing_resources = [name for name, path in resources.items() if not path.is_file()]
+    if missing_resources:
+        raise AcceptanceError(f"probe resources are missing: {missing_resources}")
+    with zipfile.ZipFile(probe, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, path in relative_classes.items():
+            archive.write(path, name)
+        for name, path in resources.items():
+            archive.write(path, name)
+    with zipfile.ZipFile(probe) as archive:
+        packaged = set(archive.namelist())
+    required = set(relative_classes) | set(resources)
+    missing = sorted(required - packaged)
+    if missing:
+        raise AcceptanceError(f"probe jar is missing compiled classes or resources: {missing}")
+
 def build_probe(work: Path, java21: str) -> Path:
     classes = work / "probe-classes"
     classes.mkdir()
@@ -209,10 +233,7 @@ def build_probe(work: Path, java21: str) -> Path:
                             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
     if result.returncode: raise AcceptanceError("probe compilation failed:\n" + result.stdout[-6000:])
     probe = work / "MaceRouletteNetworkTestProbe.jar"
-    with zipfile.ZipFile(probe, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.write(classes / "dev/maceroulette/networktest/TestProbePlugin.class",
-                      "dev/maceroulette/networktest/TestProbePlugin.class")
-        archive.write(INTEGRATION / "plugin.yml", "plugin.yml")
+    package_probe_jar(classes, probe)
     return probe
 
 def create_velocity_config(directory: Path, port: int, hub_port: int, backend_port: int) -> None:
@@ -380,7 +401,12 @@ def main() -> int:
             npc_id, npc_uuid = npc.group(1), npc.group(2)
             hub_server.send(f"mrnetwork npc bind {npc_id}")
             hub_server.wait_for(rf"Bound Citizens NPC ID {npc_id} with verified UUID", 20, "persisted Citizens ID/UUID binding")
-            evidence["stages"]["citizens_npc_bound"] = {"passed": True, "npc_id": int(npc_id), "npc_uuid": npc_uuid}
+            hub_server.send("mrnetwork npc status")
+            status_line = hub_server.wait_for(
+                rf"Mace Roulette NPC: VALID Citizens NPC id={npc_id} uuid={re.escape(npc_uuid)}",
+                20, "validated Citizens ID/UUID binding status")
+            evidence["stages"]["citizens_npc_bound"] = {
+                "passed": True, "npc_id": int(npc_id), "npc_uuid": npc_uuid, "status": status_line}
 
             node = shutil.which("node")
             script = str(INTEGRATION / "click_npc.js")
@@ -393,6 +419,10 @@ def main() -> int:
                 client_processes.append(proc)
                 return proc, logfile
             client_one, client_one_log = start_clients(1, 1, True)
+            hub_server.wait_for(rf"MRTEST_CITIZENS_RIGHT_CLICK npcId={npc_id} .*clicker=",
+                                30, "server-observed Citizens NPC right-click event")
+            hub_server.wait_for(r"stage=NPC_ENTRY player=[0-9a-f-]{36} peer=velocity-main",
+                                20, "frontend emitted one correlated admission request")
             wait_file_pattern(client_one_log, r'"event":"BOT_ACCEPTED"', 240, "NPC click, admission, lobby return and re-entry")
             evidence["stages"]["citizens_click_transfer_arrival_admission_return"] = {
                 "passed": True, "round_trip_client": "MRTest01", "evidence_file": client_one_log.name}

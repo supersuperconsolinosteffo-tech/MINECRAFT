@@ -62,15 +62,22 @@ function runBot(index) {
         }
         if (stage === 'spawned' && joinedMatches === nextClick && nextClick < (roundTripFirst && index === first ? 2 : 1)) {
           try {
-            bot.activateEntity(npc);
-            if (index === first && nextClick === 0) {
-              // Deliberately send a real duplicate interaction packet to exercise frontend dedupe.
-              bot.activateEntity(npc);
-              emit('NPC_DUPLICATE_CLICK_SENT', { username, npcName });
-            }
-            nextClick++;
-            stage = 'clicked';
-            emit('NPC_CLICKED', { username, npcName, click: nextClick });
+            stage = 'aiming';
+            bot.lookAt(npc.position.offset(0, 1, 0), true, error => {
+              if (failed) return;
+              if (error) return fail(bot, `Could not aim at NPC: ${error.message}`);
+              try {
+                bot.activateEntity(npc);
+                if (index === first && nextClick === 0) {
+                  // Deliberately send a real duplicate interaction packet to exercise frontend dedupe.
+                  bot.activateEntity(npc);
+                  emit('NPC_DUPLICATE_CLICK_SENT', { username, npcName });
+                }
+                nextClick++;
+                stage = 'clicked';
+                emit('NPC_CLICKED', { username, npcName, click: nextClick });
+              } catch (clickError) { fail(bot, `NPC click failed: ${clickError.message}`); }
+            });
           } catch (error) { fail(bot, `NPC click failed: ${error.message}`); }
         }
       } else if (stage === 'waiting-return' && hadNpcBeforeTransfer) {

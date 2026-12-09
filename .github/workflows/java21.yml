@@ -165,6 +165,7 @@ jobs:
         run: |
           python3 -m py_compile tools/network-integration/run.py tools/network-integration/acquire_runtime.py
           python3 tools/network-integration/test_acquire_runtime.py
+          python3 tools/network-integration/test_probe_packaging.py
           node --check tools/network-integration/click_npc.js
           mkdir -p "$RUNNER_TEMP/mr-network-client"
           cp tools/network-integration/package.json tools/network-integration/package-lock.json \
