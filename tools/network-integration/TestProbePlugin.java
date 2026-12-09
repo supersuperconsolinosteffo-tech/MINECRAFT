@@ -57,7 +57,8 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
             };
             getServer().getPluginManager().registerEvent(eventType, listener, EventPriority.MONITOR,
                     executor, this, false);
-        } catch (ReflectiveOperationException failure) {
+        } catch (Throwable failure) {
+            // Diagnostics must never prevent the actual test probe or production plugin from enabling.
             getLogger().log(Level.WARNING, "MRTEST_CITIZENS_CLICK_PROBE_UNAVAILABLE", failure);
         }
     }
