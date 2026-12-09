@@ -76,6 +76,13 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse((self.roots["hub"] / "plugins" / "MaceRoulette-Frontend-1.2.5.jar").exists())
         self.assertFalse(self.backups.exists())
 
+    def test_nonexistent_target_directory_is_rejected_without_creation(self):
+        missing = self.base / "never-created-hub"
+        self.roots["hub"] = missing
+        result = self.cmd()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(missing.exists())
+
     def test_checksum_mismatch_changes_nothing(self):
         result = self.cmd(bundle_hash="0" * 64)
         self.assertNotEqual(result.returncode, 0)

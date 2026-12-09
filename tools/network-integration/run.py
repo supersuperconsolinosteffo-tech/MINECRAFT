@@ -25,7 +25,10 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 INTEGRATION = Path(__file__).resolve().parent
 PAPER_API_LINE = "1.21.4"
+PAPER_BUILD = 232
 VELOCITY_API_LINE = "4.3.1"
+VELOCITY_BUILD = 45
+CITIZENS_BUILD = 3714
 MINEFLAYER_PIN = "4.31.0"
 
 class AcceptanceError(RuntimeError):
@@ -70,13 +73,25 @@ def verify_lock(lock_path: Path, artifacts: dict[str, Path]) -> dict:
             raise AcceptanceError(f"runtime lock needs an exact version and lowercase SHA-256 for {role}")
         actual = sha256(path)
         if actual != expected: raise AcceptanceError(f"{role} SHA-256 differs from runtime lock")
-        resolved[role] = {"version": version, "path_name": path.name, "sha256": actual}
-    if PAPER_API_LINE not in resolved["paper"]["version"]:
-        raise AcceptanceError(f"Paper lock must identify the pinned {PAPER_API_LINE} compatibility line")
-    if VELOCITY_API_LINE not in resolved["velocity"]["version"]:
-        raise AcceptanceError(f"Velocity lock must identify the pinned {VELOCITY_API_LINE} compatibility line")
-    if "2.0.37" not in resolved["citizens"]["version"]:
-        raise AcceptanceError("Citizens runtime must be pinned to the available 2.0.37 release/source line")
+        source = row.get("source", "")
+        process_java = row.get("process_java")
+        if not isinstance(source, str) or not source.startswith("https://"):
+            raise AcceptanceError(f"runtime lock must record the official HTTPS source for {role}")
+        if not isinstance(process_java, int):
+            raise AcceptanceError(f"runtime lock must record the required Java runtime for {role}")
+        resolved[role] = {"version": version, "build": row.get("build"), "source": source,
+                          "path_name": path.name, "sha256": actual,
+                          "upstream_sha256_verified": row.get("upstream_sha256_verified"),
+                          "process_java": process_java}
+    if (resolved["paper"]["build"] != PAPER_BUILD or PAPER_API_LINE not in resolved["paper"]["version"]
+            or resolved["paper"]["process_java"] != 21 or "fill.papermc.io/v3/projects/paper/versions/1.21.4/builds/232" not in resolved["paper"]["source"]):
+        raise AcceptanceError("Paper runtime lock must be the official 1.21.4 build 232 artifact for Java 21")
+    if (resolved["velocity"]["build"] != VELOCITY_BUILD or VELOCITY_API_LINE not in resolved["velocity"]["version"]
+            or resolved["velocity"]["process_java"] != 25 or "fill.papermc.io/v3/projects/velocity/versions/4.3.1/builds/45" not in resolved["velocity"]["source"]):
+        raise AcceptanceError("Velocity runtime lock must be the official 4.3.1 build 45 artifact for Java 25")
+    if (resolved["citizens"]["build"] != CITIZENS_BUILD or "2.0.37" not in resolved["citizens"]["version"]
+            or resolved["citizens"]["process_java"] != 21 or "ci.citizensnpcs.co/job/Citizens2/3714/artifact/" not in resolved["citizens"]["source"]):
+        raise AcceptanceError("Citizens runtime lock must be official Jenkins build 3714 / 2.0.37 hosted by Java 21 Paper")
     with zipfile.ZipFile(artifacts["citizens"]) as archive:
         if "plugin.yml" not in archive.namelist(): raise AcceptanceError("Citizens jar has no root plugin.yml")
         citizens_yml = archive.read("plugin.yml").decode("utf-8", errors="strict")
@@ -85,9 +100,12 @@ def verify_lock(lock_path: Path, artifacts: dict[str, Path]) -> dict:
         raise AcceptanceError("Citizens jar metadata does not identify the pinned 2.0.37 version line")
     if MINEFLAYER_PIN not in json.loads((INTEGRATION / "package-lock.json").read_text()).get("packages", {}).get("", {}).get("dependencies", {}).get("mineflayer", ""):
         raise AcceptanceError("Mineflayer dependency lock is not pinned to the tested version")
+    matrix = lock.get("java_matrix", {})
+    if matrix != {"paper": 21, "velocity": 25, "citizens_host": 21}:
+        raise AcceptanceError("runtime lock Java matrix must be Paper/Citizens 21 and Velocity 25")
     return {"schema": 1, "artifacts": resolved, "paper_api_line": PAPER_API_LINE,
             "velocity_api_line": VELOCITY_API_LINE, "mineflayer": MINEFLAYER_PIN,
-            "paper_java": "21", "velocity_java": "25"}
+            "java_matrix": matrix}
 
 class Server:
     def __init__(self, name: str, command: list[str], cwd: Path, env: dict[str, str], log_path: Path):
@@ -118,6 +136,10 @@ class Server:
 
     def wait_for(self, pattern: str, timeout: float, description: str | None = None) -> str:
         compiled = re.compile(pattern)
+        # A marker may have been emitted between process startup and the caller reaching this
+        # wait; preserve and search complete history before blocking on the live queue.
+        for line in self.history:
+            if compiled.search(line): return line
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             if self.process and self.process.poll() is not None:
@@ -244,6 +266,8 @@ def main() -> int:
         parser.add_argument("--" + option, required=True)
     parser.add_argument("--java21", default=os.environ.get("JAVA21", "java"))
     parser.add_argument("--java25", default=os.environ.get("JAVA25", "java"))
+    parser.add_argument("--artifact-dir", type=Path,
+                        help="copy sanitized evidence and server/client logs here (never copies secret configs/worlds)")
     parser.add_argument("--keep-workdir", action="store_true")
     args = parser.parse_args()
     args.frontend_plugin = getattr(args, "frontend_plugin")
@@ -323,7 +347,21 @@ def main() -> int:
                                 server_root, env, temp / logfile)
                 server.start(); servers.append(server)
                 server.wait_for(r"Done \(.*\)! For help, type \"help\"", 180, f"{label} startup")
-                evidence["stages"][f"{label}_startup"] = {"passed": True, "log": logfile}
+                if label in {"hub", "backend"}:
+                    server.send("version")
+                    server.wait_for(r"Paper version 1\.21\.4-232", 20, f"{label} exact Paper build")
+                else:
+                    server.wait_for(r"Booting up Velocity 4\.3\.1", 30, "exact Velocity runtime version")
+                server.wait_for(r"MRTEST_PROBE_READY role=", 30, f"{label} test probe enabled")
+                if label == "hub":
+                    server.wait_for(r"\[Citizens\] Enabling Citizens v2\.0\.37.*3714", 30, "pinned Citizens plugin enabled")
+                    server.wait_for(r"Citizens frontend ready as hub-paper; binding UNBOUND", 30, "frontend role and Citizens API registration")
+                if label == "backend":
+                    server.wait_for(r"Network backend ready as mace-backend;", 30, "backend admission listener enabled")
+                if label == "velocity":
+                    server.wait_for(r"Mace Roulette Velocity bridge ready as velocity-main", 30, "Velocity bridge plugin enabled")
+                evidence["stages"][f"{label}_startup"] = {"passed": True, "log": logfile,
+                    "probe_enabled": True}
 
             hub.send("mrtest npc MRNetEntry")
             npc_line = hub.wait_for(r"MRTEST_NPC_CREATED id=\d+ .*spawned=true", 30, "real Citizens NPC spawn")
@@ -434,15 +472,23 @@ def main() -> int:
                 evidence["limitations"].append("At least one server process did not exit cleanly after the isolated test.")
             evidence_path = temp / "evidence.json"
             evidence_path.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            if args.artifact_dir:
+                artifact_dir = args.artifact_dir.resolve()
+                artifact_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(evidence_path, artifact_dir / "evidence.json")
+                for log_path in [*(server.log_path for server in servers),
+                                 *(temp.glob("mineflayer-*.jsonl"))]:
+                    if log_path.is_file(): shutil.copy2(log_path, artifact_dir / log_path.name)
             if args.keep_workdir:
                 print(f"Retained isolated acceptance run: {temp}")
                 print(f"Evidence: {evidence_path}")
             else:
-                target = INTEGRATION / "output" / "evidence.json"
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(evidence_path, target)
+                if not args.artifact_dir:
+                    target = INTEGRATION / "output" / "evidence.json"
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(evidence_path, target)
+                    print(f"Redacted evidence: {target}")
                 shutil.rmtree(temp, ignore_errors=True)
-                print(f"Redacted evidence: {target}")
         if not evidence["stages"].get("clean_shutdown", {}).get("passed"):
             raise AcceptanceError("one or more isolated server processes did not shut down cleanly")
         print(json.dumps(evidence, indent=2))

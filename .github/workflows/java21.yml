@@ -33,6 +33,7 @@ jobs:
         run: |
           java -version
           javac -version
+          echo "JAVA21=$JAVA_HOME/bin/java" >> "$GITHUB_ENV"
 
       - name: Reproducible Java 21 build
         shell: bash
@@ -74,6 +75,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+
+      - name: Record Java 25 runtime
+        run: echo "JAVA25=$JAVA_HOME/bin/java" >> "$GITHUB_ENV"
 
       - name: Build pinned Velocity 4.3.1 plugin
         shell: bash
@@ -171,10 +175,28 @@ jobs:
       - name: Test offline install, upgrade, checksum rejection, and rollback
         run: python3 tools/test_install_network_bundle.py
 
+      - name: Acquire immutable official Paper, Velocity, and Citizens runtimes
+        run: python3 tools/network-integration/acquire_runtime.py --output build/ci/runtime
+
+      - name: Run real disposable Paper-Citizens-Velocity acceptance
+        timeout-minutes: 30
+        run: |
+          python3 tools/network-integration/run.py \
+            --paper build/ci/runtime/paper-1.21.4-232.jar \
+            --velocity build/ci/runtime/velocity-4.3.1-45.jar \
+            --citizens build/ci/runtime/Citizens-2.0.37-b3714.jar \
+            --frontend-plugin dist/MaceRoulette-Frontend-1.2.5.jar \
+            --backend-plugin dist/MaceRoulette-Backend-1.2.5.jar \
+            --velocity-plugin dist/MaceRoulette-Velocity-1.3.0.jar \
+            --runtime-lock build/ci/runtime/runtime-lock.json \
+            --java21 "$JAVA21" --java25 "$JAVA25" \
+            --artifact-dir build/ci/runtime-evidence
+
       - name: Check patch formatting
         run: git diff --check
 
-      - name: Upload built plugin
+      - name: Upload install bundle, runtime lock, and acceptance evidence
+        if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: MaceRoulette-${{ github.sha }}
@@ -182,5 +204,7 @@ jobs:
             dist/MaceRoulette-*.jar
             dist/MaceRoulette-Network-*.zip
             dist/SHA256SUMS
-          if-no-files-found: error
+            build/ci/runtime/runtime-lock.json
+            build/ci/runtime-evidence/**
+          if-no-files-found: warn
           retention-days: 14
