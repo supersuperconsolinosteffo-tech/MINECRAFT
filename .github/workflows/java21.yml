@@ -239,7 +239,8 @@ jobs:
                          'matchId': event.get('matchId')}
                         for event in trace.get('client_stages', [])[-12:]]
               server = trace.get('server_stages', [])[-12:]
-              detail = json.dumps({'uuid': trace.get('uuid'), 'client': client, 'server': server},
+              detail = json.dumps({'failure': evidence.get('error'), 'errorType': evidence.get('error_type'),
+                                   'uuid': trace.get('uuid'), 'client': client, 'server': server},
                                   separators=(',', ':')).replace('\n', ' ')
               print(f'::error title={username} correlated trace::{detail[:3000]}')
           PY

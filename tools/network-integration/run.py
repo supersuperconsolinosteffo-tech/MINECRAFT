@@ -722,17 +722,20 @@ def main() -> int:
             process_diagnostics[process.name] = {"captured_lines": len(process.history), "relevant": lines}
         diagnostic["server_diagnostics"] = process_diagnostics
         correlated_players = {}
+        trace_snapshots = {Path(name).stem: lines for name, lines in client_diagnostics.items()
+                           if Path(name).match("MRTest*.jsonl")}
         trace_dir = locals().get("client_trace_dir")
-        if trace_dir and trace_dir.is_dir():
+        if not trace_snapshots and trace_dir and trace_dir.is_dir():
+            trace_snapshots = {path.stem: path.read_text(encoding="utf-8", errors="replace").splitlines()
+                              for path in trace_dir.glob("MRTest*.jsonl")}
+        if trace_snapshots:
             all_server_lines = [line for process in locals().get("servers", [])
                                 for line in process.history]
-            for trace_path in sorted(trace_dir.glob("MRTest*.jsonl")):
+            for username, trace_lines in sorted(trace_snapshots.items()):
                 try:
-                    client_events = [json.loads(line) for line in trace_path.read_text(
-                        encoding="utf-8", errors="replace").splitlines() if line]
-                except (OSError, json.JSONDecodeError):
+                    client_events = [json.loads(line) for line in trace_lines if line]
+                except json.JSONDecodeError:
                     continue
-                username = trace_path.stem
                 player_uuid = next((event.get("uuid") for event in client_events
                                     if event.get("event") == "BOT_SPAWNED" and event.get("uuid")), None)
                 relevant = [event for event in client_events if event.get("event") in {
