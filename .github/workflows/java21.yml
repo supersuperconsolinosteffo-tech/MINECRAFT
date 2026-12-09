@@ -242,10 +242,12 @@ jobs:
                                    'errorType': evidence.get('error_type'), 'uuid': trace.get('uuid'),
                                    'client': client}, separators=(',', ':')).replace('\n', ' ')
               print(f'::error title={username} client trace::{detail[:2800]}')
-              network = [line for line in trace.get('server_stages', [])
-                         if '[network-op]' in line and 'stage=' in line][-8:]
-              print(f'::error title={username} server network stages::'
-                    + json.dumps(network, separators=(',', ':')).replace('\n', ' ')[:3000])
+              server_path = [line for line in trace.get('server_stages', [])
+                             if ('stage=' in line or 'MRTEST_USE_ENTITY' in line
+                                 or 'MRTEST_CITIZENS_RIGHT_CLICK' in line
+                                 or 'MRTEST_PLAYER_INTERACT_ENTITY' in line)][-10:]
+              print(f'::error title={username} server path::'
+                    + json.dumps(server_path, separators=(',', ':')).replace('\n', ' ')[:3000])
           PY
             fi
             diagnostic="$(tail -c 3500 build/ci/runtime-acceptance.log | tr '\n' ' ')"
