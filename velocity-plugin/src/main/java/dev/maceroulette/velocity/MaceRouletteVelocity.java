@@ -157,6 +157,10 @@ public final class MaceRouletteVelocity {
             if (raced.frontendRequestId.equals(request.requestId())) return transferPending(request, raced);
             return error(request, "PLAYER_TRANSFER_IN_PROGRESS");
         }
+        logger.info("[network-op] request=" + transfer.frontendRequestId + " stage=TRANSFER_REQUESTED player="
+                + transfer.playerId + " match=" + transfer.matchId + " generation=" + transfer.generation
+                + " source=" + transfer.sourceServer + " target=" + transfer.backendServer
+                + " leaseRemainingMs=" + Math.max(0L, transfer.expiresAtMillis - System.currentTimeMillis()));
         player.createConnectionRequest(destination).connect().whenComplete((result, failure) -> {
             if (failure != null || result == null || !result.isSuccessful()) {
                 if (pending.remove(player.getUniqueId(), transfer)) {

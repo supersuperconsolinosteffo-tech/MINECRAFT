@@ -114,7 +114,17 @@ public final class NetworkBackendRegistry implements AutoCloseable {
     private NetworkMessage handleControlMessage(String peer, NetworkMessage request) {
         if (controlHandler == null) return new NetworkMessage(NetworkMessage.Type.ERROR, request.requestId(),
                 request.playerId(), "", settings.identity(), 0, 0, 0, "", "BACKEND_STARTING", "");
+        long started = System.nanoTime();
+        plugin.getLogger().info("[network-op] request=" + request.requestId() + " stage=CONTROL_RECEIVED type="
+                + request.type() + " player=" + request.playerId() + " peer=" + peer);
         NetworkMessage response = controlHandler.apply(peer, request);
+        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        long leaseRemainingMillis = response.expiresAtMillis() > 0
+                ? Math.max(0L, response.expiresAtMillis() - System.currentTimeMillis()) : 0L;
+        plugin.getLogger().info("[network-op] request=" + request.requestId() + " stage=CONTROL_COMPLETED type="
+                + request.type() + " player=" + request.playerId() + " peer=" + peer + " result="
+                + response.status() + " match=" + response.matchId() + " generation=" + response.generation()
+                + " leaseRemainingMs=" + leaseRemainingMillis + " elapsedMs=" + elapsedMillis);
         plugin.getLogger().info("[network-op] request=" + request.requestId() + " type=" + request.type()
                 + " player=" + request.playerId() + " peer=" + peer + " result=" + response.status() + " match=" + response.matchId()
                 + " generation=" + response.generation());
@@ -201,12 +211,31 @@ public final class NetworkBackendRegistry implements AutoCloseable {
                 Entry target = entries.get((int) arrival.matchId());
                 Long joined = backendJoinTimes.get(arrival.playerId());
                 long reservedAt = arrival.expiresAtMillis() - AllocatorControlHandler.RESERVATION_TTL_MILLIS;
-                if (player == null || !player.isOnline() || target == null || joined == null
-                        || joined < reservedAt || joined > arrival.expiresAtMillis()) return false;
-                for (Map.Entry<Integer, Entry> candidate : entries.entrySet()) {
-                    if (candidate.getKey() != arrival.matchId()
-                            && candidate.getValue().runtime.game().ownsPlayer(arrival.playerId())) return false;
+                String rejection = null;
+                if (player == null || !player.isOnline()) rejection = "PLAYER_NOT_ONLINE";
+                else if (target == null || target.world.generation() != arrival.generation()) rejection = "MATCH_GENERATION_MISSING";
+                else if (joined == null || joined < reservedAt || joined > arrival.expiresAtMillis()) {
+                    rejection = "JOIN_OUTSIDE_RESERVATION_WINDOW";
                 }
+                if (rejection == null) {
+                    for (Map.Entry<Integer, Entry> candidate : entries.entrySet()) {
+                        if (candidate.getKey() != arrival.matchId()
+                                && candidate.getValue().runtime.game().ownsPlayer(arrival.playerId())) {
+                            rejection = "PLAYER_OWNED_BY_OTHER_MATCH";
+                            break;
+                        }
+                    }
+                }
+                if (rejection != null) {
+                    plugin.getLogger().warning("[network-op] request=" + arrival.requestId()
+                            + " stage=BACKEND_ARRIVAL_REJECTED player=" + arrival.playerId()
+                            + " match=" + arrival.matchId() + " generation=" + arrival.generation()
+                            + " reason=" + rejection);
+                    return false;
+                }
+                plugin.getLogger().info("[network-op] request=" + arrival.requestId()
+                        + " stage=BACKEND_ARRIVAL_VALIDATED player=" + arrival.playerId()
+                        + " match=" + arrival.matchId() + " generation=" + arrival.generation());
                 return true;
             });
         } catch (Exception failure) {
@@ -224,12 +253,29 @@ public final class NetworkBackendRegistry implements AutoCloseable {
                     if (candidate.getKey() != membership.matchId().value()
                             && candidate.getValue().runtime.game().ownsPlayer(player.getUniqueId())) return false;
                 }
-                if (!target.runtime.playerStates().captureForNetworkAdmission(player)) return false;
+                if (!target.runtime.playerStates().captureForNetworkAdmission(player)) {
+                    plugin.getLogger().warning("[network-op] request=" + arrival.requestId()
+                            + " stage=BACKEND_ADMISSION_REJECTED player=" + membership.playerId().value()
+                            + " username=" + player.getName() + " match=" + membership.matchId().value()
+                            + " reason=PLAYER_STATE_CAPTURE_FAILED");
+                    return false;
+                }
                 if (!target.runtime.game().joinNetwork(player)) {
                     target.runtime.playerStates().restore(player);
+                    plugin.getLogger().warning("[network-op] request=" + arrival.requestId()
+                            + " stage=BACKEND_ADMISSION_REJECTED player=" + membership.playerId().value()
+                            + " username=" + player.getName() + " match=" + membership.matchId().value()
+                            + " reason=GAMEPLAY_QUEUE_FAILED");
                     return false;
                 }
                 target.touchedPlayers.add(player.getUniqueId());
+                MatchAggregate aggregate = allocator.find(new MatchId((int) membership.matchId().value())).orElse(null);
+                plugin.getLogger().info("[network-op] request=" + arrival.requestId()
+                        + " stage=BACKEND_MATCH_MEMBERSHIP_CONFIRMED player=" + membership.playerId().value()
+                        + " username=" + player.getName() + " match=" + membership.matchId().value()
+                        + " generation=" + membership.matchGeneration() + " capacity="
+                        + (aggregate == null ? "unknown" : aggregate.capacityUsed()) + "/8 queued="
+                        + target.runtime.game().isQueued(player));
                 return true;
             });
         } catch (Exception failure) {

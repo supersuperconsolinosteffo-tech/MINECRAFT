@@ -355,6 +355,8 @@ def main() -> int:
         servers: list[Server] = []
         client_processes: list[subprocess.Popen] = []
         client_log_paths: list[Path] = []
+        client_trace_dir = temp / "client-traces"
+        client_trace_dir.mkdir()
         client_diagnostic_snapshots: dict[str, list[str]] = {}
         npm_prefix = temp / "node"
         try:
@@ -440,7 +442,8 @@ def main() -> int:
                 client_log_paths.append(logfile)
                 proc = subprocess.Popen([node, script, "127.0.0.1", str(ports["velocity"]), str(first), str(count),
                                          "MRNetEntry", str(roundtrip).lower()], cwd=INTEGRATION,
-                                        env={**env, "NODE_PATH": str(npm_prefix / "node_modules")}, stdin=subprocess.PIPE,
+                                        env={**env, "NODE_PATH": str(npm_prefix / "node_modules"),
+                                             "MACE_TRACE_DIR": str(client_trace_dir)}, stdin=subprocess.PIPE,
                                         stdout=logfile.open("w", encoding="utf-8"), stderr=subprocess.STDOUT, text=True)
                 client_processes.append(proc)
                 return proc, logfile
@@ -584,6 +587,34 @@ def main() -> int:
                                or any(event.get(axis) is not None for axis in ("x", "y", "z"))]
             bot_uuids = {event["username"]: event.get("uuid") for event in client_events
                          if event.get("event") == "BOT_SPAWNED"}
+            expected_player_uuids = {bot_uuids.get(f"MRTest{index:02d}") for index in range(1, 13)}
+            expected_player_uuids.discard(None)
+            server_use_entity = set(re.findall(
+                r"MRTEST_USE_ENTITY_RECEIVED player=([0-9a-f-]{36}) entityId=" + str(entity_id),
+                "\n".join(hub_server.history)))
+            paper_entity_dispatch = set(re.findall(
+                r"MRTEST_PLAYER_INTERACT_ENTITY player=([0-9a-f-]{36}) entityId=" + str(entity_id),
+                "\n".join(hub_server.history)))
+            citizens_clicks = re.findall(
+                r"MRTEST_CITIZENS_RIGHT_CLICK npcId=(\d+) npcUuid=([0-9a-f-]{36}) "
+                r"clicker=([0-9a-f-]{36})", "\n".join(hub_server.history))
+            citizens_players = {player for clicked_id, clicked_uuid, player in citizens_clicks
+                                if int(clicked_id) == int(npc_id) and clicked_uuid == npc_uuid}
+            missing_paper = sorted(expected_player_uuids - server_use_entity)
+            missing_dispatch = sorted(expected_player_uuids - paper_entity_dispatch)
+            missing_citizens = sorted(expected_player_uuids - citizens_players)
+            if missing_paper or missing_dispatch or missing_citizens:
+                raise AcceptanceError("real NPC interaction path diverged by player UUID: "
+                                      f"missingPaperPackets={missing_paper}, "
+                                      f"missingPaperEntityDispatch={missing_dispatch}, "
+                                      f"missingCitizensEvents={missing_citizens}")
+            evidence["stages"]["citizens_interaction_each_player"] = {
+                "passed": True, "npc_id": int(npc_id), "npc_uuid": npc_uuid,
+                "players": {f"MRTest{index:02d}": bot_uuids[f"MRTest{index:02d}"]
+                            for index in range(1, 13)},
+                "paper_packet_players": sorted(server_use_entity),
+                "paper_entity_dispatch_players": sorted(paper_entity_dispatch),
+                "citizens_event_players": sorted(citizens_players)}
             operations_by_player = Counter(player_id for _, player_id in frontend_entries)
             expected_operations = {bot_uuids.get(f"MRTest{index:02d}"): (2 if index == 1 else 1)
                                    for index in range(1, 13)}
@@ -612,6 +643,9 @@ def main() -> int:
                 "operations_per_player": dict(operations_by_player)}
             evidence["stages"]["all_online_clients"] = {"passed": True, "client_count": 12,
                 "unique_backend_members": sum(counts)}
+            evidence["stages"]["per_player_correlated_traces"] = {
+                "passed": True, "files": sorted(path.name for path in client_trace_dir.glob("MRTest*.jsonl")),
+                "players": 12, "request_admissions": len(completed)}
             evidence["limitations"].extend([
                 "This harness does not yet exercise match completion, elimination, spectator Play Again, process restart recovery, stale-ticket fault injection, or crash-time world/player-state reconciliation.",
                 "The runtime lock must be built from the exact staging jars and checked-in deployment stack; a successful smoke run is not a release or production deployment."])
@@ -633,6 +667,9 @@ def main() -> int:
                 if log_path.is_file():
                     client_diagnostic_snapshots[log_path.name] = log_path.read_text(
                         encoding="utf-8", errors="replace").splitlines()[-30:]
+            for trace_path in sorted(client_trace_dir.glob("MRTest*.jsonl")):
+                client_diagnostic_snapshots[trace_path.name] = trace_path.read_text(
+                    encoding="utf-8", errors="replace").splitlines()[-50:]
             evidence["finished_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             evidence["processes"] = {server.name: {"returncode": server.process.returncode if server.process else None,
                                                      "log": server.log_path.name} for server in servers}
@@ -649,7 +686,8 @@ def main() -> int:
                 artifact_dir.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(evidence_path, artifact_dir / "evidence.json")
                 for log_path in [*(server.log_path for server in servers),
-                                 *(temp.glob("mineflayer-*.jsonl"))]:
+                                 *(temp.glob("mineflayer-*.jsonl")),
+                                 *(client_trace_dir.glob("MRTest*.jsonl"))]:
                     if log_path.is_file(): shutil.copy2(log_path, artifact_dir / log_path.name)
             if args.keep_workdir:
                 print(f"Retained isolated acceptance run: {temp}")
@@ -683,6 +721,38 @@ def main() -> int:
                 lines = [line.replace(secret_value, "[REDACTED]") for line in lines]
             process_diagnostics[process.name] = {"captured_lines": len(process.history), "relevant": lines}
         diagnostic["server_diagnostics"] = process_diagnostics
+        correlated_players = {}
+        trace_dir = locals().get("client_trace_dir")
+        if trace_dir and trace_dir.is_dir():
+            all_server_lines = [line for process in locals().get("servers", [])
+                                for line in process.history]
+            for trace_path in sorted(trace_dir.glob("MRTest*.jsonl")):
+                try:
+                    client_events = [json.loads(line) for line in trace_path.read_text(
+                        encoding="utf-8", errors="replace").splitlines() if line]
+                except (OSError, json.JSONDecodeError):
+                    continue
+                username = trace_path.stem
+                player_uuid = next((event.get("uuid") for event in client_events
+                                    if event.get("event") == "BOT_SPAWNED" and event.get("uuid")), None)
+                relevant = [event for event in client_events if event.get("event") in {
+                    "BOT_CONNECTED_TO_PROXY", "BOT_SPAWNED", "NPC_ENTITY_TRACKED", "USE_ENTITY_PACKET_WRITE",
+                    "NPC_CLICKED", "MATCH_ADMITTED_MESSAGE", "BOT_KICKED", "BOT_FAILED"}]
+                server_lines = [line for line in all_server_lines if player_uuid and player_uuid in line
+                                and re.search(r"stage=|MRTEST_USE_ENTITY|MRTEST_PLAYER_INTERACT|"
+                                              r"MRTEST_CITIZENS_RIGHT_CLICK|MRTEST_PLAYER_JOIN|MATCH_MEMBER", line)]
+                if secret_value:
+                    server_lines = [line.replace(secret_value, "[REDACTED]") for line in server_lines]
+                correlated_players[username] = {"uuid": player_uuid, "client_stages": relevant[-24:],
+                                                 "server_stages": server_lines[-24:]}
+        diagnostic["correlated_player_traces"] = correlated_players
+        for username in ("MRTest01", "MRTest02"):
+            trace = correlated_players.get(username)
+            if trace:
+                client_stages = ",".join(event.get("event", "") for event in trace["client_stages"][-10:])
+                server_stages = " | ".join(trace["server_stages"][-8:])
+                print(f"{username} uuid={trace['uuid']} client=[{client_stages}] "
+                      f"server=[{server_stages}]", file=sys.stderr)
         if process_diagnostics:
             excerpts = "\n".join(f"[{name}] {line}" for name, info in process_diagnostics.items()
                                  for line in info["relevant"][-12:])

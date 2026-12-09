@@ -36,6 +36,10 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 
 /** Deterministic tests for the isolated Phase 3A network domain. */
@@ -58,6 +62,8 @@ final class NetworkDomainTests {
         authenticatedApplicationChannel(check);
         authenticatedTransportLoopback(check);
         reservationBeforeVerifiedArrival(check);
+        controlCallbacksDoNotBlockHeartbeatOrIndependentReservations(check);
+        reservationLeaseStartsAfterProvisioning(check);
         durableMatchIds(check);
         fakeEntityIdAllocation(check);
         reservationExpiry(check);
@@ -235,6 +241,85 @@ final class NetworkDomainTests {
                         && noMembershipBeforeVerify && admitted.status().equals("ADMITTED")
                         && repeated.status().equals("ADMITTED")
                         && match.membershipFor(new PlayerId(player)).isPresent());
+    }
+
+    private static void controlCallbacksDoNotBlockHeartbeatOrIndependentReservations(
+            BiConsumer<String, Boolean> check) {
+        MatchAllocator allocator = new MatchAllocator();
+        CountDownLatch firstProvisionStarted = new CountDownLatch(1);
+        CountDownLatch secondProvisionStarted = new CountDownLatch(1);
+        CountDownLatch releaseFirstProvision = new CountDownLatch(1);
+        AtomicInteger provisionCalls = new AtomicInteger();
+        AllocatorControlHandler handler = new AllocatorControlHandler("backend", allocator,
+                (peer, arrival) -> true,
+                (id, generation) -> {
+                    int call = provisionCalls.incrementAndGet();
+                    if (call == 1) {
+                        firstProvisionStarted.countDown();
+                        try { return releaseFirstProvision.await(2, TimeUnit.SECONDS); }
+                        catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            return false;
+                        }
+                    }
+                    secondProvisionStarted.countDown();
+                    return true;
+                }, (peer, arrival, member) -> true);
+        UUID playerA = UUID.fromString("a0000000-0000-4000-8000-000000000051");
+        UUID playerB = UUID.fromString("a0000000-0000-4000-8000-000000000052");
+        NetworkMessage requestA = new NetworkMessage(NetworkMessage.Type.RESERVE_REQUEST,
+                UUID.fromString("a0000000-0000-4000-8000-000000000053"), playerA,
+                "velocity-main", "backend", 0, 0, 0, "", "", "");
+        NetworkMessage requestB = new NetworkMessage(NetworkMessage.Type.RESERVE_REQUEST,
+                UUID.fromString("a0000000-0000-4000-8000-000000000054"), playerB,
+                "velocity-main", "backend", 0, 0, 0, "", "", "");
+        ExecutorService workers = Executors.newFixedThreadPool(3);
+        Future<NetworkMessage> first = null;
+        Future<NetworkMessage> second = null;
+        boolean heartbeatResponsive = false;
+        boolean independentProvisionEntered = false;
+        try {
+            first = workers.submit(() -> handler.apply("velocity-main", requestA));
+            boolean firstEntered = firstProvisionStarted.await(2, TimeUnit.SECONDS);
+            Future<Integer> heartbeat = workers.submit(handler::expireExpiredReservations);
+            try { heartbeatResponsive = heartbeat.get(1, TimeUnit.SECONDS) == 0; }
+            catch (TimeoutException blockedByControlCallback) { heartbeatResponsive = false; }
+            second = workers.submit(() -> handler.apply("velocity-main", requestB));
+            independentProvisionEntered = secondProvisionStarted.await(1, TimeUnit.SECONDS);
+            releaseFirstProvision.countDown();
+            NetworkMessage resultA = first.get(2, TimeUnit.SECONDS);
+            NetworkMessage resultB = second.get(2, TimeUnit.SECONDS);
+            check.accept("a cold provision never holds the shared control monitor across a Paper heartbeat or another player's reservation",
+                    firstEntered && heartbeatResponsive && independentProvisionEntered
+                            && resultA.status().startsWith("RESERVED")
+                            && resultB.status().startsWith("RESERVED")
+                            && resultA.matchId() == resultB.matchId()
+                            && !resultA.token().equals(resultB.token()));
+        } catch (Exception failure) {
+            releaseFirstProvision.countDown();
+            check.accept("a cold provision never holds the shared control monitor across a Paper heartbeat or another player's reservation",
+                    false);
+        } finally {
+            releaseFirstProvision.countDown();
+            workers.shutdownNow();
+        }
+    }
+
+    private static void reservationLeaseStartsAfterProvisioning(BiConsumer<String, Boolean> check) {
+        MatchAllocator allocator = new MatchAllocator();
+        AtomicLong clock = new AtomicLong(1_800_000_000_000L);
+        AllocatorControlHandler handler = new AllocatorControlHandler("backend", allocator,
+                (peer, arrival) -> true,
+                (id, generation) -> { clock.addAndGet(15_000L); return true; },
+                (peer, arrival, member) -> true, clock::get);
+        NetworkMessage request = new NetworkMessage(NetworkMessage.Type.RESERVE_REQUEST,
+                UUID.fromString("a0000000-0000-4000-8000-000000000055"),
+                UUID.fromString("a0000000-0000-4000-8000-000000000056"),
+                "velocity-main", "backend", 0, 0, 0, "", "", "");
+        NetworkMessage reserved = handler.apply("velocity-main", request);
+        check.accept("reservation transfer window begins after cold match provisioning completes",
+                reserved.status().startsWith("RESERVED")
+                        && reserved.expiresAtMillis() == clock.get() + AllocatorControlHandler.RESERVATION_TTL_MILLIS);
     }
 
     private static void reservationExpiry(BiConsumer<String, Boolean> check) {

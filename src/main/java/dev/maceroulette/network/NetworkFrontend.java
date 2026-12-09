@@ -129,19 +129,31 @@ public final class NetworkFrontend implements AutoCloseable {
             }
             verifyBinding();
             UUID playerId = player.getUniqueId();
+            plugin.getLogger().info("[network-op] stage=CITIZENS_CLICK_ACCEPTED player=" + playerId
+                    + " username=" + player.getName() + " npcId=" + clickedId + " npcUuid=" + clickedUuid
+                    + " frontend=" + settings.identity() + " destination=" + settings.destination());
             long now = System.currentTimeMillis();
             Long last = lastClick.put(playerId, now);
-            if (last != null && now - last < 1500L) return;
-            if (inFlight.putIfAbsent(playerId, Boolean.TRUE) != null) return;
+            if (last != null && now - last < 1500L) {
+                plugin.getLogger().info("[network-op] stage=NPC_CLICK_SUPPRESSED player=" + playerId
+                        + " reason=per-player-cooldown elapsedMs=" + (now - last));
+                return;
+            }
+            if (inFlight.putIfAbsent(playerId, Boolean.TRUE) != null) {
+                plugin.getLogger().info("[network-op] stage=NPC_CLICK_SUPPRESSED player=" + playerId
+                        + " reason=per-player-request-in-flight");
+                return;
+            }
             message(playerId, "Requesting a Mace Roulette match...");
-            plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> requestEntry(playerId));
+            String username = player.getName();
+            plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> requestEntry(playerId, username));
         } catch (Exception failure) {
             if (player != null) message(player.getUniqueId(), "The game NPC is not ready; please contact an administrator.");
             plugin.getLogger().warning("Citizens interaction rejected: " + failure.getClass().getSimpleName());
         }
     }
 
-    private void requestEntry(UUID playerId) {
+    private void requestEntry(UUID playerId, String username) {
         String responseText;
         UUID requestId = UUID.randomUUID();
         try {
@@ -149,7 +161,9 @@ public final class NetworkFrontend implements AutoCloseable {
                     requestId, playerId, settings.identity(), settings.destination(),
                     0, 0, 0, "", "", "");
             plugin.getLogger().info("[network-op] request=" + requestId + " stage=NPC_ENTRY player="
-                    + playerId + " peer=" + settings.velocityIdentity());
+                    + playerId + " username=" + username + " npcId=" + npcId + " npcUuid=" + npcUuid
+                    + " frontend=" + settings.identity() + " destination=" + settings.destination()
+                    + " peer=" + settings.velocityIdentity());
             NetworkMessage response = proxy.exchange(request);
             plugin.getLogger().info("[network-op] request=" + requestId + " stage=PROXY_RESULT result="
                     + response.status() + " match=" + response.matchId() + " generation=" + response.generation());

@@ -2,6 +2,8 @@
 'use strict';
 const mineflayer = require('mineflayer');
 const readline = require('node:readline');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const [host, portText, firstText, countText, npcName, roundTripText] = process.argv.slice(2);
 if (!host || !portText || !firstText || !countText || !npcName) {
@@ -16,8 +18,13 @@ const bots = [];
 let completed = 0;
 let failed = false;
 
+const traceDir = process.env.MACE_TRACE_DIR;
 function emit(event, fields = {}) {
-  process.stdout.write(JSON.stringify({ at: new Date().toISOString(), event, ...fields }) + '\n');
+  const line = JSON.stringify({ at: new Date().toISOString(), event, ...fields });
+  process.stdout.write(line + '\n');
+  if (traceDir && fields.username) {
+    fs.appendFileSync(path.join(traceDir, `${fields.username}.jsonl`), line + '\n');
+  }
 }
 
 function npcEntity(bot) {
@@ -28,7 +35,10 @@ function npcEntity(bot) {
 function fail(bot, reason) {
   if (failed) return;
   failed = true;
-  emit('BOT_FAILED', { username: bot.username, reason });
+  emit('BOT_FAILED', {
+    username: bot.username, uuid: bot.player?.uuid || bot.uuid || null, reason, stage,
+    admissions: joinedMatches, clicks: nextClick, lastNpcEntityId: lastTrackedNpcEntity
+  });
   for (const active of bots) {
     try { active.quit('integration test stopping'); } catch (_) { }
   }
@@ -47,6 +57,15 @@ function runBot(index) {
   let npcVisibleSince = 0;
   let returnRequested = false;
   let nextClick = 0;
+  let lastTrackedNpcEntity = null;
+  let returnCommandAt = 0;
+  let returnSpawnAt = 0;
+  let returnJoinAt = 0;
+  let firstAdmissionAt = 0;
+  let lastJoinGameAt = 0;
+  let lastPlayerLoadedAt = 0;
+  let returnPlanned = false;
+  let returnCommandSent = false;
   const originalWrite = bot._client.write.bind(bot._client);
   bot._client.write = (name, data) => {
     if (name === 'use_entity') {
@@ -60,22 +79,42 @@ function runBot(index) {
     return originalWrite(name, data);
   };
   const deadline = Date.now() + 120_000;
+  function maybeRequestLobbyReturn() {
+    if (!returnPlanned || returnCommandSent || firstAdmissionAt === 0
+        || lastJoinGameAt === 0 || lastPlayerLoadedAt < lastJoinGameAt) return;
+    returnCommandSent = true;
+    returnCommandAt = Date.now();
+    stage = 'waiting-return';
+    bot.chat('/maceroulette:mrnetwork lobby');
+    emit('LOBBY_RETURN_REQUESTED', { username, command: '/maceroulette:mrnetwork lobby' });
+  }
   const timer = setInterval(() => {
     if (failed || completed === count) return;
     if (Date.now() > deadline) return fail(bot, `timeout at ${stage}`);
-    if (stage === 'spawned' || stage === 'waiting-return') {
+    if (stage === 'spawned' || stage === 'waiting-return' || stage === 'settling-return') {
       const npc = npcEntity(bot);
       if (npc) {
         hadNpcBeforeTransfer = true;
+        if (lastTrackedNpcEntity !== npc.id) {
+          lastTrackedNpcEntity = npc.id;
+          emit('NPC_ENTITY_TRACKED', {
+            username, entityId: npc.id, npcUuid: npc.uuid ?? null,
+            npcName: npc.username ?? npc.name ?? npcName,
+            position: npc.position?.toJSON?.() ?? null
+          });
+        }
         if (!npcVisibleSince) { npcVisibleSince = Date.now(); return; }
         if (Date.now() - npcVisibleSince < 1000) return;
         if (stage === 'waiting-return' && sawNpcDisappear && !returnRequested) {
           returnRequested = true;
           stage = 'settling-return';
-          emit('RETURNED_TO_HUB', { username });
-          // Let Velocity's server switch and Citizens' entity re-tracking fully settle before
-          // attempting re-entry; the initial transfer has a different, already-stable connection.
-          setTimeout(() => { if (!failed) stage = 'spawned'; }, 5000);
+        }
+        if (stage === 'settling-return' && sawNpcDisappear && returnCommandAt > 0
+                && returnJoinAt >= returnCommandAt && returnSpawnAt >= returnCommandAt
+                && returnJoinAt > 0 && returnSpawnAt > 0) {
+          returnRequested = false;
+          emit('RETURNED_TO_HUB', { username, npcEntityId: npc.id, joinedAt: returnJoinAt, loadedAt: returnSpawnAt });
+          stage = 'spawned';
         }
         if (stage === 'spawned' && joinedMatches === nextClick && nextClick < (roundTripFirst && index === first ? 2 : 1)) {
           try {
@@ -90,21 +129,35 @@ function runBot(index) {
               }
               nextClick++;
               stage = 'clicked';
-              emit('NPC_CLICKED', { username, npcName, entityId: npc.id, click: nextClick });
+              emit('NPC_CLICKED', {
+                username, uuid: bot.player?.uuid || bot.uuid || null,
+                npcName, npcUuid: npc.uuid ?? null, entityId: npc.id, click: nextClick
+              });
             }).catch(error => fail(bot, `NPC interaction failed: ${error.message}`));
           } catch (error) { fail(bot, `NPC click failed: ${error.message}`); }
         }
-      } else if (stage === 'waiting-return' && hadNpcBeforeTransfer) {
+      } else if ((stage === 'waiting-return' || stage === 'settling-return') && hadNpcBeforeTransfer) {
+        if (!sawNpcDisappear) emit('NPC_ENTITY_UNTRACKED', { username, entityId: lastTrackedNpcEntity });
         sawNpcDisappear = true;
+        lastTrackedNpcEntity = null;
+        npcVisibleSince = 0;
       }
     }
   }, 250);
 
+  bot.on('login', () => emit('BOT_CONNECTED_TO_PROXY', {
+    username, uuid: bot.player?.uuid || bot.uuid || null, initialServer: 'hub'
+  }));
   bot.on('spawn', () => {
     // Paper 1.21.4 gates normal interaction packet dispatch until this vanilla client-load
     // acknowledgement arrives. Mineflayer 4.31.0 does not emit it itself.
     bot._client.write('player_loaded', {});
-    emit('CLIENT_PLAYER_LOADED_SENT', { username, respawn: stage !== 'connecting' });
+    lastPlayerLoadedAt = Date.now();
+    if (returnCommandAt > 0) returnSpawnAt = lastPlayerLoadedAt;
+    emit('CLIENT_PLAYER_LOADED_SENT', {
+      username, respawn: stage !== 'connecting', returnSpawnAt: returnSpawnAt || null
+    });
+    maybeRequestLobbyReturn();
   });
   bot.once('spawn', () => {
     stage = 'spawned';
@@ -112,21 +165,25 @@ function runBot(index) {
   });
   bot.on('messagestr', message => {
     emit('CHAT_MESSAGE', { username, message: message.slice(0, 240) });
+    if (message === `${username} joined the game`) {
+      lastJoinGameAt = Date.now();
+      emit('CLIENT_SERVER_JOIN_OBSERVED', { username, atMs: lastJoinGameAt });
+      if (returnCommandAt > 0) {
+        returnJoinAt = lastJoinGameAt;
+        emit('CLIENT_HUB_JOIN_OBSERVED', { username, atMs: returnJoinAt });
+      }
+      maybeRequestLobbyReturn();
+    }
     const joined = message.match(/You joined Mace Roulette match (\d+)/);
     if (joined) {
       joinedMatches++;
       emit('MATCH_ADMITTED_MESSAGE', { username, matchId: Number(joined[1]), admission: joinedMatches });
       const willReturn = roundTripFirst && index === first && joinedMatches === 1;
       if (willReturn) {
+        returnPlanned = true;
+        firstAdmissionAt = Date.now();
         stage = 'waiting-return';
-        setTimeout(() => {
-          if (!failed && bot.entity) {
-            // Bypass the identically named Velocity admin command and invoke the backend Paper plugin's
-            // player-safe lobby flow, which detaches/restores match membership before proxy transfer.
-            bot.chat('/maceroulette:mrnetwork lobby');
-            emit('LOBBY_RETURN_REQUESTED', { username, command: '/maceroulette:mrnetwork lobby' });
-          }
-        }, 750);
+        maybeRequestLobbyReturn();
       } else {
         const expected = roundTripFirst && index === first ? 2 : 1;
         if (joinedMatches >= expected) {
