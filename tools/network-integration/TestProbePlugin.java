@@ -48,13 +48,14 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
                     getLogger().info("MRTEST_CITIZENS_RIGHT_CLICK npcId="
                             + npc.getClass().getMethod("getId").invoke(npc) + " npcUuid="
                             + npc.getClass().getMethod("getUniqueId").invoke(npc) + " clicker="
-                            + clicker.getClass().getMethod("getUniqueId").invoke(clicker));
+                            + clicker.getClass().getMethod("getUniqueId").invoke(clicker) + " cancelled="
+                            + event.getClass().getMethod("isCancelled").invoke(event));
                 } catch (ReflectiveOperationException failure) {
                     getLogger().log(Level.WARNING, "MRTEST_CITIZENS_CLICK_PROBE_FAILED", failure);
                 }
             };
             getServer().getPluginManager().registerEvent(eventType, listener, EventPriority.MONITOR,
-                    executor, this, true);
+                    executor, this, false);
         } catch (ReflectiveOperationException failure) {
             getLogger().log(Level.WARNING, "MRTEST_CITIZENS_CLICK_PROBE_UNAVAILABLE", failure);
         }
