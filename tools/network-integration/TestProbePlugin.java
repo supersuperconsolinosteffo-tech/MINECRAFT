@@ -17,8 +17,11 @@ import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.EntityType;
+import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.plugin.EventExecutor;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -28,7 +31,33 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
     @Override public void onEnable() {
         saveDefaultConfig();
         getServer().getPluginManager().registerEvents(this, this);
+        if ("frontend".equals(getConfig().getString("role"))) registerCitizensClickProbe();
         getLogger().info("MRTEST_PROBE_READY role=" + getConfig().getString("role", "unknown"));
+    }
+
+    private void registerCitizensClickProbe() {
+        try {
+            Class<?> raw = Class.forName("net.citizensnpcs.api.event.NPCRightClickEvent");
+            if (!Event.class.isAssignableFrom(raw)) throw new IllegalStateException("Citizens click event is not a Bukkit Event");
+            @SuppressWarnings("unchecked") Class<? extends Event> eventType = (Class<? extends Event>) raw;
+            Listener listener = new Listener() { };
+            EventExecutor executor = (registered, event) -> {
+                try {
+                    Object npc = event.getClass().getMethod("getNPC").invoke(event);
+                    Object clicker = event.getClass().getMethod("getClicker").invoke(event);
+                    getLogger().info("MRTEST_CITIZENS_RIGHT_CLICK npcId="
+                            + npc.getClass().getMethod("getId").invoke(npc) + " npcUuid="
+                            + npc.getClass().getMethod("getUniqueId").invoke(npc) + " clicker="
+                            + clicker.getClass().getMethod("getUniqueId").invoke(clicker));
+                } catch (ReflectiveOperationException failure) {
+                    getLogger().log(Level.WARNING, "MRTEST_CITIZENS_CLICK_PROBE_FAILED", failure);
+                }
+            };
+            getServer().getPluginManager().registerEvent(eventType, listener, EventPriority.MONITOR,
+                    executor, this, true);
+        } catch (ReflectiveOperationException failure) {
+            getLogger().log(Level.WARNING, "MRTEST_CITIZENS_CLICK_PROBE_UNAVAILABLE", failure);
+        }
     }
 
     @EventHandler public void onJoin(PlayerJoinEvent event) {

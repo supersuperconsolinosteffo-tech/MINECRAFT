@@ -531,6 +531,18 @@ def main() -> int:
         return 0
     except Exception as failure:
         diagnostic = {"passed": False, "error_type": failure.__class__.__name__, "error": str(failure)}
+        relevant = re.compile(r"MRTEST_|Citizens|network-op|request=|ADMISSION|reservation|transfer|ERROR|WARN|exception|Exception", re.I)
+        process_diagnostics = {}
+        secret_value = locals().get("secret")
+        for process in locals().get("servers", []):
+            lines = [line for line in process.history if relevant.search(line)]
+            if secret_value:
+                lines = [line.replace(secret_value, "[REDACTED]") for line in lines]
+            process_diagnostics[process.name] = lines[-80:]
+        diagnostic["server_diagnostics"] = process_diagnostics
+        if process_diagnostics:
+            excerpts = "\n".join(f"[{name}] {line}" for name, lines in process_diagnostics.items() for line in lines[-30:])
+            print("ACCEPTANCE SERVER DIAGNOSTICS:\n" + excerpts[-6500:], file=sys.stderr)
         artifact_dir = getattr(args, "artifact_dir", None)
         if artifact_dir:
             try:

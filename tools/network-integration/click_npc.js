@@ -81,7 +81,7 @@ function runBot(index) {
 
   bot.once('spawn', () => {
     stage = 'spawned';
-    emit('BOT_SPAWNED', { username, uuid: bot.uuid });
+    emit('BOT_SPAWNED', { username, uuid: bot.player?.uuid || bot.uuid || null });
   });
   bot.on('messagestr', message => {
     const joined = message.match(/You joined Mace Roulette match (\d+)/);
