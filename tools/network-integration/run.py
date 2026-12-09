@@ -694,15 +694,18 @@ def main() -> int:
                     if '"event":"CHAT_MESSAGE"' not in line or re.search(
                             r"mace roulette|match|connect|request|network|entry", line, re.I):
                         client_flow.append(f"[{name}] {line}")
-            print("ACCEPTANCE CLIENT DIAGNOSTICS:\n" + "\n".join(client_flow[-24:])[-2200:], file=sys.stderr)
+            print("ACCEPTANCE CLIENT DIAGNOSTICS:\n" + "\n".join(client_flow[-14:])[-1400:], file=sys.stderr)
         server_flow = []
         for process in locals().get("servers", []):
-            flow_pattern = re.compile(r"\[network-op\]|match-provision|MRTEST_CITIZENS_RIGHT_CLICK|MRTEST_PLAYER_INTERACT|"
-                                      r"MRTEST_USE_ENTITY|MRTEST_CLIENT_LOADED|Citizens interaction rejected|"
-                                      r"ADMISSION|RESERVATION|TRANSFER|ARRIVAL", re.I)
-            server_flow.extend(f"[{process.name}] {line}" for line in process.history if flow_pattern.search(line))
+            flow_pattern = re.compile(r"\[network-op\].*stage=(?:BACKEND_RESERVATION|BACKEND_ADMISSION|"
+                                      r"BACKEND_ARRIVAL|CONNECTION_RESULT|PROXY_RESULT)|match-provision.*stage=READY|"
+                                      r"Verified backend arrival|Could not connect to the Mace Roulette backend|"
+                                      r"Backend rejected verified-connection admission|"
+                                      r"Admission confirmation failed|Player .* disconnected", re.I)
+            relevant = [line for line in process.history if flow_pattern.search(line)]
+            server_flow.extend(f"[{process.name}] {line[:420]}" for line in relevant[-8:])
         if server_flow:
-            print("ACCEPTANCE CORRELATED SERVER FLOW:\n" + "\n".join(server_flow[-24:])[-2600:], file=sys.stderr)
+            print("ACCEPTANCE CORRELATED SERVER FLOW:\n" + "\n".join(server_flow[-12:])[-2600:], file=sys.stderr)
         artifact_dir = getattr(args, "artifact_dir", None)
         if artifact_dir:
             try:

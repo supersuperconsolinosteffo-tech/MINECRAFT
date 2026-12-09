@@ -141,7 +141,9 @@ function runBot(index) {
     }
   });
   bot.on('error', error => emit('BOT_ERROR', { username, message: error.message }));
-  bot.on('kicked', reason => emit('BOT_KICKED', { username, reason: String(reason).slice(0, 300) }));
+  bot.on('kicked', reason => emit('BOT_KICKED', {
+    username, reason: (typeof reason === 'string' ? reason : JSON.stringify(reason)).slice(0, 600)
+  }));
   bot.on('end', reason => {
     clearInterval(timer);
     if (!failed && completed < count) fail(bot, `connection ended before admission: ${reason || 'unknown'}`);
