@@ -74,8 +74,11 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
 
     @EventHandler public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
+        Location joinLocation = player.getLocation();
+        Location worldSpawn = player.getWorld().getSpawnLocation();
         getLogger().info("MRTEST_PLAYER_JOIN role=" + getConfig().getString("role", "unknown")
-                + " uuid=" + player.getUniqueId() + " world=" + player.getWorld().getName());
+                + " uuid=" + player.getUniqueId() + " world=" + player.getWorld().getName()
+                + " xyz=" + xyz(joinLocation) + " worldSpawn=" + xyz(worldSpawn));
         installPacketTap(player);
     }
 

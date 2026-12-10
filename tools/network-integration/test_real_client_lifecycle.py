@@ -38,6 +38,7 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("BOT_POSITIONED_FOR_NPC_CLICK", client)
         self.assertIn("mrtest verify-position", runner)
         self.assertIn("MRTEST_PLAYER_POSITION_VERIFIED", probe)
+        self.assertIn("worldSpawn=", probe)
         self.assertNotIn("player.teleport(", probe)
         self.assertIn("world.setSpawnLocation", probe)
         self.assertIn("spawn-radius=2", runner)

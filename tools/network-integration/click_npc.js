@@ -167,7 +167,7 @@ function runBot(index) {
               outOfReachEntityId = npc.id;
               emit('NPC_OUT_OF_REACH', { username, entityId: npc.id, distanceSquared });
             }
-            if (walkStarted && Date.now() - lastWalkProgressAt >= 2000) {
+            if (walkStarted && Date.now() - lastWalkProgressAt >= 500) {
               lastWalkProgressAt = Date.now();
               emit('NPC_WALKING_PROGRESS', {
                 username, entityId: npc.id, playerPosition: vec3Json(playerPosition),
