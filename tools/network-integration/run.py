@@ -878,10 +878,16 @@ def main() -> int:
             lines = matching[-40:] if matching else process.history[-20:]
             if secret_value:
                 lines = [line.replace(secret_value, "[REDACTED]") for line in lines]
-            error_lines = [line for line in process.history
-                           if re.search(r"\b(?:ERROR|WARN|Exception|Caused by:|failed|rejected|disconnect)\b", line, re.I)]
+            error_indexes = [index for index, line in enumerate(process.history)
+                             if re.search(r"\b(?:ERROR|Exception|Caused by:|failed|rejected|disconnect)\b", line, re.I)]
+            error_lines = [process.history[index] for index in error_indexes]
+            context_indexes = sorted({context_index for index in error_indexes[-4:]
+                                      for context_index in range(max(0, index - 3),
+                                                                 min(len(process.history), index + 5))})
+            error_context = [process.history[index] for index in context_indexes]
             process_diagnostics[process.name] = {"captured_lines": len(process.history),
-                                                   "relevant": lines, "errors": error_lines[-20:]}
+                                                   "relevant": lines, "errors": error_lines[-20:],
+                                                   "error_context": error_context[-40:]}
         diagnostic["server_diagnostics"] = process_diagnostics
         correlated_players = {}
         trace_snapshots = {Path(name).stem: lines for name, lines in client_diagnostics.items()
@@ -932,7 +938,11 @@ def main() -> int:
         if process_diagnostics:
             excerpts = "\n".join(f"[{name}] {line}" for name, info in process_diagnostics.items()
                                  for line in info["relevant"][-12:])
+            error_excerpts = "\n".join(f"[{name}] {line}" for name, info in process_diagnostics.items()
+                                       for line in info["error_context"][-16:])
             print("ACCEPTANCE SERVER DIAGNOSTICS:\n" + excerpts[-2200:], file=sys.stderr)
+            if error_excerpts:
+                print("ACCEPTANCE ERROR CONTEXT:\n" + error_excerpts[-4000:], file=sys.stderr)
         if client_diagnostics:
             client_flow = []
             for name, lines in client_diagnostics.items():
