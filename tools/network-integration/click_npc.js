@@ -134,7 +134,7 @@ function runBot(index) {
         const dz = playerPosition.z - targetPosition.z;
         const distanceSquared = dx * dx + dy * dy + dz * dz;
         if (!positionReady) {
-          if (distanceSquared <= 4) {
+          if (distanceSquared <= 6.25) {
             positionReady = true;
             bot.setControlState('forward', false);
             bot.setControlState('sprint', false);
@@ -149,7 +149,7 @@ function runBot(index) {
               walkingNpcEntityId = npc.id;
               emit('NPC_WALKING_STARTED', {
                 username, entityId: npc.id, playerPosition: vec3Json(playerPosition),
-                targetPosition: vec3Json(targetPosition), mode: 'walk-only'
+                targetPosition: vec3Json(targetPosition), distanceSquared, mode: 'walk-only'
               });
             }
             if (!walkStarted) {

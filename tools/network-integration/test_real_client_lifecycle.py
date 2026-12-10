@@ -33,6 +33,7 @@ class RealClientLifecycleTests(unittest.TestCase):
         runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")
         self.assertIn("BOT_POSITIONED_FOR_NPC_CLICK", client)
         self.assertIn("if (!positionReady)", client)
+        self.assertIn("distanceSquared <= 6.25", client)
         self.assertIn("armedUsers.has(username)", client)
         self.assertIn("BOT_POSITIONED_FOR_NPC_CLICK", client)
         self.assertIn("mrtest verify-position", runner)
