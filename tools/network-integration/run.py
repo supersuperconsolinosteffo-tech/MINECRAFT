@@ -532,22 +532,24 @@ def main() -> int:
                                         if event.get("event") == "BOT_SPAWNED" and event.get("uuid")), None)
                     if not player_uuid:
                         continue
-                    hub_server.send(f"mrtest position {npc_id} {username}")
+                    client_position_line = wait_file_pattern(
+                        client_rest_log,
+                        rf'"event":"BOT_POSITIONED_FOR_NPC_CLICK","username":"{username}"',
+                        60, f"real Mineflayer walking reached Citizens NPC range for {username}")
+                    hub_server.send(f"mrtest verify-position {npc_id} {username}")
                     positioned_line = hub_server.wait_for(
-                        rf"MRTEST_PLAYER_POSITIONED player={re.escape(player_uuid)} username={username} "
-                        rf"npcId={npc_id} distanceSquared=([0-9.]+)",
-                        20, f"place {username} within genuine NPC interaction range")
+                        rf"MRTEST_PLAYER_POSITION_VERIFIED player={re.escape(player_uuid)} username={username} "
+                        rf"npcId={npc_id} distanceSquared=([0-9.]+) onGround=true",
+                        20, f"verify {username}'s real grounded position within genuine NPC interaction range")
                     distance = float(re.search(r"distanceSquared=([0-9.]+)", positioned_line).group(1))
                     if distance > 6.25:
-                        raise AcceptanceError(f"Paper positioned {username} outside interaction range: {positioned_line}")
-                    if "clientAcknowledged=true" not in positioned_line:
-                        raise AcceptanceError(f"Paper positioning did not wait for the client teleport acknowledgement: {positioned_line}")
+                        raise AcceptanceError(f"real client {username} is outside interaction range: {positioned_line}")
                     if not client_rest.stdin:
                         raise AcceptanceError("Mineflayer command pipe closed before clients were armed")
                     client_rest.stdin.write(f"ARM {username}\n")
                     client_rest.stdin.flush()
-                    positioned_players[username] = {"uuid": player_uuid, "log": positioned_line,
-                                                    "armed_for_click": True}
+                    positioned_players[username] = {"uuid": player_uuid, "client_walk": client_position_line,
+                                                    "server_verify": positioned_line, "armed_for_click": True}
                 if client_rest.poll() is not None and len(positioned_players) < len(expected_names):
                     raise AcceptanceError(f"Mineflayer clients exited before all test players were positioned: "
                                           f"positioned={sorted(positioned_players)}")
@@ -557,8 +559,30 @@ def main() -> int:
                 raise AcceptanceError(f"timed out positioning each real client near the Citizens NPC: "
                                       f"positioned={sorted(positioned_players)}")
             evidence["stages"]["players_positioned_for_genuine_npc_clicks"] = {
-                "passed": True, "npc_id": int(npc_id), "players": positioned_players}
+                "passed": True, "npc_id": int(npc_id), "players": positioned_players,
+                "positioning_method": "real Mineflayer pathfinding; no server-side player teleport"}
             wait_file_pattern(client_rest_log, r'"event":"ALL_BOTS_ACCEPTED"', 300, "eleven real Mineflayer NPC transfers")
+            client_events = []
+            for log_path in (client_one_log, client_rest_log):
+                client_events.extend(json.loads(line) for line in log_path.read_text(
+                    encoding="utf-8").splitlines() if line.strip())
+            bot_uuids = {event["username"]: event.get("uuid") for event in client_events
+                         if event.get("event") == "BOT_SPAWNED"}
+            expected_usernames = {f"MRTest{index:02d}" for index in range(1, 13)}
+            if set(bot_uuids) != expected_usernames or any(not bot_uuids[name] for name in expected_usernames):
+                raise AcceptanceError(f"not all twelve real Mineflayer clients spawned with UUIDs: {bot_uuids}")
+            for username in sorted(expected_usernames - {"MRTest01"}):
+                user_events = [event for event in client_events if event.get("username") == username]
+                positioned_at = next((index for index, event in enumerate(user_events)
+                                      if event.get("event") == "BOT_POSITIONED_FOR_NPC_CLICK"), None)
+                armed_at = next((index for index, event in enumerate(user_events)
+                                 if event.get("event") == "BOT_ARMED_FOR_NPC_CLICK"), None)
+                clicked_at = next((index for index, event in enumerate(user_events)
+                                   if event.get("event") == "NPC_CLICKED"), None)
+                if positioned_at is None or armed_at is None or clicked_at is None or not positioned_at < armed_at < clicked_at:
+                    raise AcceptanceError(f"{username} did not walk, verify, arm and then click in order: {user_events}")
+                if "NPC_PATHFINDING_STARTED" not in [event.get("event") for event in user_events]:
+                    raise AcceptanceError(f"{username} did not use real pathfinding movement toward Citizens")
             report_deadline = time.monotonic() + 150
             report_data = {}
             report_line = ""
@@ -586,6 +610,17 @@ def main() -> int:
                            or match.get("assassin") not in match.get("members", []) for match in matches)):
                 raise AcceptanceError(f"expected two active matches in ATTACK with delivered weapons and 4+8 real players; got {matches}")
             ids = sorted(match["id"] for match in matches)
+            username_by_uuid = {player_uuid: username for username, player_uuid in bot_uuids.items()}
+            survivors_by_match = {}
+            for match in matches:
+                roster = [username_by_uuid[player_uuid] for player_uuid in match.get("members", [])
+                          if player_uuid in username_by_uuid]
+                if len(roster) != len(match.get("members", [])):
+                    raise AcceptanceError(f"backend match {match['id']} contains an unknown Mineflayer UUID")
+                survivor = "MRTest01" if "MRTest01" in roster else sorted(roster)[0]
+                survivors_by_match[match["id"]] = {
+                    "username": survivor, "uuid": bot_uuids[survivor],
+                    "generation": match["generation"], "members": sorted(roster)}
             backend_server.send(f"mrtest isolation {ids[0]} {ids[1]}")
             isolation_line = backend_server.wait_for(r"MRTEST_ISOLATION .*distinctWorlds=true blockIsolated=true", 30,
                                               "same-process match world isolation")
@@ -693,8 +728,72 @@ def main() -> int:
             evidence["stages"]["per_player_correlated_traces"] = {
                 "passed": True, "files": sorted(path.name for path in client_trace_dir.glob("MRTest*.jsonl")),
                 "players": 12, "request_admissions": len(completed)}
+
+            # Finish both real matches through the normal PlayerQuit -> elimination -> winner ->
+            # GameManager cleanup -> backend world retirement path. Only actual Mineflayer clients
+            # are closed; no Bukkit event or admission callback is invoked by the probe.
+            survivors = {details["username"] for details in survivors_by_match.values()}
+            leaving_players = sorted(expected_usernames - survivors)
+            velocity_return_cursor = len(servers[2].history)
+            for username in leaving_players:
+                process = client_one if username == "MRTest01" else client_rest
+                if not process.stdin:
+                    raise AcceptanceError(f"Mineflayer input closed before lifecycle quit for {username}")
+                process.stdin.write(f"QUIT {username}\n")
+                process.stdin.flush()
+            for username in leaving_players:
+                log_path = client_one_log if username == "MRTest01" else client_rest_log
+                wait_file_pattern(log_path,
+                    rf'"event":"BOT_QUIT_REQUESTED_FOR_MATCH_COMPLETION","username":"{username}"',
+                    20, f"request real client disconnect for {username}")
+                backend_server.wait_for(
+                    rf"MRTEST_PLAYER_QUIT role=backend uuid={re.escape(bot_uuids[username])}",
+                    30, f"observe server-side disconnect elimination for {username}")
+            cleanup_lines = {}
+            for match in matches:
+                match_id = int(match["id"])
+                generation = int(match["generation"])
+                cleanup_lines[match_id] = backend_server.wait_for(
+                    rf"match-retire id={match_id} generation={generation} "
+                    r"stage=RETIRED cleanup=COMPLETE",
+                    90, f"complete runtime and world cleanup for match {match_id}")
+            survivors_returned = {}
+            for match_id, survivor in sorted(survivors_by_match.items()):
+                player_uuid = survivor["uuid"]
+                velocity_return = wait_server_history_after(
+                    servers[2], velocity_return_cursor,
+                    rf"stage=POST_CONNECT_EVENT player={re.escape(player_uuid)} server=hub pending=false",
+                    60, f"Velocity returns match {match_id} survivor {survivor['username']} to the Hub")
+                trace_path = client_trace_dir / f"{survivor['username']}.jsonl"
+                client_return = wait_file_pattern(
+                    trace_path,
+                    r'"event":"CLIENT_HUB_JOIN_OBSERVED".*"source":"match-cleanup"',
+                    60, f"real client observes match-cleanup Hub return for {survivor['username']}")
+                trace_events = [json.loads(line) for line in trace_path.read_text(
+                    encoding="utf-8", errors="replace").splitlines() if line]
+                if any(event.get("event") in {"BOT_KICKED", "BOT_FAILED"} for event in trace_events):
+                    raise AcceptanceError(f"surviving client {survivor['username']} was unexpectedly kicked or failed")
+                survivors_returned[match_id] = {"username": survivor["username"], "uuid": player_uuid,
+                    "velocity_return": velocity_return, "client_return": client_return}
+            correlation = str(uuid.uuid4())
+            backend_server.send(f"mrtest report {correlation}")
+            final_report_line = backend_server.wait_for(
+                rf"MRTEST_REPORT correlation={correlation} data=", 30,
+                "verify backend registry has no active match entries after cleanup")
+            final_report = json.loads(final_report_line.split(" data=", 1)[1])
+            if final_report.get("activeMatches") != 0 or final_report.get("matches") != []:
+                raise AcceptanceError(f"backend retained active match resources after cleanup: {final_report}")
+            evidence["stages"]["both_match_lifecycles_completed_cleanup_and_returned"] = {
+                "passed": True, "matches": [
+                    {"id": int(match["id"]), "generation": int(match["generation"]),
+                     "starting_members": len(match["members"]), "game_state_before_completion": match["gameState"],
+                     "survivor": survivors_by_match[match["id"]]["username"],
+                     "cleanup": cleanup_lines[int(match["id"])]}
+                    for match in matches],
+                "survivors_returned_to_hub": survivors_returned,
+                "final_backend_report": final_report_line}
             evidence["limitations"].extend([
-                "This harness does not yet exercise match completion, elimination, spectator Play Again, process restart recovery, stale-ticket fault injection, or crash-time world/player-state reconciliation.",
+                "This harness does not yet exercise spectator Play Again, process restart recovery, stale-ticket fault injection, or crash-time world/player-state reconciliation.",
                 "The runtime lock must be built from the exact staging jars and checked-in deployment stack; a successful smoke run is not a release or production deployment."])
         finally:
             for proc in client_processes:
@@ -794,6 +893,7 @@ def main() -> int:
                     "CLIENT_SERVER_JOIN_OBSERVED", "NPC_ENTITY_TRACKED", "NPC_OUT_OF_REACH",
                     "USE_ENTITY_PACKET_WRITE", "NPC_CLICKED", "NPC_DUPLICATE_CLICK_SENT", "MATCH_ADMITTED_MESSAGE",
                     "LOBBY_RETURN_REQUESTED", "CLIENT_HUB_JOIN_OBSERVED", "RETURNED_TO_HUB",
+                    "NPC_PATHFINDING_STARTED", "BOT_POSITIONED_FOR_NPC_CLICK",
                     "BOT_ARMED_FOR_NPC_CLICK", "BOT_ACCEPTED", "BOT_KICKED", "BOT_FAILED"}]
                 server_lines = [line for line in all_server_lines if player_uuid and player_uuid in line
                                 and re.search(r"stage=|MRTEST_USE_ENTITY|MRTEST_PLAYER_INTERACT|"
@@ -875,6 +975,24 @@ def wait_file_pattern(path: Path, pattern: str, timeout: float, label: str) -> s
         time.sleep(0.25)
     tail = path.read_text(encoding="utf-8", errors="replace")[-5000:] if path.exists() else ""
     raise AcceptanceError(f"timeout waiting for {label}\n{tail}")
+
+
+def wait_server_history_after(server: Server, cursor: int, pattern: str,
+                              timeout: float, label: str) -> str:
+    compiled = re.compile(pattern)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for line in server.history[cursor:]:
+            if compiled.search(line):
+                return line
+        if server.process and server.process.poll() is not None:
+            raise AcceptanceError(f"{server.name} exited while waiting for {label}")
+        try:
+            server.lines.get(timeout=min(0.25, max(0.01, deadline - time.monotonic())))
+        except queue.Empty:
+            pass
+    tail = "\n".join(server.history[cursor:][-30:])
+    raise AcceptanceError(f"timeout waiting for {server.name}: {label}\n{tail}")
 
 if __name__ == "__main__":
     raise SystemExit(main())

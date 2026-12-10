@@ -3,8 +3,11 @@
   "private": true,
   "version": "1.0.0",
   "description": "Offline-protocol Mineflayer clients for isolated Mace Roulette integration tests",
-  "engines": { "node": ">=20 <27" },
+  "engines": {
+    "node": ">=20 <27"
+  },
   "dependencies": {
-    "mineflayer": "4.31.0"
+    "mineflayer": "4.31.0",
+    "mineflayer-pathfinder": "2.4.5"
   }
 }

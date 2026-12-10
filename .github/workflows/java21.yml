@@ -166,10 +166,12 @@ jobs:
 
       - name: Validate isolated Minecraft integration harness
         run: |
-          python3 -m py_compile tools/network-integration/run.py tools/network-integration/acquire_runtime.py
+          python3 -m py_compile tools/network-integration/run.py tools/network-integration/acquire_runtime.py \
+            tools/network-integration/test_real_client_lifecycle.py
           python3 tools/network-integration/test_acquire_runtime.py
           python3 tools/network-integration/test_probe_packaging.py
           python3 tools/network-integration/test_config_editing.py
+          python3 tools/network-integration/test_real_client_lifecycle.py
           node --check tools/network-integration/click_npc.js
           mkdir -p "$RUNNER_TEMP/mr-network-client"
           cp tools/network-integration/package.json tools/network-integration/package-lock.json \

@@ -354,15 +354,24 @@ public final class NetworkBackendRegistry implements AutoCloseable {
         if (!runtimeClean) {
             cleanShutdown = false;
             aggregate.recordCleanupResult(CleanupResult.unknown("runtime recovery incomplete"));
+            plugin.getLogger().severe("[network-op] match-retire id=" + id + " generation="
+                    + entry.world.generation() + " stage=RUNTIME_SHUTDOWN result=UNKNOWN");
             return;
         }
+        plugin.getLogger().info("[network-op] match-retire id=" + id + " generation="
+                + entry.world.generation() + " stage=RUNTIME_SHUTDOWN result=COMPLETE");
         for (MatchAggregate.MembershipView member : aggregate.memberships()) {
             if (member.state() != MembershipState.DEPARTED) aggregate.depart(member.token());
         }
         CleanupResult worldResult = worlds.destroy(entry.world);
         aggregate.recordCleanupResult(worldResult);
+        plugin.getLogger().info("[network-op] match-retire id=" + id + " generation="
+                + entry.world.generation() + " stage=WORLD_DESTROY cleanup=" + worldResult.status()
+                + " detail=" + worldResult.detail().replaceAll("[\\r\\n\\t]", " "));
         if (worldResult.isComplete() && allocator.retireClosed(new MatchId(id))) {
             entries.remove(id, entry);
+            plugin.getLogger().info("[network-op] match-retire id=" + id + " generation="
+                    + entry.world.generation() + " stage=RETIRED cleanup=COMPLETE");
             for (UUID playerId : returnPlayers) {
                 if (Bukkit.getPlayer(playerId) != null) {
                     plugin.getServer().getScheduler().runTaskAsynchronously(plugin,

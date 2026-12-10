@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 const mineflayer = require('mineflayer');
+const { pathfinder, Movements, goals } = require('mineflayer-pathfinder');
 const readline = require('node:readline');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -15,6 +16,7 @@ const first = Number(firstText);
 const count = Number(countText);
 const roundTripFirst = roundTripText === 'true';
 const bots = [];
+const botByUsername = new Map();
 const armedUsers = new Set();
 let completed = 0;
 let failed = false;
@@ -36,7 +38,9 @@ function npcEntity(bot) {
 function runBot(index) {
   const username = `MRTest${String(index).padStart(2, '0')}`;
   const bot = mineflayer.createBot({ host, port, username, auth: 'offline', version: '1.21.4' });
+  bot.loadPlugin(pathfinder);
   bots.push(bot);
+  botByUsername.set(username, bot);
   let stage = 'connecting';
   let joinedMatches = 0;
   let hadNpcBeforeTransfer = false;
@@ -46,7 +50,11 @@ function runBot(index) {
   let nextClick = 0;
   let lastTrackedNpcEntity = null;
   let outOfReachEntityId = null;
+  let pathfinderNpcEntityId = null;
+  let positionReady = roundTripFirst && index === first;
   let returnCommandAt = 0;
+  let serverJoinCount = 0;
+  let lastReportedHubJoinCount = 0;
   let returnSpawnAt = 0;
   let returnJoinAt = 0;
   let firstAdmissionAt = 0;
@@ -122,6 +130,39 @@ function runBot(index) {
         const dy = playerPosition.y - targetPosition.y;
         const dz = playerPosition.z - targetPosition.z;
         const distanceSquared = dx * dx + dy * dy + dz * dz;
+        if (!positionReady) {
+          if (pathfinderNpcEntityId !== npc.id) {
+            pathfinderNpcEntityId = npc.id;
+            const movements = new Movements(bot);
+            movements.canDig = false;
+            movements.allow1by1towers = false;
+            movements.allowParkour = false;
+            movements.allowSprinting = false;
+            bot.pathfinder.setMovements(movements);
+            bot.pathfinder.setGoal(new goals.GoalNear(
+              targetPosition.x, targetPosition.y, targetPosition.z, 1.5
+            ));
+            emit('NPC_PATHFINDING_STARTED', {
+              username, entityId: npc.id, playerPosition: playerPosition.toJSON(),
+              targetPosition: targetPosition.toJSON(), mode: 'walk-only'
+            });
+          }
+          if (distanceSquared <= 4 && bot.entity.onGround) {
+            positionReady = true;
+            bot.pathfinder.setGoal(null);
+            emit('BOT_POSITIONED_FOR_NPC_CLICK', {
+              username, entityId: npc.id, playerPosition: playerPosition.toJSON(),
+              targetPosition: targetPosition.toJSON(), distanceSquared, onGround: true
+            });
+          } else {
+            if (distanceSquared > 6.25 && outOfReachEntityId !== npc.id) {
+              outOfReachEntityId = npc.id;
+              emit('NPC_OUT_OF_REACH', { username, entityId: npc.id, distanceSquared });
+            }
+            npcVisibleSince = 0;
+            return;
+          }
+        }
         if (distanceSquared > 6.25) {
           if (outOfReachEntityId !== npc.id) {
             outOfReachEntityId = npc.id;
@@ -192,10 +233,21 @@ function runBot(index) {
     emit('CHAT_MESSAGE', { username, message: message.slice(0, 240) });
     if (message === `${username} joined the game`) {
       lastJoinGameAt = Date.now();
-      emit('CLIENT_SERVER_JOIN_OBSERVED', { username, atMs: lastJoinGameAt });
-      if (returnCommandAt > 0) {
+      serverJoinCount++;
+      emit('CLIENT_SERVER_JOIN_OBSERVED', { username, atMs: lastJoinGameAt, ordinal: serverJoinCount });
+      const expectedAdmissions = roundTripFirst && index === first ? 2 : 1;
+      if (returnCommandAt > 0 && returnJoinAt === 0 && serverJoinCount >= 3) {
         returnJoinAt = lastJoinGameAt;
-        emit('CLIENT_HUB_JOIN_OBSERVED', { username, atMs: returnJoinAt });
+        lastReportedHubJoinCount = serverJoinCount;
+        emit('CLIENT_HUB_JOIN_OBSERVED', { username, atMs: returnJoinAt, source: 'lobby-command' });
+        if (lastPlayerLoadedAt < lastJoinGameAt) sendPlayerLoaded('hub-join');
+      } else if (joinedMatches >= expectedAdmissions
+          && serverJoinCount >= expectedAdmissions * 2 + 1
+          && serverJoinCount > lastReportedHubJoinCount) {
+        lastReportedHubJoinCount = serverJoinCount;
+        emit('CLIENT_HUB_JOIN_OBSERVED', {
+          username, atMs: lastJoinGameAt, source: 'match-cleanup', ordinal: serverJoinCount
+        });
         if (lastPlayerLoadedAt < lastJoinGameAt) sendPlayerLoaded('hub-join');
       }
       maybeRequestLobbyReturn();
@@ -246,6 +298,11 @@ input.on('line', line => {
   if (command === 'ARM' && /^MRTest(?:0[1-9]|1[0-2])$/.test(username || '')) {
     armedUsers.add(username);
     emit('BOT_ARMED_FOR_NPC_CLICK', { username });
+  } else if (command === 'QUIT' && /^MRTest(?:0[1-9]|1[0-2])$/.test(username || '')) {
+    const bot = botByUsername.get(username);
+    if (!bot) return;
+    emit('BOT_QUIT_REQUESTED_FOR_MATCH_COMPLETION', { username });
+    try { bot.quit('acceptance match completion'); } catch (_) { }
   } else if (command === 'STOP') {
     for (const bot of bots) { try { bot.quit('acceptance test complete'); } catch (_) { } }
     setTimeout(() => process.exit(failed ? 1 : 0), 250);

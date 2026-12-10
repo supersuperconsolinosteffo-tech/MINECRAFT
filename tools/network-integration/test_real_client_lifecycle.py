@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Regression guards for real-client positioning and lifecycle acceptance evidence."""
+from __future__ import annotations
+import json
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+INTEGRATION = Path(__file__).resolve().parent
+
+
+class RealClientLifecycleTests(unittest.TestCase):
+    def test_pathfinder_is_pinned_and_uses_walk_only_movements(self):
+        package = json.loads((INTEGRATION / "package.json").read_text(encoding="utf-8"))
+        lock = json.loads((INTEGRATION / "package-lock.json").read_text(encoding="utf-8"))
+        self.assertEqual(package["dependencies"]["mineflayer-pathfinder"], "2.4.5")
+        self.assertEqual(lock["packages"][""]["dependencies"]["mineflayer-pathfinder"], "2.4.5")
+        self.assertEqual(lock["packages"]["node_modules/mineflayer-pathfinder"]["version"], "2.4.5")
+
+        client = (INTEGRATION / "click_npc.js").read_text(encoding="utf-8")
+        self.assertIn("bot.loadPlugin(pathfinder)", client)
+        self.assertIn("movements.canDig = false", client)
+        self.assertIn("movements.allow1by1towers = false", client)
+        self.assertIn("movements.allowParkour = false", client)
+        self.assertIn("movements.allowSprinting = false", client)
+        self.assertIn("bot.pathfinder.setGoal(new goals.GoalNear", client)
+        self.assertNotIn("bot.teleport", client)
+
+    def test_click_waits_for_client_walk_and_server_range_verification(self):
+        client = (INTEGRATION / "click_npc.js").read_text(encoding="utf-8")
+        probe = (INTEGRATION / "TestProbePlugin.java").read_text(encoding="utf-8")
+        runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")
+        self.assertIn("BOT_POSITIONED_FOR_NPC_CLICK", client)
+        self.assertIn("if (!positionReady)", client)
+        self.assertIn("armedUsers.has(username)", client)
+        self.assertIn("BOT_POSITIONED_FOR_NPC_CLICK", client)
+        self.assertIn("mrtest verify-position", runner)
+        self.assertIn("MRTEST_PLAYER_POSITION_VERIFIED", probe)
+        self.assertNotIn("player.teleport(", probe)
+        self.assertIn("distanceSquared > 6.25 || !onGround", probe)
+
+    def test_acceptance_requires_real_click_before_admission_and_cleans_both_matches(self):
+        runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")
+        probe = (INTEGRATION / "TestProbePlugin.java").read_text(encoding="utf-8")
+        client = (INTEGRATION / "click_npc.js").read_text(encoding="utf-8")
+        self.assertIn("NPC_ENTRY", runner)
+        self.assertIn("BACKEND_ADMISSION", runner)
+        self.assertIn("stage=RETIRED cleanup=COMPLETE", runner)
+        self.assertIn('"activeMatches") != 0', runner)
+        self.assertIn("BOT_QUIT_REQUESTED_FOR_MATCH_COMPLETION", client)
+        self.assertIn("match-cleanup", client)
+        self.assertIn("match-retire", (ROOT / "src/main/java/dev/maceroulette/game/NetworkBackendRegistry.java").read_text(
+            encoding="utf-8"))
+        self.assertIn("runtimeActive", probe)
+
+
+if __name__ == "__main__":
+    unittest.main()
