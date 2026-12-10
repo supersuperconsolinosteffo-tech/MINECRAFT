@@ -573,7 +573,9 @@ def main() -> int:
             evidence["stages"]["players_positioned_for_genuine_npc_clicks"] = {
                 "passed": True, "npc_id": int(npc_id), "players": positioned_players,
                 "positioning_method": "real Mineflayer pathfinding; no server-side player teleport"}
-            wait_file_pattern(client_rest_log, r'"event":"ALL_BOTS_ACCEPTED"', 300, "eleven real Mineflayer NPC transfers")
+            wait_client_file_event(client_rest_log, client_rest,
+                                   r'"event":"ALL_BOTS_ACCEPTED"',
+                                   300, "eleven real Mineflayer NPC transfers")
             client_events = []
             for log_path in (client_one_log, client_rest_log):
                 client_events.extend(json.loads(line) for line in log_path.read_text(
@@ -917,13 +919,18 @@ def main() -> int:
                 correlated_players[username] = {"uuid": player_uuid, "client_stages": relevant[-24:],
                                                  "server_stages": server_lines[-24:]}
         diagnostic["correlated_player_traces"] = correlated_players
-        for username in ("MRTest01", "MRTest02"):
-            trace = correlated_players.get(username)
-            if trace:
-                client_stages = ",".join(event.get("event", "") for event in trace["client_stages"][-10:])
-                server_stages = " | ".join(trace["server_stages"][-8:])
-                print(f"{username} uuid={trace['uuid']} client=[{client_stages}] "
-                      f"server=[{server_stages}]", file=sys.stderr)
+        player_summaries = []
+        for username, trace in sorted(correlated_players.items()):
+            events = trace["client_stages"][-12:]
+            client_stages = ",".join(event.get("event", "") for event in events)
+            failures = [str(event.get("reason") or event.get("message") or "")[:220]
+                        for event in events if event.get("event") in {"BOT_FAILED", "BOT_KICKED", "BOT_ERROR"}]
+            player_summaries.append({"username": username, "uuid": trace["uuid"],
+                                     "client_events": client_stages, "failures": failures,
+                                     "server_stages": trace["server_stages"][-4:]})
+        if player_summaries:
+            print("ACCEPTANCE PER-PLAYER SUMMARIES: " + json.dumps(player_summaries, separators=(",", ":"))[:10000],
+                  file=sys.stderr)
         if process_diagnostics:
             excerpts = "\n".join(f"[{name}] {line}" for name, info in process_diagnostics.items()
                                  for line in info["relevant"][-12:])
@@ -963,21 +970,18 @@ def main() -> int:
         if server_tail:
             print("ACCEPTANCE FAILURE SERVER TAIL:\n" + server_tail[-1800:], file=sys.stderr)
         concise_trace = {}
-        for username in ("MRTest01", "MRTest02"):
-            trace = correlated_players.get(username)
-            if not trace:
-                continue
+        for username, trace in sorted(correlated_players.items()):
             client_tail = [{key: event.get(key) for key in
                             ("at", "event", "uuid", "entityId", "npcUuid", "npcId", "click", "matchId",
                              "reason", "message", "mode", "distanceSquared", "clientOnGround", "onGround",
                              "sameWorld", "playerPosition", "targetPosition")
-                            if event.get(key) is not None} for event in trace["client_stages"][-7:]]
+                            if event.get(key) is not None} for event in trace["client_stages"][-5:]]
             concise_trace[username] = {"uuid": trace["uuid"], "client": client_tail,
-                                       "server": [line[:220] for line in trace["server_stages"][-4:]]}
+                                       "server": [line[:180] for line in trace["server_stages"][-2:]]}
         failure_text = f"ACCEPTANCE FAILED: {failure.__class__.__name__}: {failure}"
         if concise_trace:
-            failure_text += " | MRTest01/MRTest02 correlated trace=" + json.dumps(concise_trace, separators=(",", ":"))
-        print(failure_text[:6000], file=sys.stderr)
+            failure_text += " | correlated per-player traces=" + json.dumps(concise_trace, separators=(",", ":"))
+        print(failure_text[:12000], file=sys.stderr)
         return 1
 
 def wait_file_pattern(path: Path, pattern: str, timeout: float, label: str) -> str:
