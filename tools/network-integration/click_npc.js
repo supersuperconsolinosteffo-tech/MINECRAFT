@@ -15,6 +15,7 @@ const first = Number(firstText);
 const count = Number(countText);
 const roundTripFirst = roundTripText === 'true';
 const bots = [];
+const armedUsers = new Set();
 let completed = 0;
 let failed = false;
 
@@ -143,7 +144,9 @@ function runBot(index) {
           emit('RETURNED_TO_HUB', { username, npcEntityId: npc.id, joinedAt: returnJoinAt, loadedAt: returnSpawnAt });
           stage = 'spawned';
         }
-        if (stage === 'spawned' && joinedMatches === nextClick && nextClick < (roundTripFirst && index === first ? 2 : 1)) {
+        if (stage === 'spawned' && joinedMatches === nextClick
+            && ((roundTripFirst && index === first) || armedUsers.has(username))
+            && nextClick < (roundTripFirst && index === first ? 2 : 1)) {
           try {
             stage = 'aiming';
             bot.lookAt(npc.position.offset(0, 1, 0), true).then(async () => {
@@ -239,7 +242,11 @@ for (let offset = 0; offset < count; offset++) {
 
 const input = readline.createInterface({ input: process.stdin, terminal: false });
 input.on('line', line => {
-  if (line.trim() === 'STOP') {
+  const [command, username] = line.trim().split(/\s+/, 2);
+  if (command === 'ARM' && /^MRTest(?:0[1-9]|1[0-2])$/.test(username || '')) {
+    armedUsers.add(username);
+    emit('BOT_ARMED_FOR_NPC_CLICK', { username });
+  } else if (command === 'STOP') {
     for (const bot of bots) { try { bot.quit('acceptance test complete'); } catch (_) { } }
     setTimeout(() => process.exit(failed ? 1 : 0), 250);
   }

@@ -540,7 +540,14 @@ def main() -> int:
                     distance = float(re.search(r"distanceSquared=([0-9.]+)", positioned_line).group(1))
                     if distance > 6.25:
                         raise AcceptanceError(f"Paper positioned {username} outside interaction range: {positioned_line}")
-                    positioned_players[username] = {"uuid": player_uuid, "log": positioned_line}
+                    if "clientAcknowledged=true" not in positioned_line:
+                        raise AcceptanceError(f"Paper positioning did not wait for the client teleport acknowledgement: {positioned_line}")
+                    if not client_rest.stdin:
+                        raise AcceptanceError("Mineflayer command pipe closed before clients were armed")
+                    client_rest.stdin.write(f"ARM {username}\n")
+                    client_rest.stdin.flush()
+                    positioned_players[username] = {"uuid": player_uuid, "log": positioned_line,
+                                                    "armed_for_click": True}
                 if client_rest.poll() is not None and len(positioned_players) < len(expected_names):
                     raise AcceptanceError(f"Mineflayer clients exited before all test players were positioned: "
                                           f"positioned={sorted(positioned_players)}")
@@ -787,7 +794,7 @@ def main() -> int:
                     "CLIENT_SERVER_JOIN_OBSERVED", "NPC_ENTITY_TRACKED", "NPC_OUT_OF_REACH",
                     "USE_ENTITY_PACKET_WRITE", "NPC_CLICKED", "NPC_DUPLICATE_CLICK_SENT", "MATCH_ADMITTED_MESSAGE",
                     "LOBBY_RETURN_REQUESTED", "CLIENT_HUB_JOIN_OBSERVED", "RETURNED_TO_HUB",
-                    "BOT_ACCEPTED", "BOT_KICKED", "BOT_FAILED"}]
+                    "BOT_ARMED_FOR_NPC_CLICK", "BOT_ACCEPTED", "BOT_KICKED", "BOT_FAILED"}]
                 server_lines = [line for line in all_server_lines if player_uuid and player_uuid in line
                                 and re.search(r"stage=|MRTEST_USE_ENTITY|MRTEST_PLAYER_INTERACT|"
                                               r"MRTEST_CITIZENS_RIGHT_CLICK|MRTEST_PLAYER_(?:JOIN|LOGIN|KICK)|MATCH_MEMBER", line)]

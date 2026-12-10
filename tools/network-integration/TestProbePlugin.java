@@ -302,10 +302,35 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("test player and NPC are not in the same world");
         }
         if (!player.teleport(target)) throw new IllegalStateException("Paper rejected test player positioning");
-        double distanceSquared = player.getLocation().distanceSquared(entity.getLocation());
-        getLogger().info("MRTEST_PLAYER_POSITIONED player=" + player.getUniqueId()
-                + " username=" + player.getName() + " npcId=" + npcId
-                + " distanceSquared=" + distanceSquared + " xyz=" + xyz(player.getLocation()));
+        Object serverPlayer = player.getClass().getMethod("getHandle").invoke(player);
+        Object packetListener = field(serverPlayer, "connection");
+        int[] ticks = {0};
+        Bukkit.getScheduler().runTaskTimer(this, task -> {
+            if (!player.isOnline()) {
+                task.cancel();
+                return;
+            }
+            try {
+                Object awaitingPosition = field(packetListener, "awaitingPositionFromClient");
+                if (awaitingPosition != null) {
+                    if (++ticks[0] < 100) return;
+                    getLogger().warning("MRTEST_PLAYER_POSITION_TIMEOUT player=" + player.getUniqueId()
+                            + " username=" + player.getName() + " npcId=" + npcId);
+                    task.cancel();
+                    return;
+                }
+                double distanceSquared = player.getLocation().distanceSquared(entity.getLocation());
+                getLogger().info("MRTEST_PLAYER_POSITIONED player=" + player.getUniqueId()
+                        + " username=" + player.getName() + " npcId=" + npcId
+                        + " distanceSquared=" + distanceSquared + " xyz=" + xyz(player.getLocation())
+                        + " clientAcknowledged=true");
+                task.cancel();
+            } catch (Throwable failure) {
+                getLogger().log(Level.WARNING, "MRTEST_PLAYER_POSITION_CHECK_FAILED player="
+                        + player.getUniqueId() + " reason=" + failure.getClass().getSimpleName(), failure);
+                task.cancel();
+            }
+        }, 1L, 1L);
     }
 
     private void report(String[] args) throws Exception {
