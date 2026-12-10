@@ -20,7 +20,6 @@ public final class MatchConfigFactory {
                 "lobby.build", true,
                 "match.min-players", 4,
                 "match.max-players", 8,
-                "match.start-countdown-seconds", 4,
                 "match.auto-start", true);
         ConfigSource scoped = new ConfigSource() {
             @Override public Object raw(String path) { return overrides.containsKey(path) ? overrides.get(path) : base.raw(path); }

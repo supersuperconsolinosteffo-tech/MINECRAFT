@@ -265,7 +265,15 @@ public final class NetworkBackendRegistry implements AutoCloseable {
                     plugin.getLogger().warning("[network-op] request=" + arrival.requestId()
                             + " stage=BACKEND_ADMISSION_REJECTED player=" + membership.playerId().value()
                             + " username=" + player.getName() + " match=" + membership.matchId().value()
-                            + " reason=GAMEPLAY_QUEUE_FAILED");
+                            + " reason=GAMEPLAY_QUEUE_FAILED gameState=" + target.runtime.game().state()
+                            + " inMatch=" + target.runtime.game().isInMatch()
+                            + " queueSize=" + target.runtime.game().queue().size()
+                            + " maxPlayers=" + plugin.config().maxPlayers
+                            + " recoveryReady=" + plugin.arena().recoveryReady()
+                            + " inLobby=" + plugin.lobby().isInLobby(player.getLocation())
+                            + " playerWorld=" + player.getWorld().getName()
+                            + " playerXYZ=" + String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f",
+                                    player.getLocation().getX(), player.getLocation().getY(), player.getLocation().getZ()));
                     return false;
                 }
                 target.touchedPlayers.add(player.getUniqueId());
