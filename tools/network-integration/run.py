@@ -921,10 +921,12 @@ def main() -> int:
                     "NPC_WALKING_STARTED", "NPC_WALKING_FORWARD", "NPC_WALKING_PROGRESS",
                     "NPC_WAITING_FOR_GROUND", "NPC_POSITION_LOST", "BOT_POSITIONED_FOR_NPC_CLICK",
                     "BOT_ARMED_FOR_NPC_CLICK", "BOT_ACCEPTED", "BOT_KICKED", "BOT_FAILED",
+                    "BOT_NONFINITE_POSITION_STATE", "CLIENT_SERVER_POSITION_SYNC",
                     "BOT_ERROR", "BOT_CONNECTION_ENDED"}]
                 server_lines = [line for line in all_server_lines if player_uuid and player_uuid in line
                                 and re.search(r"stage=|MRTEST_USE_ENTITY|MRTEST_PLAYER_INTERACT|"
-                                              r"MRTEST_CITIZENS_RIGHT_CLICK|MRTEST_PLAYER_(?:JOIN|LOGIN|KICK)|MATCH_MEMBER", line)]
+                                              r"MRTEST_CITIZENS_RIGHT_CLICK|MRTEST_PLAYER_(?:JOIN|LOGIN|KICK|QUIT)|"
+                                              r"MRTEST_INVALID_MOVEMENT_PACKET|MATCH_MEMBER", line)]
                 if secret_value:
                     server_lines = [line.replace(secret_value, "[REDACTED]") for line in server_lines]
                 correlated_players[username] = {"uuid": player_uuid, "client_stages": relevant[-24:],
