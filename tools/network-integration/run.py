@@ -218,6 +218,11 @@ def prepare_paper(root: Path, role: str, port: int, paper_jar: Path, plugin_jar:
     if citizens_jar: shutil.copy2(citizens_jar, root / "plugins" / citizens_jar.name)
     (root / "server.properties").write_text(paper_properties(port), encoding="utf-8")
     (root / "eula.txt").write_text("eula=true\n", encoding="utf-8")
+    if role == "frontend":
+        paper_config = root / "config"
+        paper_config.mkdir(exist_ok=True)
+        (paper_config / "paper-global.yml").write_text(
+            "collisions:\n  enable-player-collisions: false\n", encoding="utf-8")
     (root / "plugins" / "MaceRoulette").mkdir()
     shutil.copy2(config, root / "plugins" / "MaceRoulette" / "config.yml")
     (root / "plugins" / "MaceRouletteNetworkTestProbe").mkdir()

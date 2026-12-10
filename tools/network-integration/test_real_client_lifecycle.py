@@ -49,6 +49,7 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("getHighestBlockYAt", probe)
         self.assertIn("NPC_WAITING_FOR_GROUND", client)
         self.assertIn("spawn-radius=2", runner)
+        self.assertIn("enable-player-collisions: false", runner)
         self.assertIn('"NPC_WALKING_PROGRESS"', runner)
         self.assertIn("!sameWorld || distanceSquared > 6.25 || !onGround", probe)
         self.assertIn("MRTEST_PLAYER_POSITION_NOT_VERIFIED", probe)
