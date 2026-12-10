@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.logging.Level;
 import com.destroystokyo.paper.event.player.PlayerUseUnknownEntityEvent;
 import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
@@ -36,6 +38,8 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 /** Test-only instrumentation against actual loaded plugins and Bukkit state; never shipped in releases. */
 public final class TestProbePlugin extends JavaPlugin implements Listener {
+    private final Map<UUID, ConcurrentLinkedDeque<String>> movementPacketTrace = new ConcurrentHashMap<>();
+
     @Override public void onEnable() {
         saveDefaultConfig();
         getServer().getPluginManager().registerEvents(this, this);
@@ -108,6 +112,7 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
     }
 
     private void inspectInbound(Player player, Object packet) {
+        if (isMovePlayerPacket(packet)) recordMovementPacket(player, packet);
         if (!packet.getClass().getSimpleName().equals("ServerboundInteractPacket")) return;
         try {
             Object entityId = packet.getClass().getMethod("getEntityId").invoke(packet);
@@ -159,6 +164,42 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         }
     }
 
+    private static boolean isMovePlayerPacket(Object packet) {
+        for (Class<?> type = packet.getClass(); type != null; type = type.getSuperclass()) {
+            if (type.getSimpleName().equals("ServerboundMovePlayerPacket")) return true;
+        }
+        return false;
+    }
+
+    private void recordMovementPacket(Player player, Object packet) {
+        try {
+            boolean hasPosition = (boolean) packet.getClass().getMethod("hasPosition").invoke(packet);
+            boolean hasRotation = (boolean) packet.getClass().getMethod("hasRotation").invoke(packet);
+            String sample = "atMs=" + (System.nanoTime() / 1_000_000L)
+                    + ",type=" + packet.getClass().getSimpleName()
+                    + ",position=" + hasPosition
+                    + (hasPosition ? String.format(java.util.Locale.ROOT, ":%.3f,%.3f,%.3f",
+                            packetNumber(packet, "getX"), packetNumber(packet, "getY"), packetNumber(packet, "getZ")) : "")
+                    + ",rotation=" + hasRotation
+                    + (hasRotation ? String.format(java.util.Locale.ROOT, ":%.2f,%.2f",
+                            packetRotation(packet, "getYRot"), packetRotation(packet, "getXRot")) : "");
+            ConcurrentLinkedDeque<String> trace = movementPacketTrace.computeIfAbsent(
+                    player.getUniqueId(), ignored -> new ConcurrentLinkedDeque<>());
+            trace.addLast(sample);
+            while (trace.size() > 20) trace.pollFirst();
+        } catch (Throwable diagnosticFailure) {
+            // The packet observer must never affect normal packet handling.
+        }
+    }
+
+    private static double packetNumber(Object packet, String method) throws ReflectiveOperationException {
+        return ((Number) packet.getClass().getMethod(method, double.class).invoke(packet, 0.0)).doubleValue();
+    }
+
+    private static float packetRotation(Object packet, String method) throws ReflectiveOperationException {
+        return ((Number) packet.getClass().getMethod(method, float.class).invoke(packet, 0.0f)).floatValue();
+    }
+
     private static Object optionalInvokeNoArg(Object target, String methodName) {
         try { return target.getClass().getMethod(methodName).invoke(target); }
         catch (ReflectiveOperationException unavailable) { return "unavailable"; }
@@ -193,10 +234,13 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onKick(PlayerKickEvent event) {
+        Player player = event.getPlayer();
+        ConcurrentLinkedDeque<String> trace = movementPacketTrace.get(player.getUniqueId());
         getLogger().info("MRTEST_PLAYER_KICK role=" + getConfig().getString("role", "unknown")
-                + " uuid=" + event.getPlayer().getUniqueId() + " username=" + event.getPlayer().getName()
+                + " uuid=" + player.getUniqueId() + " username=" + player.getName()
                 + " reason=" + String.valueOf(event.getReason()).replace('\n', ' ')
-                + " cause=" + event.getCause());
+                + " cause=" + event.getCause() + " xyz=" + xyz(player.getLocation())
+                + " movementPackets=" + (trace == null ? "[]" : trace.toString()));
     }
 
     @EventHandler public void onQuit(PlayerQuitEvent event) {
