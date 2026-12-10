@@ -50,6 +50,7 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("NPC_WAITING_FOR_GROUND", client)
         self.assertIn("spawn-radius=2", runner)
         self.assertIn("enable-player-collisions: false", runner)
+        self.assertIn("velocity.packet-decode-logging=true", runner)
         self.assertIn('"NPC_WALKING_PROGRESS"', runner)
         self.assertIn("!sameWorld || distanceSquared > 6.25 || !onGround", probe)
         self.assertIn("MRTEST_PLAYER_POSITION_NOT_VERIFIED", probe)

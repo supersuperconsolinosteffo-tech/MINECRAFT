@@ -419,7 +419,9 @@ def main() -> int:
                 ("hub", hub, java21_path, "paper.jar", "hub.log"),
                 ("backend", backend, java21_path, "paper.jar", "backend.log"),
                 ("velocity", velocity, java25_path, "velocity.jar", "velocity.log")):
-                command = [java_path, "-Xms512M", "-Xmx1536M", "-jar", jar]
+                command = [java_path, "-Xms512M", "-Xmx1536M"]
+                if label == "velocity": command.append("-Dvelocity.packet-decode-logging=true")
+                command.extend(["-jar", jar])
                 if label != "velocity": command.append("--nogui")
                 server = Server(label, command, server_root, env, temp / logfile)
                 server.start(); servers.append(server)
