@@ -271,11 +271,17 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
                 .orElseThrow(() -> new IllegalStateException("a real test player must be online before NPC creation"));
         Location playerSpawn = testPlayer.getLocation().clone();
         World world = playerSpawn.getWorld();
-        // Set the disposable world's normal spawn point around the real first client before the
-        // remaining clients connect. This is world setup, not a player teleport; subsequent real
-        // logins are placed by Paper's ordinary spawn flow beside the Citizens NPC.
-        world.setSpawnLocation(playerSpawn.getBlockX(), playerSpawn.getBlockY(), playerSpawn.getBlockZ());
-        Location location = playerSpawn.clone().add(1.0, 0.0, 0.0);
+        int spawnX = playerSpawn.getBlockX();
+        int spawnZ = playerSpawn.getBlockZ();
+        int spawnY = world.getHighestBlockYAt(spawnX, spawnZ) + 1;
+        // Set the disposable world's normal spawn point on the local surface around the first real
+        // player before remaining clients connect. Join-time player locations can still be falling;
+        // using terrain height avoids placing the spawn and NPC in midair. This is world setup, not
+        // a player teleport; Paper performs all subsequent player placement normally.
+        world.setSpawnLocation(spawnX, spawnY, spawnZ);
+        Location safeSpawn = new Location(world, spawnX + 0.5, spawnY, spawnZ + 0.5,
+                playerSpawn.getYaw(), playerSpawn.getPitch());
+        Location location = safeSpawn.clone().add(1.0, 0.0, 0.0);
         boolean spawned = (Boolean) npc.getClass().getMethod("spawn", Location.class).invoke(npc, location);
         int id = ((Number) npc.getClass().getMethod("getId").invoke(npc)).intValue();
         UUID uuid = (UUID) npc.getClass().getMethod("getUniqueId").invoke(npc);

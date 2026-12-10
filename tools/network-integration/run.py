@@ -912,7 +912,7 @@ def main() -> int:
                     "USE_ENTITY_PACKET_WRITE", "NPC_CLICKED", "NPC_DUPLICATE_CLICK_SENT", "MATCH_ADMITTED_MESSAGE",
                     "LOBBY_RETURN_REQUESTED", "CLIENT_HUB_JOIN_OBSERVED", "RETURNED_TO_HUB",
                     "NPC_WALKING_STARTED", "NPC_WALKING_FORWARD", "NPC_WALKING_PROGRESS",
-                    "BOT_POSITIONED_FOR_NPC_CLICK",
+                    "NPC_WAITING_FOR_GROUND", "BOT_POSITIONED_FOR_NPC_CLICK",
                     "BOT_ARMED_FOR_NPC_CLICK", "BOT_ACCEPTED", "BOT_KICKED", "BOT_FAILED",
                     "BOT_ERROR", "BOT_CONNECTION_ENDED"}]
                 server_lines = [line for line in all_server_lines if player_uuid and player_uuid in line

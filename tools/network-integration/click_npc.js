@@ -134,6 +134,21 @@ function runBot(index) {
         const dy = playerPosition.y - targetPosition.y;
         const dz = playerPosition.z - targetPosition.z;
         const distanceSquared = dx * dx + dy * dy + dz * dz;
+        if (!positionReady && bot.entity.onGround !== true) {
+          bot.setControlState('forward', false);
+          bot.setControlState('sprint', false);
+          bot.setControlState('jump', false);
+          if (Date.now() - lastWalkProgressAt >= 500) {
+            lastWalkProgressAt = Date.now();
+            emit('NPC_WAITING_FOR_GROUND', {
+              username, entityId: npc.id, playerPosition: vec3Json(playerPosition),
+              targetPosition: vec3Json(targetPosition), distanceSquared,
+              onGround: false, yaw: bot.entity.yaw
+            });
+          }
+          npcVisibleSince = 0;
+          return;
+        }
         if (!positionReady) {
           if (distanceSquared <= 6.25) {
             positionReady = true;
