@@ -35,6 +35,10 @@ function npcEntity(bot) {
     (entity.username === npcName || entity.name === npcName));
 }
 
+function vec3Json(position) {
+  return position ? { x: position.x, y: position.y, z: position.z } : null;
+}
+
 function runBot(index) {
   const username = `MRTest${String(index).padStart(2, '0')}`;
   const bot = mineflayer.createBot({ host, port, username, auth: 'offline', version: '1.21.4' });
@@ -120,7 +124,7 @@ function runBot(index) {
           emit('NPC_ENTITY_TRACKED', {
             username, entityId: npc.id, npcUuid: npc.uuid ?? null,
             npcName: npc.username ?? npc.name ?? npcName,
-            position: npc.position?.toJSON?.() ?? null
+            position: vec3Json(npc.position)
           });
         }
         const playerPosition = bot.entity?.position;
@@ -144,8 +148,8 @@ function runBot(index) {
                 targetPosition.x, targetPosition.y, targetPosition.z, 1.5
               ));
               emit('NPC_PATHFINDING_STARTED', {
-                username, entityId: npc.id, playerPosition: playerPosition.toJSON(),
-                targetPosition: targetPosition.toJSON(), mode: 'walk-only'
+                username, entityId: npc.id, playerPosition: vec3Json(playerPosition),
+                targetPosition: vec3Json(targetPosition), mode: 'walk-only'
               });
             } catch (error) {
               return fail(`NPC pathfinder setup failed: ${error.stack || error.message}`);
@@ -155,8 +159,8 @@ function runBot(index) {
             positionReady = true;
             bot.pathfinder.setGoal(null);
             emit('BOT_POSITIONED_FOR_NPC_CLICK', {
-              username, entityId: npc.id, playerPosition: playerPosition.toJSON(),
-              targetPosition: targetPosition.toJSON(), distanceSquared,
+              username, entityId: npc.id, playerPosition: vec3Json(playerPosition),
+              targetPosition: vec3Json(targetPosition), distanceSquared,
               clientOnGround: bot.entity.onGround === true
             });
           } else {

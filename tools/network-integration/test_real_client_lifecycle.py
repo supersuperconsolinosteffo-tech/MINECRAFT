@@ -26,6 +26,8 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("bot.pathfinder.setGoal(new goals.GoalNear", client)
         self.assertIn("NPC_PATHFINDER_PATH", client)
         self.assertIn("NPC pathfinder setup failed", client)
+        self.assertIn("function vec3Json(position)", client)
+        self.assertNotIn("playerPosition.toJSON()", client)
         self.assertNotIn("bot.teleport", client)
 
     def test_click_waits_for_client_walk_and_server_range_verification(self):
