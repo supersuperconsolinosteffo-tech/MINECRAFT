@@ -98,6 +98,10 @@ function runBot(index) {
         const worldState = {
           feet: describeBlock(feet), below: describeBlock(feet.offset(0, -1, 0)),
           belowCenter: describeBlock(feet.offset(0, -0.5, 0)),
+          west: describeBlock(feet.offset(-1, 0, 0)),
+          east: describeBlock(feet.offset(1, 0, 0)),
+          north: describeBlock(feet.offset(0, 0, -1)),
+          south: describeBlock(feet.offset(0, 0, 1)),
           appliedPosition: vec3Json(bot.entity.position)
         };
         emit('CLIENT_POSITION_SYNC_WORLD_STATE', {
@@ -116,12 +120,20 @@ function runBot(index) {
     if (!nonFiniteClientPositionReported && position
         && (![position.x, position.y, position.z, bot.entity.yaw, bot.entity.pitch].every(Number.isFinite))) {
       nonFiniteClientPositionReported = true;
+      const physics = bot.physics?.physics ?? null;
       const details = {
         username, uuid: bot.player?.uuid || bot.uuid || null,
         previousPosition: vec3Json(oldPosition), position: vec3Json(position),
         yaw: bot.entity.yaw, pitch: bot.entity.pitch,
         velocity: vec3Json(bot.entity.velocity), onGround: bot.entity.onGround === true,
         attributes: bot.entity.attributes ?? null, effects: bot.entity.effects ?? null,
+        physics: physics ? {
+          playerHalfWidth: physics.playerHalfWidth,
+          playerHeight: physics.playerHeight,
+          gravity: physics.gravity,
+          airborneInertia: physics.airborneInertia,
+          waterInertia: physics.waterInertia
+        } : null,
         stage, lastServerPositionSync
       };
       emit('BOT_NONFINITE_POSITION_STATE', { ...details, reason: JSON.stringify(details) });
