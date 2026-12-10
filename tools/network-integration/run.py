@@ -390,8 +390,10 @@ def main() -> int:
             backend_text = set_yaml(backend_text, r"(?m)^    port: [0-9]+$", f"    port: {ports['control_backend']}", "backend control port")
             backend_text = set_yaml(backend_text, r"(?m)^    peers: \[\]$", "    peers:\n      - velocity-main", "backend peer")
             backend_text = set_yaml(backend_text, r"(?m)^    velocity-port: [0-9]+$", f"    velocity-port: {ports['control_velocity']}", "backend Velocity port")
+            # Keep both queues open while staggered real clients perform NPC transfers; otherwise
+            # the first four admissions can start a match before the later clients arrive.
             backend_text = set_yaml(backend_text, r"(?m)^  start-countdown-seconds: [0-9]+$",
-                                    "  start-countdown-seconds: 3", "short integration countdown")
+                                    "  start-countdown-seconds: 90", "concurrent admission window")
             backend_text = set_yaml(backend_text, r"(?m)^  attack-seconds: [0-9.]+$",
                                     "  attack-seconds: 180.0", "extended integration gameplay window")
             hub.parent.mkdir(parents=True, exist_ok=True); backend.parent.mkdir(parents=True, exist_ok=True)
