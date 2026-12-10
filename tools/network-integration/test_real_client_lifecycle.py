@@ -31,6 +31,17 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertNotIn("toJSON()", client)
         self.assertNotIn("bot.teleport", client)
 
+    def test_start_match_uses_one_player_teleport_before_round_intro(self):
+        source = (ROOT / "src/main/java/dev/maceroulette/game/GameManager.java").read_text(encoding="utf-8")
+        start = source.index("private boolean startMatch(")
+        end = source.index("private void beginRound(", start)
+        start_match = source[start:end]
+        self.assertIn("enterMatchState(player)", start_match)
+        self.assertIn("beginRound(true)", start_match)
+        self.assertNotIn("spawnLocations(", start_match)
+        self.assertNotIn("player.teleport(", start_match)
+        self.assertIn("plugin.freeze().teleport(player, target)", source)
+
     def test_click_waits_for_client_walk_and_server_range_verification(self):
         client = (INTEGRATION / "click_npc.js").read_text(encoding="utf-8")
         probe = (INTEGRATION / "TestProbePlugin.java").read_text(encoding="utf-8")

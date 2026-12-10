@@ -392,7 +392,6 @@ public final class GameManager {
             abortToWaiting("match.cancelled");
             return false;
         }
-        List<Location> spawns = plugin.arena().spawnLocations(players.size(), cfg.startingRadius);
         for (Player player : players) {
             if (!plugin.playerStates().capture(player)) {
                 plugin.getLogger().severe("[game] Durable pre-match state could not be committed; aborting before player mutation.");
@@ -400,15 +399,8 @@ public final class GameManager {
                 return false;
             }
         }
-        for (int i = 0; i < players.size(); i++) {
-            Player player = players.get(i);
+        for (Player player : players) {
             plugin.playerStates().enterMatchState(player);
-            Location spawn = i < spawns.size() ? spawns.get(i) : plugin.arena().centerLocation();
-            if (!player.teleport(spawn)) {
-                plugin.getLogger().severe("[game] Player spawn teleport failed after durable snapshot; aborting for recovery.");
-                abortToWaiting("match.cancelled");
-                return false;
-            }
             player.setFallDistance(0.0f);
         }
         syncSwapItems();
@@ -420,7 +412,6 @@ public final class GameManager {
         plugin.ui().broadcast("match.start", "players", String.valueOf(players.size()));
         plugin.clones().startTicking();
         for (Player player : players) {
-            plugin.clones().spawnClone(player);
             plugin.ui().showBossBar(player, bossBarText());
         }
         if (!state.transitionTo(GameState.ROUND_INTRO)) {
@@ -428,7 +419,16 @@ public final class GameManager {
             return false;
         }
         plugin.maceManager().showCenterDisplay();
+        // beginRound forms the final player ring and teleports each participant exactly once.
+        // Avoid a staging-spawn teleport immediately followed by that formation teleport: two
+        // server teleports in one tick make clients answer with duplicate move packets, which Paper
+        // correctly rejects as invalid movement.
         beginRound(true);
+        if (session != null && state.is(GameState.ROUND_INTRO)) {
+            for (Player player : players) {
+                plugin.clones().spawnClone(player);
+            }
+        }
         return true;
     }
 
