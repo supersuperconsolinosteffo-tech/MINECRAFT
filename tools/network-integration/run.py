@@ -991,7 +991,10 @@ def main() -> int:
             client_tail = [{key: event.get(key) for key in
                             ("at", "event", "uuid", "entityId", "npcUuid", "npcId", "click", "matchId",
                              "reason", "message", "mode", "distanceSquared", "clientOnGround", "onGround",
-                             "sameWorld", "playerPosition", "targetPosition", "yaw")
+                             "sameWorld", "playerPosition", "targetPosition", "yaw", "x", "y", "z",
+                             "pitch", "flags", "teleportId", "appliedPosition", "appliedYaw",
+                             "appliedPitch", "previousPosition", "position", "velocity",
+                             "lastServerPositionSync")
                             if event.get(key) is not None} for event in trace["client_stages"][-5:]]
             concise_trace[username] = {"uuid": trace["uuid"], "client": client_tail,
                                        "server": [line[:180] for line in trace["server_stages"][-2:]]}
