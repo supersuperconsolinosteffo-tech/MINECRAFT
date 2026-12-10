@@ -10,24 +10,21 @@ INTEGRATION = Path(__file__).resolve().parent
 
 
 class RealClientLifecycleTests(unittest.TestCase):
-    def test_pathfinder_is_pinned_and_uses_walk_only_movements(self):
+    def test_clients_walk_toward_the_npc_without_teleports_or_extra_plugins(self):
         package = json.loads((INTEGRATION / "package.json").read_text(encoding="utf-8"))
         lock = json.loads((INTEGRATION / "package-lock.json").read_text(encoding="utf-8"))
-        self.assertEqual(package["dependencies"]["mineflayer-pathfinder"], "2.4.5")
-        self.assertEqual(lock["packages"][""]["dependencies"]["mineflayer-pathfinder"], "2.4.5")
-        self.assertEqual(lock["packages"]["node_modules/mineflayer-pathfinder"]["version"], "2.4.5")
+        self.assertEqual(package["dependencies"]["mineflayer"], "4.31.0")
+        self.assertEqual(lock["packages"][""]["dependencies"]["mineflayer"], "4.31.0")
+        self.assertNotIn("mineflayer-pathfinder", package["dependencies"])
 
         client = (INTEGRATION / "click_npc.js").read_text(encoding="utf-8")
-        self.assertIn("bot.loadPlugin(pathfinder)", client)
-        self.assertIn("movements.canDig = false", client)
-        self.assertIn("movements.allow1by1towers = false", client)
-        self.assertIn("movements.allowParkour = false", client)
-        self.assertIn("movements.allowSprinting = false", client)
-        self.assertIn("bot.pathfinder.setGoal(new goals.GoalNear", client)
-        self.assertIn("NPC_PATHFINDER_PATH", client)
-        self.assertIn("NPC pathfinder setup failed", client)
+        self.assertIn("bot.lookAt(targetPosition.offset(0, 0.5, 0), true)", client)
+        self.assertIn("bot.setControlState('forward', true)", client)
+        self.assertIn("bot.setControlState('sprint', false)", client)
+        self.assertIn("bot.setControlState('jump', false)", client)
+        self.assertIn("NPC_WALKING_STARTED", client)
         self.assertIn("function vec3Json(position)", client)
-        self.assertNotIn("playerPosition.toJSON()", client)
+        self.assertNotIn("toJSON()", client)
         self.assertNotIn("bot.teleport", client)
 
     def test_click_waits_for_client_walk_and_server_range_verification(self):

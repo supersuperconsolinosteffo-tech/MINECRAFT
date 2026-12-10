@@ -572,7 +572,7 @@ def main() -> int:
                                       f"positioned={sorted(positioned_players)}")
             evidence["stages"]["players_positioned_for_genuine_npc_clicks"] = {
                 "passed": True, "npc_id": int(npc_id), "players": positioned_players,
-                "positioning_method": "real Mineflayer pathfinding; no server-side player teleport"}
+                "positioning_method": "real Mineflayer walking controls; no server-side player teleport"}
             wait_client_file_event(client_rest_log, client_rest,
                                    r'"event":"ALL_BOTS_ACCEPTED"',
                                    300, "eleven real Mineflayer NPC transfers")
@@ -595,8 +595,6 @@ def main() -> int:
                                    if event.get("event") == "NPC_CLICKED"), None)
                 if positioned_at is None or armed_at is None or clicked_at is None or not positioned_at < armed_at < clicked_at:
                     raise AcceptanceError(f"{username} did not walk, verify, arm and then click in order: {user_events}")
-                if "NPC_PATHFINDING_STARTED" not in [event.get("event") for event in user_events]:
-                    raise AcceptanceError(f"{username} did not use real pathfinding movement toward Citizens")
             report_deadline = time.monotonic() + 150
             report_data = {}
             report_line = ""
@@ -907,8 +905,7 @@ def main() -> int:
                     "CLIENT_SERVER_JOIN_OBSERVED", "NPC_ENTITY_TRACKED", "NPC_OUT_OF_REACH",
                     "USE_ENTITY_PACKET_WRITE", "NPC_CLICKED", "NPC_DUPLICATE_CLICK_SENT", "MATCH_ADMITTED_MESSAGE",
                     "LOBBY_RETURN_REQUESTED", "CLIENT_HUB_JOIN_OBSERVED", "RETURNED_TO_HUB",
-                    "NPC_PATHFINDING_STARTED", "NPC_PATHFINDER_PATH", "NPC_PATHFINDER_RESET",
-                    "NPC_PATHFINDER_GOAL_REACHED", "BOT_POSITIONED_FOR_NPC_CLICK",
+                    "NPC_WALKING_STARTED", "NPC_WALKING_FORWARD", "BOT_POSITIONED_FOR_NPC_CLICK",
                     "BOT_ARMED_FOR_NPC_CLICK", "BOT_ACCEPTED", "BOT_KICKED", "BOT_FAILED",
                     "BOT_ERROR", "BOT_CONNECTION_ENDED"}]
                 server_lines = [line for line in all_server_lines if player_uuid and player_uuid in line
