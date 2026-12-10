@@ -304,17 +304,17 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         List<Map<String, Object>> matches = new ArrayList<>();
         for (int id : ids) {
             Object entry = entries.get(id);
-            Object runtime = invoke(entry, "runtime");
-            Object viewOptional = backend.getClass().getMethod("match", int.class).invoke(backend, id);
-            Object view = ((java.util.Optional<?>) viewOptional).orElseThrow();
+            Object runtime = readField(entry, "runtime");
+            Object ownedWorld = readField(entry, "world");
             Object game = invoke(runtime, "game");
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", id);
-            row.put("generation", invoke(view, "generation"));
-            row.put("world", invoke(view, "world"));
-            row.put("lifecycle", invoke(view, "lifecycle"));
-            row.put("capacity", invoke(view, "capacityUsed"));
-            row.put("eligible", invoke(view, "eligiblePlayers"));
+            row.put("generation", invoke(ownedWorld, "generation"));
+            row.put("world", invoke(ownedWorld, "name"));
+            // Presence in the registry's active runtime map is the backend's live-runtime signal.
+            // Avoid NetworkBackendRegistry.match(): it synchronously enters the allocator while
+            // network admission workers may be waiting for Paper's main thread.
+            row.put("runtimeActive", runtime != null);
             String gameState = invoke(game, "state").toString();
             row.put("gameState", gameState);
             List<String> members = new ArrayList<>();
@@ -393,6 +393,12 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         Method reflected = target.getClass().getDeclaredMethod(method);
         reflected.setAccessible(true);
         return reflected.invoke(target);
+    }
+
+    private static Object readField(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
     }
 
     private static String json(Object value) {

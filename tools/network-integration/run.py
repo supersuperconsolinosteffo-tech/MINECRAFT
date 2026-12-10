@@ -566,7 +566,7 @@ def main() -> int:
                 counts = sorted(len(match.get("members", [])) for match in matches)
                 worlds = [match.get("world") for match in matches]
                 if (len(matches) == 2 and counts == [4, 8] and len(set(worlds)) == 2
-                        and all(match.get("lifecycle") == "RUNNING" for match in matches)
+                        and all(match.get("runtimeActive") is True for match in matches)
                         and all(match.get("gameState") == "ATTACK" and match.get("weaponDelivered") is True
                                 and match.get("assassin") in match.get("members", []) for match in matches)):
                     break
@@ -574,17 +574,17 @@ def main() -> int:
             counts = sorted(len(match.get("members", [])) for match in matches)
             worlds = [match.get("world") for match in matches]
             if (len(matches) != 2 or counts != [4, 8] or len(set(worlds)) != 2
-                    or any(match.get("gameState") != "ATTACK" or match.get("lifecycle") != "RUNNING"
+                    or any(match.get("runtimeActive") is not True or match.get("gameState") != "ATTACK"
                            or match.get("weaponDelivered") is not True
                            or match.get("assassin") not in match.get("members", []) for match in matches)):
-                raise AcceptanceError(f"expected two concurrent running matches in ATTACK with delivered weapons and 4+8 real players; got {matches}")
+                raise AcceptanceError(f"expected two active matches in ATTACK with delivered weapons and 4+8 real players; got {matches}")
             ids = sorted(match["id"] for match in matches)
             backend_server.send(f"mrtest isolation {ids[0]} {ids[1]}")
             isolation_line = backend_server.wait_for(r"MRTEST_ISOLATION .*distinctWorlds=true blockIsolated=true", 30,
                                               "same-process match world isolation")
             evidence["stages"]["two_concurrent_matches_and_world_isolation"] = {
                 "passed": True, "match_ids": ids, "member_counts": counts, "worlds": worlds,
-                "lifecycles": [match.get("lifecycle") for match in matches],
+                "runtime_active": [match.get("runtimeActive") for match in matches],
                 "game_states": [match.get("gameState") for match in matches],
                 "assassins": [match.get("assassin") for match in matches],
                 "weapon_delivery_verified": [match.get("weaponDelivered") for match in matches],
