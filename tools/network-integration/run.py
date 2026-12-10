@@ -206,7 +206,7 @@ def set_property(text: str, key: str, value: str) -> str:
 
 def paper_properties(port: int) -> str:
     return (f"server-ip=127.0.0.1\nserver-port={port}\nlevel-name=world\n"
-            "online-mode=false\nmax-players=32\nspawn-protection=0\nspawn-radius=0\nview-distance=4\n"
+            "online-mode=false\nmax-players=32\nspawn-protection=0\nspawn-radius=2\nview-distance=4\n"
             "simulation-distance=4\nnetwork-compression-threshold=256\nenable-rcon=false\n")
 
 def prepare_paper(root: Path, role: str, port: int, paper_jar: Path, plugin_jar: Path,
@@ -905,7 +905,8 @@ def main() -> int:
                     "CLIENT_SERVER_JOIN_OBSERVED", "NPC_ENTITY_TRACKED", "NPC_OUT_OF_REACH",
                     "USE_ENTITY_PACKET_WRITE", "NPC_CLICKED", "NPC_DUPLICATE_CLICK_SENT", "MATCH_ADMITTED_MESSAGE",
                     "LOBBY_RETURN_REQUESTED", "CLIENT_HUB_JOIN_OBSERVED", "RETURNED_TO_HUB",
-                    "NPC_WALKING_STARTED", "NPC_WALKING_FORWARD", "BOT_POSITIONED_FOR_NPC_CLICK",
+                    "NPC_WALKING_STARTED", "NPC_WALKING_FORWARD", "NPC_WALKING_PROGRESS",
+                    "BOT_POSITIONED_FOR_NPC_CLICK",
                     "BOT_ARMED_FOR_NPC_CLICK", "BOT_ACCEPTED", "BOT_KICKED", "BOT_FAILED",
                     "BOT_ERROR", "BOT_CONNECTION_ENDED"}]
                 server_lines = [line for line in all_server_lines if player_uuid and player_uuid in line
@@ -971,7 +972,7 @@ def main() -> int:
             client_tail = [{key: event.get(key) for key in
                             ("at", "event", "uuid", "entityId", "npcUuid", "npcId", "click", "matchId",
                              "reason", "message", "mode", "distanceSquared", "clientOnGround", "onGround",
-                             "sameWorld", "playerPosition", "targetPosition")
+                             "sameWorld", "playerPosition", "targetPosition", "yaw")
                             if event.get(key) is not None} for event in trace["client_stages"][-5:]]
             concise_trace[username] = {"uuid": trace["uuid"], "client": client_tail,
                                        "server": [line[:180] for line in trace["server_stages"][-2:]]}
