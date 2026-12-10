@@ -133,19 +133,23 @@ function runBot(index) {
         if (!positionReady) {
           if (pathfinderNpcEntityId !== npc.id) {
             pathfinderNpcEntityId = npc.id;
-            const movements = new Movements(bot);
-            movements.canDig = false;
-            movements.allow1by1towers = false;
-            movements.allowParkour = false;
-            movements.allowSprinting = false;
-            bot.pathfinder.setMovements(movements);
-            bot.pathfinder.setGoal(new goals.GoalNear(
-              targetPosition.x, targetPosition.y, targetPosition.z, 1.5
-            ));
-            emit('NPC_PATHFINDING_STARTED', {
-              username, entityId: npc.id, playerPosition: playerPosition.toJSON(),
-              targetPosition: targetPosition.toJSON(), mode: 'walk-only'
-            });
+            try {
+              const movements = new Movements(bot);
+              movements.canDig = false;
+              movements.allow1by1towers = false;
+              movements.allowParkour = false;
+              movements.allowSprinting = false;
+              bot.pathfinder.setMovements(movements);
+              bot.pathfinder.setGoal(new goals.GoalNear(
+                targetPosition.x, targetPosition.y, targetPosition.z, 1.5
+              ));
+              emit('NPC_PATHFINDING_STARTED', {
+                username, entityId: npc.id, playerPosition: playerPosition.toJSON(),
+                targetPosition: targetPosition.toJSON(), mode: 'walk-only'
+              });
+            } catch (error) {
+              return fail(`NPC pathfinder setup failed: ${error.stack || error.message}`);
+            }
           }
           if (distanceSquared <= 4) {
             positionReady = true;
@@ -217,6 +221,12 @@ function runBot(index) {
     }
   }, 250);
 
+  bot.on('path_update', update => emit('NPC_PATHFINDER_PATH', {
+    username, status: update.status, pathLength: update.path?.length ?? null,
+    next: update.path?.[0] ?? null
+  }));
+  bot.on('path_reset', reason => emit('NPC_PATHFINDER_RESET', { username, reason }));
+  bot.on('goal_reached', () => emit('NPC_PATHFINDER_GOAL_REACHED', { username }));
   bot.on('login', () => emit('BOT_CONNECTED_TO_PROXY', {
     username, uuid: bot.player?.uuid || bot.uuid || null, initialServer: 'hub'
   }));
