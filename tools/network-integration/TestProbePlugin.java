@@ -13,6 +13,7 @@ import com.destroystokyo.paper.event.player.PlayerUseUnknownEntityEvent;
 import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
+import org.bukkit.GameRule;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -279,6 +280,9 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         // using terrain height avoids placing the spawn and NPC in midair. This is world setup, not
         // a player teleport; Paper performs all subsequent player placement normally.
         world.setSpawnLocation(spawnX, spawnY, spawnZ);
+        if (!world.setGameRule(GameRule.SPAWN_RADIUS, 0)) {
+            throw new IllegalStateException("could not set disposable Hub respawn radius to zero");
+        }
         Location safeSpawn = new Location(world, spawnX + 0.5, spawnY, spawnZ + 0.5,
                 playerSpawn.getYaw(), playerSpawn.getPitch());
         Location location = safeSpawn.clone().add(1.0, 0.0, 0.0);
