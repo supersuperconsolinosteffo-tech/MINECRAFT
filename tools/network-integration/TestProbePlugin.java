@@ -297,40 +297,62 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         if (!(rawEntity instanceof org.bukkit.entity.Entity entity) || !entity.isValid()) {
             throw new IllegalStateException("Citizens NPC is not spawned: " + npcId);
         }
-        Location target = entity.getLocation().clone().add(1.5, 0.0, 0.0);
+        Location target = entity.getLocation().clone().add(0.5, 0.0, 0.0);
         if (player.getWorld() != target.getWorld()) {
             throw new IllegalStateException("test player and NPC are not in the same world");
         }
-        if (!player.teleport(target)) throw new IllegalStateException("Paper rejected test player positioning");
+        Location origin = player.getLocation().clone();
+        int steps = Math.max(1, (int) Math.ceil(origin.distance(target)));
         Object serverPlayer = player.getClass().getMethod("getHandle").invoke(player);
         Object packetListener = field(serverPlayer, "connection");
-        int[] ticks = {0};
-        Bukkit.getScheduler().runTaskTimer(this, task -> {
-            if (!player.isOnline()) {
-                task.cancel();
+        int[] currentStep = {0};
+        Runnable[] advanceTeleport = new Runnable[1];
+        advanceTeleport[0] = () -> {
+            if (!player.isOnline()) return;
+            int step = ++currentStep[0];
+            double progress = Math.min(1.0, (double) step / steps);
+            Location next = origin.clone().add((target.getX() - origin.getX()) * progress,
+                    (target.getY() - origin.getY()) * progress, (target.getZ() - origin.getZ()) * progress);
+            next.setYaw(target.getYaw());
+            next.setPitch(target.getPitch());
+            if (!player.teleport(next)) {
+                getLogger().warning("MRTEST_PLAYER_POSITION_FAILED player=" + player.getUniqueId()
+                        + " username=" + player.getName() + " npcId=" + npcId + " step=" + step);
                 return;
             }
-            try {
-                Object awaitingPosition = field(packetListener, "awaitingPositionFromClient");
-                if (awaitingPosition != null) {
-                    if (++ticks[0] < 100) return;
-                    getLogger().warning("MRTEST_PLAYER_POSITION_TIMEOUT player=" + player.getUniqueId()
-                            + " username=" + player.getName() + " npcId=" + npcId);
+            int[] waitTicks = {0};
+            Bukkit.getScheduler().runTaskTimer(this, task -> {
+                if (!player.isOnline()) {
                     task.cancel();
                     return;
                 }
-                double distanceSquared = player.getLocation().distanceSquared(entity.getLocation());
-                getLogger().info("MRTEST_PLAYER_POSITIONED player=" + player.getUniqueId()
-                        + " username=" + player.getName() + " npcId=" + npcId
-                        + " distanceSquared=" + distanceSquared + " xyz=" + xyz(player.getLocation())
-                        + " clientAcknowledged=true");
-                task.cancel();
-            } catch (Throwable failure) {
-                getLogger().log(Level.WARNING, "MRTEST_PLAYER_POSITION_CHECK_FAILED player="
-                        + player.getUniqueId() + " reason=" + failure.getClass().getSimpleName(), failure);
-                task.cancel();
-            }
-        }, 1L, 1L);
+                try {
+                    Object awaitingPosition = field(packetListener, "awaitingPositionFromClient");
+                    if (awaitingPosition != null) {
+                        if (++waitTicks[0] < 100) return;
+                        getLogger().warning("MRTEST_PLAYER_POSITION_TIMEOUT player=" + player.getUniqueId()
+                                + " username=" + player.getName() + " npcId=" + npcId + " step=" + step);
+                        task.cancel();
+                        return;
+                    }
+                    task.cancel();
+                    if (step < steps) {
+                        advanceTeleport[0].run();
+                        return;
+                    }
+                    double distanceSquared = player.getLocation().distanceSquared(entity.getLocation());
+                    getLogger().info("MRTEST_PLAYER_POSITIONED player=" + player.getUniqueId()
+                            + " username=" + player.getName() + " npcId=" + npcId
+                            + " distanceSquared=" + distanceSquared + " xyz=" + xyz(player.getLocation())
+                            + " clientAcknowledged=true teleportSteps=" + steps);
+                } catch (Throwable failure) {
+                    getLogger().log(Level.WARNING, "MRTEST_PLAYER_POSITION_CHECK_FAILED player="
+                            + player.getUniqueId() + " reason=" + failure.getClass().getSimpleName(), failure);
+                    task.cancel();
+                }
+            }, 1L, 1L);
+        };
+        advanceTeleport[0].run();
     }
 
     private void report(String[] args) throws Exception {
