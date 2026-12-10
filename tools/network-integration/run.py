@@ -760,7 +760,10 @@ def main() -> int:
             lines = matching[-40:] if matching else process.history[-20:]
             if secret_value:
                 lines = [line.replace(secret_value, "[REDACTED]") for line in lines]
-            process_diagnostics[process.name] = {"captured_lines": len(process.history), "relevant": lines}
+            error_lines = [line for line in process.history
+                           if re.search(r"\b(?:ERROR|WARN|Exception|Caused by:|failed|rejected|disconnect)\b", line, re.I)]
+            process_diagnostics[process.name] = {"captured_lines": len(process.history),
+                                                   "relevant": lines, "errors": error_lines[-20:]}
         diagnostic["server_diagnostics"] = process_diagnostics
         correlated_players = {}
         trace_snapshots = {Path(name).stem: lines for name, lines in client_diagnostics.items()
@@ -787,7 +790,7 @@ def main() -> int:
                     "BOT_ACCEPTED", "BOT_KICKED", "BOT_FAILED"}]
                 server_lines = [line for line in all_server_lines if player_uuid and player_uuid in line
                                 and re.search(r"stage=|MRTEST_USE_ENTITY|MRTEST_PLAYER_INTERACT|"
-                                              r"MRTEST_CITIZENS_RIGHT_CLICK|MRTEST_PLAYER_JOIN|MATCH_MEMBER", line)]
+                                              r"MRTEST_CITIZENS_RIGHT_CLICK|MRTEST_PLAYER_(?:JOIN|LOGIN|KICK)|MATCH_MEMBER", line)]
                 if secret_value:
                     server_lines = [line.replace(secret_value, "[REDACTED]") for line in server_lines]
                 correlated_players[username] = {"uuid": player_uuid, "client_stages": relevant[-24:],

@@ -245,13 +245,18 @@ jobs:
               server_path = [line for line in trace.get('server_stages', [])
                              if ('stage=' in line or 'MRTEST_USE_ENTITY' in line
                                  or 'MRTEST_CITIZENS_RIGHT_CLICK' in line
-                                 or 'MRTEST_PLAYER_INTERACT_ENTITY' in line)][-10:]
+                                 or 'MRTEST_PLAYER_INTERACT_ENTITY' in line
+                                 or 'MRTEST_PLAYER_LOGIN' in line or 'MRTEST_PLAYER_KICK' in line)][-10:]
               print(f'::error title={username} server path::'
                     + json.dumps(server_path, separators=(',', ':')).replace('\n', ' ')[:3000])
               for service in ('hub', 'backend', 'velocity'):
-                  logs = evidence.get('server_diagnostics', {}).get(service, {}).get('relevant', [])[-12:]
+                  diagnostics = evidence.get('server_diagnostics', {}).get(service, {})
+                  logs = diagnostics.get('relevant', [])[-12:]
+                  errors = diagnostics.get('errors', [])[-8:]
                   print(f'::error title={username} {service} diagnostics::'
                         + json.dumps(logs, separators=(',', ':')).replace('\n', ' ')[:2800])
+                  print(f'::error title={username} {service} errors::'
+                        + json.dumps(errors, separators=(',', ':')).replace('\n', ' ')[:2200])
           PY
             fi
             diagnostic="$(tail -c 3500 build/ci/runtime-acceptance.log | tr '\n' ' ')"

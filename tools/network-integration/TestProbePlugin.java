@@ -28,6 +28,8 @@ import org.bukkit.plugin.EventExecutor;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerKickEvent;
+import org.bukkit.event.player.PlayerLoginEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -175,6 +177,22 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
             }
         }
         throw new NoSuchFieldException(name + " on " + target.getClass().getName());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onLogin(PlayerLoginEvent event) {
+        getLogger().info("MRTEST_PLAYER_LOGIN role=" + getConfig().getString("role", "unknown")
+                + " uuid=" + event.getPlayer().getUniqueId() + " username=" + event.getPlayer().getName()
+                + " result=" + event.getResult() + " address=" + event.getAddress().getHostAddress()
+                + " kickMessage=" + String.valueOf(event.getKickMessage()).replace('\n', ' '));
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onKick(PlayerKickEvent event) {
+        getLogger().info("MRTEST_PLAYER_KICK role=" + getConfig().getString("role", "unknown")
+                + " uuid=" + event.getPlayer().getUniqueId() + " username=" + event.getPlayer().getName()
+                + " reason=" + String.valueOf(event.getReason()).replace('\n', ' ')
+                + " cause=" + event.getCause());
     }
 
     @EventHandler public void onQuit(PlayerQuitEvent event) {
