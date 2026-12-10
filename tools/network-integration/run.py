@@ -532,15 +532,27 @@ def main() -> int:
                                         if event.get("event") == "BOT_SPAWNED" and event.get("uuid")), None)
                     if not player_uuid:
                         continue
-                    client_position_line = wait_file_pattern(
-                        client_rest_log,
+                    client_position_line = wait_client_file_event(
+                        client_rest_log, client_rest,
                         rf'"event":"BOT_POSITIONED_FOR_NPC_CLICK","username":"{username}"',
                         60, f"real Mineflayer walking reached Citizens NPC range for {username}")
-                    hub_server.send(f"mrtest verify-position {npc_id} {username}")
-                    positioned_line = hub_server.wait_for(
-                        rf"MRTEST_PLAYER_POSITION_VERIFIED player={re.escape(player_uuid)} username={username} "
-                        rf"npcId={npc_id} distanceSquared=([0-9.]+) onGround=true",
-                        20, f"verify {username}'s real grounded position within genuine NPC interaction range")
+                    verify_pattern = (rf"MRTEST_PLAYER_POSITION_(?:VERIFIED|NOT_VERIFIED) "
+                                      rf"player={re.escape(player_uuid)} username={username} npcId={npc_id}")
+                    verify_deadline = time.monotonic() + 20
+                    positioned_line = ""
+                    while time.monotonic() < verify_deadline:
+                        history_cursor = len(hub_server.history)
+                        hub_server.send(f"mrtest verify-position {npc_id} {username}")
+                        result_line = wait_server_history_after(
+                            hub_server, history_cursor, verify_pattern, 5,
+                            f"read-only grounded position probe for {username}")
+                        if "MRTEST_PLAYER_POSITION_VERIFIED " in result_line:
+                            positioned_line = result_line
+                            break
+                        time.sleep(0.25)
+                    if not positioned_line:
+                        raise AcceptanceError(f"real client {username} did not reach a server-verified grounded position "
+                                              f"within the Citizens interaction range; last probe={result_line}")
                     distance = float(re.search(r"distanceSquared=([0-9.]+)", positioned_line).group(1))
                     if distance > 6.25:
                         raise AcceptanceError(f"real client {username} is outside interaction range: {positioned_line}")
@@ -894,7 +906,8 @@ def main() -> int:
                     "USE_ENTITY_PACKET_WRITE", "NPC_CLICKED", "NPC_DUPLICATE_CLICK_SENT", "MATCH_ADMITTED_MESSAGE",
                     "LOBBY_RETURN_REQUESTED", "CLIENT_HUB_JOIN_OBSERVED", "RETURNED_TO_HUB",
                     "NPC_PATHFINDING_STARTED", "BOT_POSITIONED_FOR_NPC_CLICK",
-                    "BOT_ARMED_FOR_NPC_CLICK", "BOT_ACCEPTED", "BOT_KICKED", "BOT_FAILED"}]
+                    "BOT_ARMED_FOR_NPC_CLICK", "BOT_ACCEPTED", "BOT_KICKED", "BOT_FAILED",
+                    "BOT_ERROR", "BOT_CONNECTION_ENDED"}]
                 server_lines = [line for line in all_server_lines if player_uuid and player_uuid in line
                                 and re.search(r"stage=|MRTEST_USE_ENTITY|MRTEST_PLAYER_INTERACT|"
                                               r"MRTEST_CITIZENS_RIGHT_CLICK|MRTEST_PLAYER_(?:JOIN|LOGIN|KICK)|MATCH_MEMBER", line)]
@@ -954,7 +967,9 @@ def main() -> int:
             if not trace:
                 continue
             client_tail = [{key: event.get(key) for key in
-                            ("at", "event", "uuid", "entityId", "npcUuid", "click", "matchId", "reason")
+                            ("at", "event", "uuid", "entityId", "npcUuid", "npcId", "click", "matchId",
+                             "reason", "message", "mode", "distanceSquared", "clientOnGround", "onGround",
+                             "sameWorld", "playerPosition", "targetPosition")
                             if event.get(key) is not None} for event in trace["client_stages"][-7:]]
             concise_trace[username] = {"uuid": trace["uuid"], "client": client_tail,
                                        "server": [line[:220] for line in trace["server_stages"][-4:]]}
@@ -972,6 +987,24 @@ def wait_file_pattern(path: Path, pattern: str, timeout: float, label: str) -> s
             text = path.read_text(encoding="utf-8", errors="replace")
             match = compiled.search(text)
             if match: return match.group(0)
+        time.sleep(0.25)
+    tail = path.read_text(encoding="utf-8", errors="replace")[-5000:] if path.exists() else ""
+    raise AcceptanceError(f"timeout waiting for {label}\n{tail}")
+
+
+def wait_client_file_event(path: Path, process: subprocess.Popen, pattern: str,
+                           timeout: float, label: str) -> str:
+    compiled = re.compile(pattern)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.is_file():
+            text = path.read_text(encoding="utf-8", errors="replace")
+            match = compiled.search(text)
+            if match:
+                return match.group(0)
+        if process.poll() is not None:
+            tail = path.read_text(encoding="utf-8", errors="replace")[-5000:] if path.exists() else ""
+            raise AcceptanceError(f"Mineflayer process exited ({process.returncode}) before {label}\n{tail}")
         time.sleep(0.25)
     tail = path.read_text(encoding="utf-8", errors="replace")[-5000:] if path.exists() else ""
     raise AcceptanceError(f"timeout waiting for {label}\n{tail}")

@@ -37,7 +37,10 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("mrtest verify-position", runner)
         self.assertIn("MRTEST_PLAYER_POSITION_VERIFIED", probe)
         self.assertNotIn("player.teleport(", probe)
-        self.assertIn("distanceSquared > 6.25 || !onGround", probe)
+        self.assertIn("!sameWorld || distanceSquared > 6.25 || !onGround", probe)
+        self.assertIn("MRTEST_PLAYER_POSITION_NOT_VERIFIED", probe)
+        self.assertIn("clientOnGround", client)
+        self.assertIn("verify_deadline = time.monotonic() + 20", runner)
 
     def test_acceptance_requires_real_click_before_admission_and_cleans_both_matches(self):
         runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")

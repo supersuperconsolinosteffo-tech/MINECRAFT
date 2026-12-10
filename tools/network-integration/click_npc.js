@@ -147,12 +147,13 @@ function runBot(index) {
               targetPosition: targetPosition.toJSON(), mode: 'walk-only'
             });
           }
-          if (distanceSquared <= 4 && bot.entity.onGround) {
+          if (distanceSquared <= 4) {
             positionReady = true;
             bot.pathfinder.setGoal(null);
             emit('BOT_POSITIONED_FOR_NPC_CLICK', {
               username, entityId: npc.id, playerPosition: playerPosition.toJSON(),
-              targetPosition: targetPosition.toJSON(), distanceSquared, onGround: true
+              targetPosition: targetPosition.toJSON(), distanceSquared,
+              clientOnGround: bot.entity.onGround === true
             });
           } else {
             if (distanceSquared > 6.25 && outOfReachEntityId !== npc.id) {

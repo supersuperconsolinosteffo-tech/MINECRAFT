@@ -297,14 +297,17 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         if (!(rawEntity instanceof org.bukkit.entity.Entity entity) || !entity.isValid()) {
             throw new IllegalStateException("Citizens NPC is not spawned: " + npcId);
         }
-        if (player.getWorld() != entity.getWorld()) {
-            throw new IllegalStateException("test player and NPC are not in the same world");
-        }
-        double distanceSquared = player.getLocation().distanceSquared(entity.getLocation());
+        boolean sameWorld = player.getWorld() == entity.getWorld();
+        double distanceSquared = sameWorld
+                ? player.getLocation().distanceSquared(entity.getLocation()) : Double.POSITIVE_INFINITY;
         boolean onGround = player.isOnGround();
-        if (distanceSquared > 6.25 || !onGround) {
-            throw new IllegalStateException("real client is not grounded within NPC interaction range: distanceSquared="
-                    + distanceSquared + " onGround=" + onGround);
+        if (!sameWorld || distanceSquared > 6.25 || !onGround) {
+            getLogger().info("MRTEST_PLAYER_POSITION_NOT_VERIFIED player=" + player.getUniqueId()
+                    + " username=" + player.getName() + " npcId=" + npcId
+                    + " sameWorld=" + sameWorld + " distanceSquared=" + distanceSquared
+                    + " onGround=" + onGround + " xyz=" + xyz(player.getLocation())
+                    + " npcXYZ=" + xyz(entity.getLocation()));
+            return;
         }
         getLogger().info("MRTEST_PLAYER_POSITION_VERIFIED player=" + player.getUniqueId()
                 + " username=" + player.getName() + " npcId=" + npcId
