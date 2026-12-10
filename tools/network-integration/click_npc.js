@@ -85,6 +85,31 @@ function runBot(index) {
       username, ...lastServerPositionSync,
       reason: JSON.stringify(lastServerPositionSync)
     });
+    setImmediate(() => {
+      if (![packet.x, packet.y, packet.z].every(Number.isFinite) || !bot.entity?.position) return;
+      try {
+        const Vec3 = bot.entity.position.constructor;
+        const feet = new Vec3(packet.x, packet.y, packet.z);
+        const describeBlock = position => {
+          const block = bot.blockAt(position);
+          return block ? { name: block.name, type: block.type, shapes: block.shapes,
+            position: vec3Json(block.position) } : null;
+        };
+        const worldState = {
+          feet: describeBlock(feet), below: describeBlock(feet.offset(0, -1, 0)),
+          belowCenter: describeBlock(feet.offset(0, -0.5, 0)),
+          appliedPosition: vec3Json(bot.entity.position)
+        };
+        emit('CLIENT_POSITION_SYNC_WORLD_STATE', {
+          username, position: vec3Json(feet), ...worldState,
+          reason: JSON.stringify(worldState)
+        });
+      } catch (error) {
+        emit('CLIENT_POSITION_SYNC_WORLD_STATE', {
+          username, reason: `world state read failed: ${error.message}`
+        });
+      }
+    });
   });
   bot.on('move', oldPosition => {
     const position = bot.entity?.position;
@@ -96,6 +121,7 @@ function runBot(index) {
         previousPosition: vec3Json(oldPosition), position: vec3Json(position),
         yaw: bot.entity.yaw, pitch: bot.entity.pitch,
         velocity: vec3Json(bot.entity.velocity), onGround: bot.entity.onGround === true,
+        attributes: bot.entity.attributes ?? null, effects: bot.entity.effects ?? null,
         stage, lastServerPositionSync
       };
       emit('BOT_NONFINITE_POSITION_STATE', { ...details, reason: JSON.stringify(details) });
