@@ -175,14 +175,23 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         try {
             boolean hasPosition = (boolean) packet.getClass().getMethod("hasPosition").invoke(packet);
             boolean hasRotation = (boolean) packet.getClass().getMethod("hasRotation").invoke(packet);
+            double x = hasPosition ? packetNumber(packet, "getX") : 0.0;
+            double y = hasPosition ? packetNumber(packet, "getY") : 0.0;
+            double z = hasPosition ? packetNumber(packet, "getZ") : 0.0;
+            float yaw = hasRotation ? packetRotation(packet, "getYRot") : 0.0f;
+            float pitch = hasRotation ? packetRotation(packet, "getXRot") : 0.0f;
             String sample = "atMs=" + (System.nanoTime() / 1_000_000L)
                     + ",type=" + packet.getClass().getSimpleName()
                     + ",position=" + hasPosition
-                    + (hasPosition ? String.format(java.util.Locale.ROOT, ":%.3f,%.3f,%.3f",
-                            packetNumber(packet, "getX"), packetNumber(packet, "getY"), packetNumber(packet, "getZ")) : "")
+                    + (hasPosition ? String.format(java.util.Locale.ROOT, ":%.3f,%.3f,%.3f", x, y, z) : "")
                     + ",rotation=" + hasRotation
-                    + (hasRotation ? String.format(java.util.Locale.ROOT, ":%.2f,%.2f",
-                            packetRotation(packet, "getYRot"), packetRotation(packet, "getXRot")) : "");
+                    + (hasRotation ? String.format(java.util.Locale.ROOT, ":%.2f,%.2f", yaw, pitch) : "");
+            if ((hasPosition && (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)
+                    || Math.abs(x) > 3.2E7 || Math.abs(y) > 3.2E7 || Math.abs(z) > 3.2E7))
+                    || (hasRotation && (!Float.isFinite(yaw) || !Float.isFinite(pitch)))) {
+                getLogger().severe("MRTEST_INVALID_MOVEMENT_PACKET player=" + player.getUniqueId()
+                        + " type=" + packet.getClass().getSimpleName() + " " + sample);
+            }
             ConcurrentLinkedDeque<String> trace = movementPacketTrace.computeIfAbsent(
                     player.getUniqueId(), ignored -> new ConcurrentLinkedDeque<>());
             trace.addLast(sample);
@@ -244,8 +253,13 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void onQuit(PlayerQuitEvent event) {
+        Player player = event.getPlayer();
+        ConcurrentLinkedDeque<String> trace = movementPacketTrace.get(player.getUniqueId());
         getLogger().info("MRTEST_PLAYER_QUIT role=" + getConfig().getString("role", "unknown")
-                + " uuid=" + event.getPlayer().getUniqueId());
+                + " uuid=" + player.getUniqueId() + " username=" + player.getName()
+                + " xyz=" + xyz(player.getLocation())
+                + " movementPackets=" + (trace == null ? "[]" : trace.toString()));
+        movementPacketTrace.remove(player.getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

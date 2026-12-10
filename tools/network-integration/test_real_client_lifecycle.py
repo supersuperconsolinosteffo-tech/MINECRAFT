@@ -57,6 +57,8 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("worldSpawn=", probe)
         self.assertIn("movementPackets=", probe)
         self.assertIn("recordMovementPacket", probe)
+        self.assertIn("MRTEST_INVALID_MOVEMENT_PACKET", probe)
+        self.assertIn("movementPackets=", probe)
         self.assertNotIn("player.teleport(", probe)
         self.assertIn("world.setSpawnLocation", probe)
         self.assertIn("getHighestBlockYAt", probe)
