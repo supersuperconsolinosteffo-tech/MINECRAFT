@@ -66,6 +66,36 @@ function runBot(index) {
   let lastPlayerLoadedAt = 0;
   let returnPlanned = false;
   let returnCommandSent = false;
+  let nonFiniteClientPositionReported = false;
+  let lastServerPositionSync = null;
+  // Observe absolute/relative server teleports before and after Mineflayer applies them. A NaN
+  // movement packet seen by Paper must be traced to the server position update or the client-side
+  // physics step; this observer never changes the packet or the bot's movement.
+  bot._client.on('position', packet => {
+    const current = bot.entity?.position;
+    lastServerPositionSync = {
+      x: packet.x, y: packet.y, z: packet.z,
+      yaw: packet.yaw, pitch: packet.pitch, flags: packet.flags,
+      teleportId: packet.teleportId ?? null,
+      appliedPosition: vec3Json(current),
+      appliedYaw: bot.entity?.yaw ?? null, appliedPitch: bot.entity?.pitch ?? null
+    };
+    emit('CLIENT_SERVER_POSITION_SYNC', { username, ...lastServerPositionSync });
+  });
+  bot.on('move', oldPosition => {
+    const position = bot.entity?.position;
+    if (!nonFiniteClientPositionReported && position
+        && (![position.x, position.y, position.z, bot.entity.yaw, bot.entity.pitch].every(Number.isFinite))) {
+      nonFiniteClientPositionReported = true;
+      emit('BOT_NONFINITE_POSITION_STATE', {
+        username, uuid: bot.player?.uuid || bot.uuid || null,
+        previousPosition: vec3Json(oldPosition), position: vec3Json(position),
+        yaw: bot.entity.yaw, pitch: bot.entity.pitch,
+        velocity: vec3Json(bot.entity.velocity), onGround: bot.entity.onGround === true,
+        stage, lastServerPositionSync
+      });
+    }
+  });
   const originalWrite = bot._client.write.bind(bot._client);
   bot._client.write = (name, data) => {
     if (name === 'use_entity') {
