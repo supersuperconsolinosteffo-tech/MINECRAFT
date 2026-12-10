@@ -138,64 +138,94 @@ public final class GameManager {
 
     // ------------------------------------------------------------------ queue
 
+    public record NetworkJoinResult(boolean joined, String reason) { }
+
     public boolean join(Player player) {
         return join(player, true);
     }
 
     /** Network admission already passed the proxy's authorization; queue rules still apply. */
     public boolean joinNetwork(Player player) {
-        return join(player, false);
+        return joinNetworkDetailed(player).joined();
+    }
+
+    /** Returns a stable failure code for the authenticated backend admission coordinator. */
+    public NetworkJoinResult joinNetworkDetailed(Player player) {
+        return joinDetailed(player, false);
     }
 
     private boolean join(Player player, boolean requirePlayPermission) {
+        return joinDetailed(player, requirePlayPermission).joined();
+    }
+
+    private NetworkJoinResult joinDetailed(Player player, boolean requirePlayPermission) {
+        if (player == null || !player.isOnline()) return new NetworkJoinResult(false, "PLAYER_NOT_ONLINE");
         if (!plugin.arena().recoveryReady()) {
             plugin.ui().send(player, "error.no-world", "world", plugin.config().arenaWorld);
-            return false;
+            return new NetworkJoinResult(false, "ARENA_RECOVERY_NOT_READY");
         }
         if (requirePlayPermission && !player.hasPermission("maceroulette.play")) {
             plugin.ui().send(player, "admin.no-permission");
-            return false;
+            return new NetworkJoinResult(false, "PLAY_PERMISSION_REQUIRED");
         }
         if (session != null && session.isParticipant(player.getUniqueId())) {
             if (session.isEliminated(player.getUniqueId())) {
                 plugin.ui().send(player, "join.eliminated");
-            } else {
-                plugin.ui().send(player, "join.already");
+                return new NetworkJoinResult(false, "PLAYER_ALREADY_ELIMINATED");
             }
-            return false;
+            plugin.ui().send(player, "join.already");
+            return new NetworkJoinResult(false, "PLAYER_ALREADY_PARTICIPANT");
         }
         if (session != null) {
             plugin.ui().send(player, "join.running");
-            return false;
+            return new NetworkJoinResult(false, "MATCH_ALREADY_RUNNING");
         }
-        if (queue.contains(player.getUniqueId())) {
+        UUID uuid = player.getUniqueId();
+        if (queue.contains(uuid)) {
             plugin.ui().send(player, "join.already");
-            return false;
+            return new NetworkJoinResult(false, "PLAYER_ALREADY_QUEUED");
         }
         if (queue.size() >= plugin.config().maxPlayers) {
             plugin.ui().send(player, "join.full");
-            return false;
+            return new NetworkJoinResult(false, "QUEUE_FULL");
         }
         if (!plugin.lobby().isInLobby(player.getLocation()) && !plugin.lobby().teleport(player)) {
-            return false;
+            return new NetworkJoinResult(false, "MATCH_LOBBY_TELEPORT_FAILED");
         }
-        queue.add(player.getUniqueId());
-        if (player.getGameMode() == GameMode.SPECTATOR) player.setGameMode(GameMode.ADVENTURE);
-        plugin.ui().send(player, "join.success",
-                "current", String.valueOf(queue.size()),
-                "max", String.valueOf(plugin.config().maxPlayers));
-        // Both the action bar and the boss bar show the *capacity* (match.max-players), the same
-        // number the chat line uses. The start minimum is still available as {min} for admins who
-        // want to phrase a message around it.
-        // The same numbers also have to be visible in the boss bar while the queue is filling up;
-        // the bar is created for every queued player, not only for the one who joined last.
-        plugin.ui().showBossBar(player, bossBarText());
-        // One refresh for the whole queue: the player who just joined and everybody already waiting
-        // see the same count, in the action bar and in the boss bar.
-        refreshQueueDisplay();
-        plugin.ui().sound(player, Sound.BLOCK_NOTE_BLOCK_PLING, 0.8f, 1.4f);
-        tryStartCountdown();
-        return true;
+        if (!queue.add(uuid)) return new NetworkJoinResult(false, "PLAYER_ALREADY_QUEUED");
+        try {
+            if (player.getGameMode() == GameMode.SPECTATOR) player.setGameMode(GameMode.ADVENTURE);
+            plugin.ui().send(player, "join.success",
+                    "current", String.valueOf(queue.size()),
+                    "max", String.valueOf(plugin.config().maxPlayers));
+            // Both the action bar and the boss bar show the *capacity* (match.max-players), the same
+            // number the chat line uses. The start minimum is still available as {min} for admins who
+            // want to phrase a message around it.
+            plugin.ui().showBossBar(player, bossBarText());
+            refreshQueueDisplay();
+            plugin.ui().sound(player, Sound.BLOCK_NOTE_BLOCK_PLING, 0.8f, 1.4f);
+            tryStartCountdown();
+            return new NetworkJoinResult(true, "ADMITTED_TO_QUEUE");
+        } catch (RuntimeException initializationFailure) {
+            // Queue insertion and client initialization are one admission transaction. Do not leave
+            // a ghost queue member if UI/countdown setup throws; the backend then restores the
+            // durable player snapshot and releases the reservation.
+            queue.remove(uuid);
+            if (state.is(GameState.COUNTDOWN) && queue.size() < plugin.config().minPlayers) {
+                try { cancelCountdown("countdown.cancelled"); }
+                catch (RuntimeException rollbackFailure) {
+                    initializationFailure.addSuppressed(rollbackFailure);
+                }
+            }
+            try { plugin.ui().hideBossBar(player); }
+            catch (RuntimeException rollbackFailure) { initializationFailure.addSuppressed(rollbackFailure); }
+            try { refreshQueueDisplay(); }
+            catch (RuntimeException rollbackFailure) { initializationFailure.addSuppressed(rollbackFailure); }
+            plugin.getLogger().log(java.util.logging.Level.WARNING,
+                    "[network-op] queue-initialization-failed player=" + uuid
+                            + " reason=QUEUE_INITIALIZATION_EXCEPTION", initializationFailure);
+            return new NetworkJoinResult(false, "QUEUE_INITIALIZATION_EXCEPTION");
+        }
     }
 
     /** Removes an eliminated spectator after its snapshot was safely restored or handed off. */

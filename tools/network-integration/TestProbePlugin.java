@@ -360,22 +360,53 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         if (!(rawEntity instanceof org.bukkit.entity.Entity entity) || !entity.isValid()) {
             throw new IllegalStateException("Citizens NPC is not spawned: " + npcId);
         }
-        boolean sameWorld = player.getWorld() == entity.getWorld();
-        double distanceSquared = sameWorld
-                ? player.getLocation().distanceSquared(entity.getLocation()) : Double.POSITIVE_INFINITY;
+        Location playerLocation = player.getLocation();
+        Location npcLocation = entity.getLocation();
+        boolean sameWorld = playerLocation.getWorld() == npcLocation.getWorld();
+        double distanceSquared = sameWorld ? playerLocation.distanceSquared(npcLocation) : Double.POSITIVE_INFINITY;
         boolean onGround = player.isOnGround();
-        if (!sameWorld || distanceSquared > 6.25 || !onGround) {
+        // Independently confirm the server's player bounding box intersects a real block collision
+        // shape immediately below. This supplements Paper's onGround state without teleporting or
+        // inferring client state. A tiny epsilon excludes mere face-touching at a ledge.
+        org.bukkit.util.BoundingBox playerBox = player.getBoundingBox();
+        double feetY = playerBox.getMinY();
+        boolean collisionBelow = false;
+        if (sameWorld) {
+            int minX = (int) Math.floor(playerBox.getMinX());
+            int maxX = (int) Math.floor(Math.nextDown(playerBox.getMaxX()));
+            int minZ = (int) Math.floor(playerBox.getMinZ());
+            int maxZ = (int) Math.floor(Math.nextDown(playerBox.getMaxZ()));
+            int blockY = (int) Math.floor(feetY - 1.0E-4);
+            org.bukkit.util.BoundingBox feetSlab = new org.bukkit.util.BoundingBox(
+                    playerBox.getMinX(), feetY - 1.0E-4, playerBox.getMinZ(),
+                    playerBox.getMaxX(), feetY, playerBox.getMaxZ());
+            for (int x = minX; x <= maxX && !collisionBelow; x++) {
+                for (int z = minZ; z <= maxZ && !collisionBelow; z++) {
+                    org.bukkit.block.Block block = playerLocation.getWorld().getBlockAt(x, blockY, z);
+                    for (org.bukkit.util.BoundingBox shape : block.getCollisionShape().getBoundingBoxes()) {
+                        org.bukkit.util.BoundingBox worldShape = shape.clone().shift(x, blockY, z);
+                        if (worldShape.overlaps(feetSlab)) {
+                            collisionBelow = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        boolean inRange = sameWorld && distanceSquared <= 6.25;
+        if (!sameWorld || !inRange || !onGround || !collisionBelow) {
             getLogger().info("MRTEST_PLAYER_POSITION_NOT_VERIFIED player=" + player.getUniqueId()
                     + " username=" + player.getName() + " npcId=" + npcId
                     + " sameWorld=" + sameWorld + " distanceSquared=" + distanceSquared
-                    + " onGround=" + onGround + " xyz=" + xyz(player.getLocation())
-                    + " npcXYZ=" + xyz(entity.getLocation()));
+                    + " inRange=" + inRange + " onGround=" + onGround + " collisionBelow=" + collisionBelow
+                    + " feetY=" + feetY + " xyz=" + xyz(playerLocation) + " npcXYZ=" + xyz(npcLocation));
             return;
         }
         getLogger().info("MRTEST_PLAYER_POSITION_VERIFIED player=" + player.getUniqueId()
                 + " username=" + player.getName() + " npcId=" + npcId
-                + " distanceSquared=" + distanceSquared + " onGround=" + onGround
-                + " xyz=" + xyz(player.getLocation()) + " npcXYZ=" + xyz(entity.getLocation()));
+                + " distanceSquared=" + distanceSquared + " inRange=" + inRange
+                + " onGround=" + onGround + " collisionBelow=" + collisionBelow
+                + " feetY=" + feetY + " xyz=" + xyz(playerLocation) + " npcXYZ=" + xyz(npcLocation));
     }
 
     private void report(String[] args) throws Exception {

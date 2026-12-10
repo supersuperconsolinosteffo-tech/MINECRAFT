@@ -246,38 +246,73 @@ public final class NetworkBackendRegistry implements AutoCloseable {
     private boolean commitAdmission(String peer, NetworkMessage arrival, MembershipToken membership) {
         try {
             return callMain(() -> {
-                Entry target = entries.get((int) membership.matchId().value());
-                Player player = Bukkit.getPlayer(membership.playerId().value());
-                if (!accepting.get() || target == null || player == null || !player.isOnline()) return false;
-                for (Map.Entry<Integer, Entry> candidate : entries.entrySet()) {
-                    if (candidate.getKey() != membership.matchId().value()
-                            && candidate.getValue().runtime.game().ownsPlayer(player.getUniqueId())) return false;
+                int matchId = (int) membership.matchId().value();
+                long generation = membership.matchGeneration();
+                UUID playerId = membership.playerId().value();
+                Entry target = entries.get(matchId);
+                Player player = Bukkit.getPlayer(playerId);
+                String earlyRejection = null;
+                if (!accepting.get()) earlyRejection = "BACKEND_NOT_ACCEPTING";
+                else if (target == null) earlyRejection = "MATCH_RUNTIME_MISSING";
+                else if (target.world.generation() != generation || target.runtime.generation() != generation)
+                    earlyRejection = "MATCH_GENERATION_MISMATCH";
+                else if (target.runtime.isClosed()) earlyRejection = "MATCH_RUNTIME_CLOSED";
+                else if (player == null || !player.isOnline()) earlyRejection = "PLAYER_NOT_ONLINE_AT_COMMIT";
+                MatchAggregate aggregate = allocator.find(membership.matchId()).orElse(null);
+                MatchAggregate.MembershipView confirmed = aggregate == null ? null
+                        : aggregate.membershipFor(membership.playerId()).orElse(null);
+                if (earlyRejection == null && (aggregate == null || aggregate.generation() != generation
+                        || confirmed == null || !confirmed.token().equals(membership)
+                        || confirmed.state() != MembershipState.ADMITTED)) {
+                    earlyRejection = "CONFIRMED_MEMBERSHIP_MISSING";
+                }
+                if (earlyRejection == null) {
+                    for (Map.Entry<Integer, Entry> candidate : entries.entrySet()) {
+                        if (candidate.getKey() != matchId
+                                && candidate.getValue().runtime.game().ownsPlayer(playerId)) {
+                            earlyRejection = "PLAYER_OWNED_BY_OTHER_MATCH:" + candidate.getKey();
+                            break;
+                        }
+                    }
+                }
+                if (earlyRejection != null) {
+                    plugin.getLogger().warning("[network-op] request=" + arrival.requestId()
+                            + " stage=BACKEND_ADMISSION_REJECTED player=" + playerId
+                            + " match=" + matchId + " generation=" + generation
+                            + " reservationState=CONFIRMED lifecycle="
+                            + (aggregate == null ? "MISSING" : aggregate.lifecycle())
+                            + " capacityUsed=" + (aggregate == null ? "unknown" : aggregate.capacityUsed())
+                            + " reason=" + earlyRejection);
+                    return false;
                 }
                 if (!target.runtime.playerStates().captureForNetworkAdmission(player)) {
                     plugin.getLogger().warning("[network-op] request=" + arrival.requestId()
-                            + " stage=BACKEND_ADMISSION_REJECTED player=" + membership.playerId().value()
-                            + " username=" + player.getName() + " match=" + membership.matchId().value()
-                            + " reason=PLAYER_STATE_CAPTURE_FAILED");
+                            + " stage=BACKEND_ADMISSION_REJECTED player=" + playerId
+                            + " username=" + player.getName() + " match=" + matchId
+                            + " generation=" + generation + " reservationState=CONFIRMED lifecycle="
+                            + aggregate.lifecycle() + " reason=PLAYER_STATE_CAPTURE_FAILED");
                     return false;
                 }
-                if (!target.runtime.game().joinNetwork(player)) {
-                    target.runtime.playerStates().restore(player);
+                GameManager.NetworkJoinResult joinResult = target.runtime.game().joinNetworkDetailed(player);
+                if (!joinResult.joined()) {
+                    boolean restored = target.runtime.playerStates().restore(player);
                     plugin.getLogger().warning("[network-op] request=" + arrival.requestId()
-                            + " stage=BACKEND_ADMISSION_REJECTED player=" + membership.playerId().value()
-                            + " username=" + player.getName() + " match=" + membership.matchId().value()
-                            + " reason=GAMEPLAY_QUEUE_FAILED gameState=" + target.runtime.game().state()
-                            + " inMatch=" + target.runtime.game().isInMatch()
+                            + " stage=BACKEND_ADMISSION_REJECTED player=" + playerId
+                            + " username=" + player.getName() + " match=" + matchId
+                            + " generation=" + generation + " reservationState=CONFIRMED lifecycle="
+                            + aggregate.lifecycle() + " reason=" + joinResult.reason()
+                            + " snapshotRollback=" + restored + " gameState=" + target.runtime.game().state()
                             + " queueSize=" + target.runtime.game().queue().size()
-                            + " maxPlayers=" + plugin.config().maxPlayers
-                            + " recoveryReady=" + plugin.arena().recoveryReady()
-                            + " inLobby=" + plugin.lobby().isInLobby(player.getLocation())
+                            + " maxPlayers=" + target.runtime.config().maxPlayers
+                            + " recoveryReady=" + target.runtime.arena().recoveryReady()
+                            + " inLobby=" + target.runtime.lobby().isInLobby(player.getLocation())
                             + " playerWorld=" + player.getWorld().getName()
                             + " playerXYZ=" + String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f",
                                     player.getLocation().getX(), player.getLocation().getY(), player.getLocation().getZ()));
                     return false;
                 }
-                target.touchedPlayers.add(player.getUniqueId());
-                MatchAggregate aggregate = allocator.find(new MatchId((int) membership.matchId().value())).orElse(null);
+                target.touchedPlayers.add(playerId);
+                aggregate = allocator.find(membership.matchId()).orElse(null);
                 plugin.getLogger().info("[network-op] request=" + arrival.requestId()
                         + " stage=BACKEND_MATCH_MEMBERSHIP_CONFIRMED player=" + membership.playerId().value()
                         + " username=" + player.getName() + " match=" + membership.matchId().value()

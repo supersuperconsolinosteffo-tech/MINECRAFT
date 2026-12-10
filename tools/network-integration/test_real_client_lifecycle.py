@@ -65,10 +65,25 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("enable-player-collisions: false", runner)
         self.assertIn("velocity.packet-decode-logging=true", runner)
         self.assertIn('"NPC_WALKING_PROGRESS"', runner)
-        self.assertIn("!sameWorld || distanceSquared > 6.25 || !onGround", probe)
+        self.assertIn("!sameWorld || !inRange || !onGround || !collisionBelow", probe)
+        self.assertIn("getCollisionShape().getBoundingBoxes()", probe)
         self.assertIn("MRTEST_PLAYER_POSITION_NOT_VERIFIED", probe)
         self.assertIn("clientOnGround", client)
         self.assertIn("verify_deadline = time.monotonic() + 20", runner)
+
+    def test_backend_admission_has_branch_specific_diagnostics_and_queue_rollback(self):
+        backend = (ROOT / "src/main/java/dev/maceroulette/game/NetworkBackendRegistry.java").read_text(
+            encoding="utf-8")
+        game = (ROOT / "src/main/java/dev/maceroulette/game/GameManager.java").read_text(
+            encoding="utf-8")
+        self.assertIn("CONFIRMED_MEMBERSHIP_MISSING", backend)
+        self.assertIn("MATCH_GENERATION_MISMATCH", backend)
+        self.assertIn("snapshotRollback=", backend)
+        self.assertIn("joinNetworkDetailed(player)", backend)
+        self.assertIn("ARENA_RECOVERY_NOT_READY", game)
+        self.assertIn("MATCH_LOBBY_TELEPORT_FAILED", game)
+        self.assertIn("QUEUE_INITIALIZATION_EXCEPTION", game)
+        self.assertIn("queue.remove(uuid)", game)
 
     def test_acceptance_requires_real_click_before_admission_and_cleans_both_matches(self):
         runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")
