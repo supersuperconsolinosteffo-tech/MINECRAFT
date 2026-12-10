@@ -44,6 +44,7 @@ function runBot(index) {
   let returnRequested = false;
   let nextClick = 0;
   let lastTrackedNpcEntity = null;
+  let outOfReachEntityId = null;
   let returnCommandAt = 0;
   let returnSpawnAt = 0;
   let returnJoinAt = 0;
@@ -113,6 +114,22 @@ function runBot(index) {
             position: npc.position?.toJSON?.() ?? null
           });
         }
+        const playerPosition = bot.entity?.position;
+        const targetPosition = npc.position;
+        if (!playerPosition || !targetPosition) return;
+        const dx = playerPosition.x - targetPosition.x;
+        const dy = playerPosition.y - targetPosition.y;
+        const dz = playerPosition.z - targetPosition.z;
+        const distanceSquared = dx * dx + dy * dy + dz * dz;
+        if (distanceSquared > 6.25) {
+          if (outOfReachEntityId !== npc.id) {
+            outOfReachEntityId = npc.id;
+            emit('NPC_OUT_OF_REACH', { username, entityId: npc.id, distanceSquared });
+          }
+          npcVisibleSince = 0;
+          return;
+        }
+        outOfReachEntityId = null;
         if (!npcVisibleSince) { npcVisibleSince = Date.now(); return; }
         if (Date.now() - npcVisibleSince < 1000) return;
         if (stage === 'waiting-return' && sawNpcDisappear && !returnRequested) {

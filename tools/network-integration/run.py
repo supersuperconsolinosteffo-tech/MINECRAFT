@@ -511,6 +511,44 @@ def main() -> int:
             evidence["stages"]["citizens_click_transfer_arrival_admission_return"] = {
                 "passed": True, "round_trip_client": "MRTest01", "evidence_file": client_one_log.name}
             client_rest, client_rest_log = start_clients(2, 11, False)
+            positioned_players = {}
+            expected_names = [f"MRTest{index:02d}" for index in range(2, 13)]
+            position_deadline = time.monotonic() + 90
+            while len(positioned_players) < len(expected_names) and time.monotonic() < position_deadline:
+                for username in expected_names:
+                    if username in positioned_players:
+                        continue
+                    trace_path = client_trace_dir / f"{username}.jsonl"
+                    if not trace_path.is_file():
+                        continue
+                    try:
+                        client_events = [json.loads(line) for line in trace_path.read_text(
+                            encoding="utf-8", errors="replace").splitlines() if line]
+                    except json.JSONDecodeError:
+                        continue
+                    player_uuid = next((event.get("uuid") for event in client_events
+                                        if event.get("event") == "BOT_SPAWNED" and event.get("uuid")), None)
+                    if not player_uuid:
+                        continue
+                    hub_server.send(f"mrtest position {npc_id} {username}")
+                    positioned_line = hub_server.wait_for(
+                        rf"MRTEST_PLAYER_POSITIONED player={re.escape(player_uuid)} username={username} "
+                        rf"npcId={npc_id} distanceSquared=([0-9.]+)",
+                        20, f"place {username} within genuine NPC interaction range")
+                    distance = float(re.search(r"distanceSquared=([0-9.]+)", positioned_line).group(1))
+                    if distance > 6.25:
+                        raise AcceptanceError(f"Paper positioned {username} outside interaction range: {positioned_line}")
+                    positioned_players[username] = {"uuid": player_uuid, "log": positioned_line}
+                if client_rest.poll() is not None and len(positioned_players) < len(expected_names):
+                    raise AcceptanceError(f"Mineflayer clients exited before all test players were positioned: "
+                                          f"positioned={sorted(positioned_players)}")
+                if len(positioned_players) < len(expected_names):
+                    time.sleep(0.1)
+            if len(positioned_players) != len(expected_names):
+                raise AcceptanceError(f"timed out positioning each real client near the Citizens NPC: "
+                                      f"positioned={sorted(positioned_players)}")
+            evidence["stages"]["players_positioned_for_genuine_npc_clicks"] = {
+                "passed": True, "npc_id": int(npc_id), "players": positioned_players}
             wait_file_pattern(client_rest_log, r'"event":"ALL_BOTS_ACCEPTED"', 300, "eleven real Mineflayer NPC transfers")
             report_deadline = time.monotonic() + 150
             report_data = {}
@@ -741,8 +779,8 @@ def main() -> int:
                                     if event.get("event") == "BOT_SPAWNED" and event.get("uuid")), None)
                 relevant = [event for event in client_events if event.get("event") in {
                     "BOT_CONNECTED_TO_PROXY", "BOT_SPAWNED", "CLIENT_PLAYER_LOADED_SENT",
-                    "CLIENT_SERVER_JOIN_OBSERVED", "NPC_ENTITY_TRACKED", "USE_ENTITY_PACKET_WRITE",
-                    "NPC_CLICKED", "NPC_DUPLICATE_CLICK_SENT", "MATCH_ADMITTED_MESSAGE",
+                    "CLIENT_SERVER_JOIN_OBSERVED", "NPC_ENTITY_TRACKED", "NPC_OUT_OF_REACH",
+                    "USE_ENTITY_PACKET_WRITE", "NPC_CLICKED", "NPC_DUPLICATE_CLICK_SENT", "MATCH_ADMITTED_MESSAGE",
                     "LOBBY_RETURN_REQUESTED", "CLIENT_HUB_JOIN_OBSERVED", "RETURNED_TO_HUB",
                     "BOT_ACCEPTED", "BOT_KICKED", "BOT_FAILED"}]
                 server_lines = [line for line in all_server_lines if player_uuid and player_uuid in line

@@ -227,10 +227,11 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         try {
             switch (args[0]) {
                 case "npc" -> createNpc(args);
+                case "position" -> positionPlayer(args);
                 case "report" -> report(args);
                 case "mark" -> marker(args);
                 case "isolation" -> isolation(args);
-                default -> sender.sendMessage("usage: mrtest npc|report|mark|isolation");
+                default -> sender.sendMessage("usage: mrtest npc|position|report|mark|isolation");
             }
             return true;
         } catch (Throwable failure) {
@@ -258,6 +259,35 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
                 + " name=" + args[1] + " spawned=" + spawned + " world=" + world.getName()
                 + " near=" + testPlayer.getName() + " xyz=" + location.getX() + ","
                 + location.getY() + "," + location.getZ());
+    }
+
+    private void positionPlayer(String[] args) throws Exception {
+        if (args.length != 3) throw new IllegalArgumentException("position <npcId> <testPlayer>");
+        if (!args[2].matches("MRTest(?:0[1-9]|1[0-2])")) {
+            throw new IllegalArgumentException("only disposable MRTest01-MRTest12 clients may be positioned");
+        }
+        int npcId = Integer.parseInt(args[1]);
+        Player player = Bukkit.getPlayerExact(args[2]);
+        if (player == null || !player.isOnline()) {
+            throw new IllegalArgumentException("test player is not online: " + args[2]);
+        }
+        Class<?> api = Class.forName("net.citizensnpcs.api.CitizensAPI");
+        Object registry = api.getMethod("getNPCRegistry").invoke(null);
+        Object npc = registry.getClass().getMethod("getById", int.class).invoke(registry, npcId);
+        if (npc == null) throw new IllegalArgumentException("Citizens NPC does not exist: " + npcId);
+        Object rawEntity = npc.getClass().getMethod("getEntity").invoke(npc);
+        if (!(rawEntity instanceof org.bukkit.entity.Entity entity) || !entity.isValid()) {
+            throw new IllegalStateException("Citizens NPC is not spawned: " + npcId);
+        }
+        Location target = entity.getLocation().clone().add(1.5, 0.0, 0.0);
+        if (player.getWorld() != target.getWorld()) {
+            throw new IllegalStateException("test player and NPC are not in the same world");
+        }
+        if (!player.teleport(target)) throw new IllegalStateException("Paper rejected test player positioning");
+        double distanceSquared = player.getLocation().distanceSquared(entity.getLocation());
+        getLogger().info("MRTEST_PLAYER_POSITIONED player=" + player.getUniqueId()
+                + " username=" + player.getName() + " npcId=" + npcId
+                + " distanceSquared=" + distanceSquared + " xyz=" + xyz(player.getLocation()));
     }
 
     private void report(String[] args) throws Exception {
