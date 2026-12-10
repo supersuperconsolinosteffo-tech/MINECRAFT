@@ -134,6 +134,17 @@ function runBot(index) {
         const dy = playerPosition.y - targetPosition.y;
         const dz = playerPosition.z - targetPosition.z;
         const distanceSquared = dx * dx + dy * dy + dz * dz;
+        if (positionReady && distanceSquared > 6.25) {
+          positionReady = false;
+          walkStarted = false;
+          walkingNpcEntityId = null;
+          outOfReachEntityId = null;
+          emit('NPC_POSITION_LOST', {
+            username, entityId: npc.id, playerPosition: vec3Json(playerPosition),
+            targetPosition: vec3Json(targetPosition), distanceSquared,
+            onGround: bot.entity.onGround === true, yaw: bot.entity.yaw
+          });
+        }
         if (!positionReady && bot.entity.onGround !== true) {
           bot.setControlState('forward', false);
           bot.setControlState('sprint', false);
@@ -180,7 +191,11 @@ function runBot(index) {
             }
             if (distanceSquared > 6.25 && outOfReachEntityId !== npc.id) {
               outOfReachEntityId = npc.id;
-              emit('NPC_OUT_OF_REACH', { username, entityId: npc.id, distanceSquared });
+              emit('NPC_OUT_OF_REACH', {
+                username, entityId: npc.id, distanceSquared,
+                playerPosition: vec3Json(playerPosition), targetPosition: vec3Json(targetPosition),
+                onGround: bot.entity.onGround === true, yaw: bot.entity.yaw
+              });
             }
             if (walkStarted && Date.now() - lastWalkProgressAt >= 500) {
               lastWalkProgressAt = Date.now();
@@ -197,7 +212,11 @@ function runBot(index) {
         if (distanceSquared > 6.25) {
           if (outOfReachEntityId !== npc.id) {
             outOfReachEntityId = npc.id;
-            emit('NPC_OUT_OF_REACH', { username, entityId: npc.id, distanceSquared });
+            emit('NPC_OUT_OF_REACH', {
+              username, entityId: npc.id, distanceSquared,
+              playerPosition: vec3Json(playerPosition), targetPosition: vec3Json(targetPosition),
+              onGround: bot.entity.onGround === true, yaw: bot.entity.yaw
+            });
           }
           npcVisibleSince = 0;
           return;

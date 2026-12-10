@@ -24,6 +24,8 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("bot.setControlState('jump', false)", client)
         self.assertIn("NPC_WALKING_STARTED", client)
         self.assertIn("NPC_WAITING_FOR_GROUND", client)
+        self.assertIn("NPC_POSITION_LOST", client)
+        self.assertIn("if (positionReady && distanceSquared > 6.25)", client)
         self.assertIn("bot.entity.onGround !== true", client)
         self.assertIn("function vec3Json(position)", client)
         self.assertNotIn("toJSON()", client)
