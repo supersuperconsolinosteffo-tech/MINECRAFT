@@ -54,6 +54,7 @@ function runBot(index) {
   let outOfReachEntityId = null;
   let walkingNpcEntityId = null;
   let walkStarted = false;
+  let lastWalkProgressAt = 0;
   let positionReady = roundTripFirst && index === first;
   let returnCommandAt = 0;
   let serverJoinCount = 0;
@@ -165,6 +166,14 @@ function runBot(index) {
             if (distanceSquared > 6.25 && outOfReachEntityId !== npc.id) {
               outOfReachEntityId = npc.id;
               emit('NPC_OUT_OF_REACH', { username, entityId: npc.id, distanceSquared });
+            }
+            if (walkStarted && Date.now() - lastWalkProgressAt >= 2000) {
+              lastWalkProgressAt = Date.now();
+              emit('NPC_WALKING_PROGRESS', {
+                username, entityId: npc.id, playerPosition: vec3Json(playerPosition),
+                targetPosition: vec3Json(targetPosition), distanceSquared,
+                onGround: bot.entity.onGround === true, yaw: bot.entity.yaw
+              });
             }
             npcVisibleSince = 0;
             return;
