@@ -55,7 +55,7 @@ function runBot(index) {
   let walkingNpcEntityId = null;
   let walkStarted = false;
   let lastWalkProgressAt = 0;
-  let positionReady = roundTripFirst && index === first;
+  let positionReady = false;
   let returnCommandAt = 0;
   let serverJoinCount = 0;
   let lastReportedHubJoinCount = 0;
