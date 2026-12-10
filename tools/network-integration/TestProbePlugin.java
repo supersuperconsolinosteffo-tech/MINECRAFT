@@ -266,8 +266,13 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
                 .invoke(registry, EntityType.PLAYER, args[1]);
         Player testPlayer = Bukkit.getOnlinePlayers().stream().findFirst()
                 .orElseThrow(() -> new IllegalStateException("a real test player must be online before NPC creation"));
-        Location location = testPlayer.getLocation().clone().add(1.0, 0.0, 0.0);
-        World world = location.getWorld();
+        Location playerSpawn = testPlayer.getLocation().clone();
+        World world = playerSpawn.getWorld();
+        // Set the disposable world's normal spawn point around the real first client before the
+        // remaining clients connect. This is world setup, not a player teleport; subsequent real
+        // logins are placed by Paper's ordinary spawn flow beside the Citizens NPC.
+        world.setSpawnLocation(playerSpawn.getBlockX(), playerSpawn.getBlockY(), playerSpawn.getBlockZ());
+        Location location = playerSpawn.clone().add(1.0, 0.0, 0.0);
         boolean spawned = (Boolean) npc.getClass().getMethod("spawn", Location.class).invoke(npc, location);
         int id = ((Number) npc.getClass().getMethod("getId").invoke(npc)).intValue();
         UUID uuid = (UUID) npc.getClass().getMethod("getUniqueId").invoke(npc);
@@ -275,8 +280,9 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         int entityId = ((Number) entity.getClass().getMethod("getEntityId").invoke(entity)).intValue();
         getLogger().info("MRTEST_NPC_CREATED id=" + id + " uuid=" + uuid + " entityId=" + entityId
                 + " name=" + args[1] + " spawned=" + spawned + " world=" + world.getName()
-                + " near=" + testPlayer.getName() + " xyz=" + location.getX() + ","
-                + location.getY() + "," + location.getZ());
+                + " near=" + testPlayer.getName() + " worldSpawn=" + world.getSpawnLocation().getBlockX() + ","
+                + world.getSpawnLocation().getBlockY() + "," + world.getSpawnLocation().getBlockZ()
+                + " xyz=" + location.getX() + "," + location.getY() + "," + location.getZ());
     }
 
     private void verifyPlayerPosition(String[] args) throws Exception {
