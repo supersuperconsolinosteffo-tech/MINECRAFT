@@ -206,7 +206,7 @@ def set_property(text: str, key: str, value: str) -> str:
 
 def paper_properties(port: int) -> str:
     return (f"server-ip=127.0.0.1\nserver-port={port}\nlevel-name=world\n"
-            "online-mode=false\nmax-players=32\nspawn-protection=0\nview-distance=4\n"
+            "online-mode=false\nmax-players=32\nspawn-protection=0\nspawn-radius=0\nview-distance=4\n"
             "simulation-distance=4\nnetwork-compression-threshold=256\nenable-rcon=false\n")
 
 def prepare_paper(root: Path, role: str, port: int, paper_jar: Path, plugin_jar: Path,
