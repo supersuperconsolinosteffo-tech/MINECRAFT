@@ -61,6 +61,8 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("movementPackets=", probe)
         self.assertIn("CLIENT_SERVER_POSITION_SYNC", client)
         self.assertIn("BOT_NONFINITE_POSITION_STATE", client)
+        self.assertIn("packetKeys: Object.keys(packet)", client)
+        self.assertIn("reason: JSON.stringify(lastServerPositionSync)", client)
         self.assertIn("MRTEST_INVALID_MOVEMENT_PACKET", runner)
         self.assertIn("CLIENT_SERVER_POSITION_SYNC", runner)
         self.assertIn("lastServerPositionSync", runner)

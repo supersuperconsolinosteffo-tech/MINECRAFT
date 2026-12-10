@@ -74,26 +74,31 @@ function runBot(index) {
   bot._client.on('position', packet => {
     const current = bot.entity?.position;
     lastServerPositionSync = {
+      packetKeys: Object.keys(packet),
       x: packet.x, y: packet.y, z: packet.z,
       yaw: packet.yaw, pitch: packet.pitch, flags: packet.flags,
       teleportId: packet.teleportId ?? null,
       appliedPosition: vec3Json(current),
       appliedYaw: bot.entity?.yaw ?? null, appliedPitch: bot.entity?.pitch ?? null
     };
-    emit('CLIENT_SERVER_POSITION_SYNC', { username, ...lastServerPositionSync });
+    emit('CLIENT_SERVER_POSITION_SYNC', {
+      username, ...lastServerPositionSync,
+      reason: JSON.stringify(lastServerPositionSync)
+    });
   });
   bot.on('move', oldPosition => {
     const position = bot.entity?.position;
     if (!nonFiniteClientPositionReported && position
         && (![position.x, position.y, position.z, bot.entity.yaw, bot.entity.pitch].every(Number.isFinite))) {
       nonFiniteClientPositionReported = true;
-      emit('BOT_NONFINITE_POSITION_STATE', {
+      const details = {
         username, uuid: bot.player?.uuid || bot.uuid || null,
         previousPosition: vec3Json(oldPosition), position: vec3Json(position),
         yaw: bot.entity.yaw, pitch: bot.entity.pitch,
         velocity: vec3Json(bot.entity.velocity), onGround: bot.entity.onGround === true,
         stage, lastServerPositionSync
-      });
+      };
+      emit('BOT_NONFINITE_POSITION_STATE', { ...details, reason: JSON.stringify(details) });
     }
   });
   const originalWrite = bot._client.write.bind(bot._client);
