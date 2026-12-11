@@ -524,14 +524,20 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         Object arenaB = invoke(runtimeB, "arena");
         World worldA = (World) invoke(arenaA, "world");
         World worldB = (World) invoke(arenaB, "world");
-        int x = 1400, y = 80, z = 1400;
+        Location center = (Location) invoke(arenaA, "centerLocation");
+        int x = center.getBlockX(), y = worldA.getMaxHeight() - 8, z = center.getBlockZ();
+        // Reuse the already-loaded arena chunk at a high, unused Y coordinate. Probing an arbitrary
+        // distant coordinate made Paper synchronously generate new chunks during an active match.
+        worldB.getBlockAt(x, y, z).setType(Material.AIR, false);
         worldA.getBlockAt(x, y, z).setType(Material.GOLD_BLOCK, false);
         boolean separateWorlds = !worldA.getUID().equals(worldB.getUID());
+        boolean markerPresent = worldA.getBlockAt(x, y, z).getType() == Material.GOLD_BLOCK;
         boolean isolatedBlock = worldB.getBlockAt(x, y, z).getType() == Material.AIR;
         getLogger().info("MRTEST_ISOLATION matchA=" + idA + " matchB=" + idB
                 + " worldA=" + worldA.getName() + " worldB=" + worldB.getName()
-                + " distinctWorlds=" + separateWorlds + " blockIsolated=" + isolatedBlock);
-        if (!separateWorlds || !isolatedBlock) throw new AssertionError("managed world isolation failed");
+                + " distinctWorlds=" + separateWorlds + " markerPresent=" + markerPresent
+                + " blockIsolated=" + isolatedBlock);
+        if (!separateWorlds || !markerPresent || !isolatedBlock) throw new AssertionError("managed world isolation failed");
     }
 
     private Object runtime(int id) throws Exception {

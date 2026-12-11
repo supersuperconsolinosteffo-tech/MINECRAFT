@@ -40,6 +40,9 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("mrtest force-start {match_id}", runner)
         self.assertIn('case "force-start" -> forceStart(args, sender)', probe)
         self.assertIn("MRTEST_MATCH_FORCE_START", probe)
+        self.assertIn('invoke(arenaA, "centerLocation")', probe)
+        self.assertIn("markerPresent=", probe)
+        self.assertNotIn("int x = 1400", probe)
 
     def test_start_match_uses_one_player_teleport_before_round_intro(self):
         source = (ROOT / "src/main/java/dev/maceroulette/game/GameManager.java").read_text(encoding="utf-8")
