@@ -20,7 +20,7 @@ public final class MatchConfigFactory {
                 "lobby.build", true,
                 "match.min-players", 4,
                 "match.max-players", 8,
-                "match.auto-start", true);
+                "match.auto-start", base.getBoolean("match.auto-start", true));
         ConfigSource scoped = new ConfigSource() {
             @Override public Object raw(String path) { return overrides.containsKey(path) ? overrides.get(path) : base.raw(path); }
             @Override public boolean isSet(String path) { return overrides.containsKey(path) || base.isSet(path); }

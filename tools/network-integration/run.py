@@ -399,6 +399,8 @@ def main() -> int:
             # the first four admissions can start a match before the later clients arrive.
             backend_text = set_yaml(backend_text, r"(?m)^  start-countdown-seconds: [0-9]+$",
                                     "  start-countdown-seconds: 90", "concurrent admission window")
+            backend_text = set_yaml(backend_text, r"(?m)^  auto-start: (?:true|false)$",
+                                    "  auto-start: false", "explicitly staged concurrent matches")
             backend_text = set_yaml(backend_text, r"(?m)^  attack-seconds: [0-9.]+$",
                                     "  attack-seconds: 180.0", "extended integration gameplay window")
             hub.parent.mkdir(parents=True, exist_ok=True); backend.parent.mkdir(parents=True, exist_ok=True)
@@ -602,6 +604,23 @@ def main() -> int:
                                    if event.get("event") == "NPC_CLICKED"), None)
                 if positioned_at is None or armed_at is None or clicked_at is None or not positioned_at < armed_at < clicked_at:
                     raise AcceptanceError(f"{username} did not walk, verify, arm and then click in order: {user_events}")
+            staged_correlation = str(uuid.uuid4())
+            backend_server.send(f"mrtest report {staged_correlation}")
+            staged_line = backend_server.wait_for(
+                rf"MRTEST_REPORT correlation={staged_correlation} data=", 30,
+                "all admitted players held in two staged backend matches")
+            staged_matches = json.loads(staged_line.split(" data=", 1)[1]).get("matches", [])
+            staged_counts = sorted(len(match.get("members", [])) for match in staged_matches)
+            if (len(staged_matches) != 2 or staged_counts != [4, 8]
+                    or any(match.get("gameState") != "WAITING" for match in staged_matches)):
+                raise AcceptanceError(f"expected two waiting staged matches with 4+8 real admissions; got {staged_matches}")
+            for match in staged_matches:
+                match_id = match["id"]
+                backend_server.send(f"mrtest force-start {match_id}")
+                backend_server.wait_for(
+                    rf"MRTEST_MATCH_FORCE_START match={match_id} result=true state=",
+                    15, f"explicit test-controlled start of match {match_id}")
+
             report_deadline = time.monotonic() + 150
             report_data = {}
             report_line = ""

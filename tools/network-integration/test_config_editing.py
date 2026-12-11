@@ -27,6 +27,13 @@ class ConfigEditingTests(unittest.TestCase):
         self.assertIn("  backend:\n    velocity-port: 25589\n", rendered)
         self.assertIn("  frontend:\n    velocity-port: 34567\n    timeout-ms: 28000\n", rendered)
 
+    def test_staged_match_start_is_explicit_and_fail_closed(self):
+        source = "match:\n  auto-start: true\n  start-countdown-seconds: 30\n"
+        rendered = RUN.set_yaml(source, r"(?m)^  auto-start: (?:true|false)$",
+                                "  auto-start: false", "explicitly staged concurrent matches")
+        self.assertIn("  auto-start: false", rendered)
+        self.assertIn("  start-countdown-seconds: 30", rendered)
+
     def test_missing_section_child_fails_closed(self):
         with self.assertRaisesRegex(RUN.AcceptanceError, "frontend\\.velocity-port"):
             RUN.set_yaml_section("network:\n  backend:\n    velocity-port: 25589\n  frontend:\n    identity: hub-paper\n",

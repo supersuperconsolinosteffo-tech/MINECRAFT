@@ -31,6 +31,16 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertNotIn("toJSON()", client)
         self.assertNotIn("bot.teleport", client)
 
+    def test_acceptance_stages_all_members_before_starting_matches(self):
+        runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")
+        probe = (INTEGRATION / "TestProbePlugin.java").read_text(encoding="utf-8")
+        factory = (ROOT / "src/main/java/dev/maceroulette/game/MatchConfigFactory.java").read_text(encoding="utf-8")
+        self.assertIn('"match.auto-start", base.getBoolean("match.auto-start", true)', factory)
+        self.assertIn('"  auto-start: false", "explicitly staged concurrent matches"', runner)
+        self.assertIn("mrtest force-start {match_id}", runner)
+        self.assertIn('case "force-start" -> forceStart(args, sender)', probe)
+        self.assertIn("MRTEST_MATCH_FORCE_START", probe)
+
     def test_start_match_uses_one_player_teleport_before_round_intro(self):
         source = (ROOT / "src/main/java/dev/maceroulette/game/GameManager.java").read_text(encoding="utf-8")
         start = source.index("private boolean startMatch(")

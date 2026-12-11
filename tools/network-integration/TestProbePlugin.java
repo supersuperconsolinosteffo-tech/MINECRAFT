@@ -311,7 +311,8 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
                 case "report" -> report(args);
                 case "mark" -> marker(args);
                 case "isolation" -> isolation(args);
-                default -> sender.sendMessage("usage: mrtest npc|verify-position|report|mark|isolation");
+                case "force-start" -> forceStart(args, sender);
+                default -> sender.sendMessage("usage: mrtest npc|verify-position|report|mark|isolation|force-start");
             }
             return true;
         } catch (Throwable failure) {
@@ -421,6 +422,27 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
                 + " distanceSquared=" + distanceSquared + " inRange=" + inRange
                 + " onGround=" + onGround + " collisionBelow=" + collisionBelow
                 + " feetY=" + feetY + " xyz=" + xyz(playerLocation) + " npcXYZ=" + xyz(npcLocation));
+    }
+
+    private void forceStart(String[] args, CommandSender sender) throws Exception {
+        if (args.length != 2) throw new IllegalArgumentException("force-start <matchId>");
+        int matchId = Integer.parseInt(args[1]);
+        Plugin gamePlugin = Bukkit.getPluginManager().getPlugin("MaceRoulette");
+        if (gamePlugin == null) throw new IllegalStateException("MaceRoulette plugin is not loaded");
+        Object backend = gamePlugin.getClass().getMethod("networkBackend").invoke(gamePlugin);
+        if (backend == null) throw new IllegalStateException("network backend is not active");
+        @SuppressWarnings("unchecked") Map<Integer, Object> entries =
+                (Map<Integer, Object>) field(backend, "entries");
+        Object entry = entries.get(matchId);
+        if (entry == null) throw new IllegalArgumentException("unknown active test match " + matchId);
+        Object runtime = field(entry, "runtime");
+        Object game = runtime.getClass().getMethod("game").invoke(runtime);
+        boolean started = (Boolean) game.getClass().getMethod("forceStart", CommandSender.class)
+                .invoke(game, sender);
+        Object state = game.getClass().getMethod("state").invoke(game);
+        getLogger().info("MRTEST_MATCH_FORCE_START match=" + matchId + " result=" + started
+                + " state=" + state);
+        if (!started) throw new IllegalStateException("test match force-start was refused: " + matchId);
     }
 
     private void report(String[] args) throws Exception {
