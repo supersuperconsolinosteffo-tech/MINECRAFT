@@ -126,6 +126,8 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("duplicate_clicks < 1", runner)
         self.assertIn("operations_by_player != Counter(expected_operations)", runner)
         self.assertIn("len(use_entity_packets) != click_count + duplicate_clicks", runner)
+        self.assertIn('event.get("target") != int(entity_id)', runner)
+        self.assertNotIn('event.get("target") != int(npc_id)', runner)
 
     def test_acceptance_requires_real_click_before_admission_and_cleans_both_matches(self):
         runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")

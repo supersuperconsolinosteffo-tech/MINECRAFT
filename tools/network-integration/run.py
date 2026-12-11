@@ -702,7 +702,7 @@ def main() -> int:
             use_entity_packets = [event for event in client_events
                                   if event.get("event") == "USE_ENTITY_PACKET_WRITE"]
             invalid_packets = [event for event in use_entity_packets
-                               if event.get("target") != int(npc_id) or event.get("action") != 0
+                               if event.get("target") != int(entity_id) or event.get("action") != 0
                                or event.get("hand") != 0 or event.get("sneaking") is not False
                                or any(event.get(axis) is not None for axis in ("x", "y", "z"))]
             bot_uuids = {event["username"]: event.get("uuid") for event in client_events
