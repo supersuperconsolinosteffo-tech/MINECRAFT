@@ -52,6 +52,7 @@ public final class NetworkBackendRegistry implements AutoCloseable {
     private final BackendSettings settings;
     private final Path backendData;
     private final ManagedMatchWorlds worlds;
+    private final Path pendingSnapshotRoot;
     private final Map<Integer, Entry> entries = new ConcurrentHashMap<>();
     private final Map<UUID, Long> backendJoinTimes = new ConcurrentHashMap<>();
     private final AtomicBoolean accepting = new AtomicBoolean();
@@ -61,6 +62,8 @@ public final class NetworkBackendRegistry implements AutoCloseable {
     private AuthenticatedControlServer controlServer;
     private AuthenticatedControlClient velocityClient;
     private Listener connectionObserver;
+    private Listener pendingSnapshotRecovery;
+    private DurablePlayerSnapshotStore pendingSnapshots;
     private BukkitTask heartbeat;
     private volatile boolean cleanShutdown = true;
 
@@ -68,6 +71,7 @@ public final class NetworkBackendRegistry implements AutoCloseable {
         this.plugin = plugin;
         this.settings = settings;
         this.backendData = plugin.getDataFolder().toPath().resolve("network-backend").toAbsolutePath().normalize();
+        this.pendingSnapshotRoot = plugin.getDataFolder().toPath().resolve("network-pending-player-snapshots");
         this.worlds = new ManagedMatchWorlds(plugin, backendData.resolve("world-owners"), plugin.getLogger());
     }
 
@@ -82,6 +86,8 @@ public final class NetworkBackendRegistry implements AutoCloseable {
             throw new IOException("owned-world markers require recovery; backend admission remains closed");
         }
         rejectOrphanSnapshots(plugin.getDataFolder().toPath().resolve("matches"));
+        pendingSnapshots = new DurablePlayerSnapshotStore(pendingSnapshotRoot);
+        pendingSnapshots.loadAll(); // validate every deferred recovery record before admission opens
         durableIds = new DurableMatchIdStore(backendData.resolve("match-ids.bin"));
         allocator = new MatchAllocator(durableIds, settings.maximumMatches());
         byte[] secret = settings.loadSecret();
@@ -94,6 +100,8 @@ public final class NetworkBackendRegistry implements AutoCloseable {
                     java.util.Set.copyOf(settings.peers()), settings.workerCount(), settings.queueCapacity(),
                     this::handleControlMessage);
             connectionObserver = new BackendConnectionObserver();
+            pendingSnapshotRecovery = new PendingSnapshotRecoveryListener();
+            plugin.getServer().getPluginManager().registerEvents(pendingSnapshotRecovery, plugin);
             plugin.getServer().getPluginManager().registerEvents(connectionObserver, plugin);
             controlServer.start();
             accepting.set(true);
@@ -566,6 +574,7 @@ public final class NetworkBackendRegistry implements AutoCloseable {
         if (controlServer != null) controlServer.close();
         if (heartbeat != null) heartbeat.cancel();
         if (connectionObserver != null) org.bukkit.event.HandlerList.unregisterAll(connectionObserver);
+        if (pendingSnapshotRecovery != null) org.bukkit.event.HandlerList.unregisterAll(pendingSnapshotRecovery);
         if (Bukkit.isPrimaryThread()) {
             for (Map.Entry<Integer, Entry> item : List.copyOf(entries.entrySet())) {
                 MatchAggregate aggregate = allocator.find(new MatchId(item.getKey())).orElse(null);
@@ -578,6 +587,29 @@ public final class NetworkBackendRegistry implements AutoCloseable {
             catch (IOException failure) {
                 cleanShutdown = false;
                 plugin.getLogger().log(Level.SEVERE, "Could not release durable match-ID store", failure);
+            }
+        }
+    }
+
+    private final class PendingSnapshotRecoveryListener implements Listener {
+        @EventHandler(priority = EventPriority.LOWEST)
+        public void onJoin(PlayerJoinEvent event) {
+            Player player = event.getPlayer();
+            try {
+                PlayerStateManager recovery = PlayerStateManager.forNetworkRecovery(pendingSnapshots);
+                if (!recovery.has(player.getUniqueId())) return;
+                if (recovery.restore(player)) {
+                    plugin.getLogger().info("[network-op] pending-player-recovery player=" + player.getUniqueId()
+                            + " result=RESTORED");
+                } else {
+                    plugin.getLogger().severe("[network-op] pending-player-recovery player=" + player.getUniqueId()
+                            + " result=UNRESOLVED; disconnecting to preserve snapshot evidence");
+                    player.kickPlayer("Your previous match state is still being recovered. Please reconnect shortly.");
+                }
+            } catch (IOException failure) {
+                plugin.getLogger().log(Level.SEVERE, "Could not inspect pending network player recovery for "
+                        + player.getUniqueId() + "; disconnecting to preserve state", failure);
+                player.kickPlayer("Your previous match state could not be verified. Please contact an administrator.");
             }
         }
     }

@@ -125,7 +125,18 @@ public final class MatchRuntime {
         maceManager.cleanup();
         ui.destroyBossBar();
         boolean lobbyClean = !privateLobbyBuilt || lobby.remove();
-        shutdownComplete = arena.recoveryReady() && lobbyClean && playerStates.trackedPlayers() == 0;
+        boolean snapshotsClean = playerStates.trackedPlayers() == 0;
+        if (networkManaged && !snapshotsClean) {
+            try {
+                snapshotsClean = playerStates.handoffOfflineSnapshots(new DurablePlayerSnapshotStore(
+                        new File(plugin.getDataFolder(), "network-pending-player-snapshots").toPath()));
+            } catch (java.io.IOException failure) {
+                plugin.getLogger().log(java.util.logging.Level.SEVERE,
+                        "Could not open backend-wide player recovery store for " + instanceKey, failure);
+                snapshotsClean = false;
+            }
+        }
+        shutdownComplete = arena.recoveryReady() && lobbyClean && snapshotsClean;
         return shutdownComplete;
     }
 

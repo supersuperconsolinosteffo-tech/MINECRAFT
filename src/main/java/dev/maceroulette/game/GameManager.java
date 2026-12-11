@@ -1081,6 +1081,11 @@ public final class GameManager {
         if (session != null && session.isParticipant(uuid)) {
             session.reconnect(uuid);
             if (session.isEliminated(uuid)) {
+                if (plugin.isNetworkManaged() && !plugin.playerStates().has(uuid)
+                        && !plugin.playerStates().capture(player)) {
+                    player.kickPlayer("Your match state could not be safely captured. Please reconnect shortly.");
+                    return;
+                }
                 plugin.eliminations().sendToSpectator(player);
                 plugin.ui().send(player, "spectator.hint");
             }

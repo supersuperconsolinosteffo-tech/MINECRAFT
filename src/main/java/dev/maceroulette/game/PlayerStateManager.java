@@ -55,6 +55,11 @@ public final class PlayerStateManager {
 
     public PlayerStateManager(DurablePlayerSnapshotStore store, String matchKey, long generation)
             throws IOException {
+        this(store, matchKey, generation, false);
+    }
+
+    private PlayerStateManager(DurablePlayerSnapshotStore store, String matchKey, long generation,
+            boolean allowForeignRecords) throws IOException {
         this.store = Objects.requireNonNull(store, "store");
         this.matchKey = Objects.requireNonNull(matchKey, "matchKey");
         if (!matchKey.matches("[A-Za-z0-9._-]{1,64}") || generation < 1) {
@@ -62,7 +67,8 @@ public final class PlayerStateManager {
         }
         this.generation = generation;
         for (DurablePlayerSnapshotStore.Record record : store.loadAll()) {
-            if (!record.matchKey().equals(matchKey) || record.generation() != generation) {
+            if (!allowForeignRecords
+                    && (!record.matchKey().equals(matchKey) || record.generation() != generation)) {
                 throw new IOException("pending player snapshot belongs to a different match generation; preserve it");
             }
             Snapshot snapshot = decode(record.payload());
@@ -75,6 +81,40 @@ public final class PlayerStateManager {
 
     public boolean has(UUID uuid) {
         return snapshots.containsKey(uuid);
+    }
+
+    /** Loads a shared network recovery store whose records retain their original match identities. */
+    public static PlayerStateManager forNetworkRecovery(DurablePlayerSnapshotStore store) throws IOException {
+        return new PlayerStateManager(store, "network-recovery", 1, true);
+    }
+
+    /**
+     * Safely moves snapshots for offline players to the backend-wide recovery store before an
+     * isolated match runtime is retired. Online players must be restored in-place by shutdown.
+     */
+    public boolean handoffOfflineSnapshots(DurablePlayerSnapshotStore target) {
+        Objects.requireNonNull(target, "target");
+        for (UUID uuid : List.copyOf(snapshots.keySet())) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null && player.isOnline()) continue;
+            DurablePlayerSnapshotStore.Record record = persisted.get(uuid);
+            if (record == null) {
+                Bukkit.getLogger().severe("Cannot hand off unpersisted player snapshot for " + uuid);
+                return false;
+            }
+            try {
+                target.save(record);
+                store.deleteVerified(record);
+                persisted.remove(uuid);
+                snapshots.remove(uuid);
+                networkAdmissionCaptures.remove(uuid);
+            } catch (IOException failure) {
+                Bukkit.getLogger().log(Level.SEVERE, "Could not hand off offline player snapshot for " + uuid
+                        + "; preserving recovery evidence", failure);
+                return false;
+            }
+        }
+        return snapshots.isEmpty();
     }
 
     /** Returns false on persistence failure; callers must not change player state unless true. */
@@ -200,7 +240,7 @@ public final class PlayerStateManager {
         DurablePlayerSnapshotStore.Record record = persisted.get(uuid);
         if (record != null) {
             try {
-                record = store.markRestoring(uuid, matchKey, generation);
+                record = store.markRestoring(uuid, record.matchKey(), record.generation());
                 persisted.put(uuid, record);
             } catch (IOException failure) {
                 Bukkit.getLogger().log(Level.SEVERE, "Could not mark player restore intent for " + uuid

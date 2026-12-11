@@ -107,13 +107,23 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("clientOnGround", client)
         self.assertIn("verify_deadline = time.monotonic() + 20", runner)
 
-    def test_network_disconnect_restores_durable_player_state_before_runtime_retirement(self):
+    def test_network_disconnect_preserves_offline_snapshot_until_recovery(self):
         listener = (ROOT / "src/main/java/dev/maceroulette/listener/ConnectionListener.java").read_text(
             encoding="utf-8")
+        runtime = (ROOT / "src/main/java/dev/maceroulette/game/MatchRuntime.java").read_text(encoding="utf-8")
+        registry = (ROOT / "src/main/java/dev/maceroulette/game/NetworkBackendRegistry.java").read_text(
+            encoding="utf-8")
+        states = (ROOT / "src/main/java/dev/maceroulette/game/PlayerStateManager.java").read_text(
+            encoding="utf-8")
+        game = (ROOT / "src/main/java/dev/maceroulette/game/GameManager.java").read_text(encoding="utf-8")
         self.assertIn("plugin.game().handleQuit(event.getPlayer())", listener)
-        self.assertIn("plugin.isNetworkManaged()", listener)
-        self.assertIn("plugin.playerStates().has(event.getPlayer().getUniqueId())", listener)
         self.assertIn("plugin.playerStates().restore(event.getPlayer())", listener)
+        self.assertIn("handoffOfflineSnapshots", runtime)
+        self.assertIn("forNetworkRecovery(pendingSnapshots)", registry)
+        self.assertIn("target.save(record)", states)
+        self.assertIn("store.deleteVerified(record)", states)
+        self.assertIn("plugin.playerStates().capture(player)", game)
+        self.assertIn("session.isEliminated(uuid)", game)
 
     def test_backend_admission_has_branch_specific_diagnostics_and_queue_rollback(self):
         backend = (ROOT / "src/main/java/dev/maceroulette/game/NetworkBackendRegistry.java").read_text(
