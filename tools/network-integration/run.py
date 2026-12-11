@@ -660,7 +660,7 @@ def main() -> int:
                     "username": survivor, "uuid": bot_uuids[survivor],
                     "generation": match["generation"], "members": sorted(roster)}
             backend_server.send(f"mrtest isolation {ids[0]} {ids[1]}")
-            isolation_line = backend_server.wait_for(r"MRTEST_ISOLATION .*distinctWorlds=true blockIsolated=true", 30,
+            isolation_line = backend_server.wait_for(r"MRTEST_ISOLATION .*distinctWorlds=true markerPresent=true blockIsolated=true", 30,
                                               "same-process match world isolation")
             evidence["stages"]["two_concurrent_matches_and_world_isolation"] = {
                 "passed": True, "match_ids": ids, "member_counts": counts, "worlds": worlds,
