@@ -504,7 +504,7 @@ input.on('line', line => {
   if (command === 'ARM' && /^MRTest(?:0[1-9]|1[0-6])$/.test(username || '')) {
     armedUsers.add(username);
     emit('BOT_ARMED_FOR_NPC_CLICK', { username });
-  } else if (command === 'QUIT' && /^MRTest(?:0[1-9]|1[0-2])$/.test(username || '')) {
+  } else if (command === 'QUIT' && /^MRTest(?:0[1-9]|1[0-6])$/.test(username || '')) {
     const bot = botByUsername.get(username);
     if (!bot) return;
     emit('BOT_QUIT_REQUESTED_FOR_MATCH_COMPLETION', { username });
