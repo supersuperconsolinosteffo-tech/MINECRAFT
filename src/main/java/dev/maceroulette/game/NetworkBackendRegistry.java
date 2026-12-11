@@ -66,6 +66,7 @@ public final class NetworkBackendRegistry implements AutoCloseable {
     private DurablePlayerSnapshotStore pendingSnapshots;
     private BukkitTask heartbeat;
     private volatile boolean cleanShutdown = true;
+    private volatile boolean permanentShutdownFailure;
 
     public NetworkBackendRegistry(MaceRoulettePlugin plugin, BackendSettings settings) {
         this.plugin = plugin;
@@ -349,7 +350,8 @@ public final class NetworkBackendRegistry implements AutoCloseable {
             reconcileMemberships(aggregate, entry);
             dev.maceroulette.core.GameState gameState = entry.runtime.game().state();
             if ((aggregate.lifecycle() == MatchLifecycle.RUNNING
-                    || aggregate.lifecycle() == MatchLifecycle.STARTING)
+                    || aggregate.lifecycle() == MatchLifecycle.STARTING
+                    || aggregate.lifecycle() == MatchLifecycle.CLOSING)
                     && !entry.runtime.game().isInMatch()
                     && gameState == dev.maceroulette.core.GameState.WAITING) {
                 retireOnMain(item.getKey(), entry, aggregate);
@@ -409,6 +411,13 @@ public final class NetworkBackendRegistry implements AutoCloseable {
         for (MatchAggregate.MembershipView member : aggregate.memberships()) {
             if (member.state() != MembershipState.DEPARTED) aggregate.depart(member.token());
         }
+        if (!evacuateManagedWorldPlayers(entry.world, returnPlayers)) {
+            cleanShutdown = false;
+            aggregate.recordCleanupResult(CleanupResult.failed("managed world still contains players after evacuation"));
+            plugin.getLogger().severe("[network-op] match-retire id=" + id + " generation="
+                    + entry.world.generation() + " stage=WORLD_EVACUATION result=FAILED");
+            return;
+        }
         CleanupResult worldResult = worlds.destroy(entry.world);
         aggregate.recordCleanupResult(worldResult);
         plugin.getLogger().info("[network-op] match-retire id=" + id + " generation="
@@ -416,6 +425,7 @@ public final class NetworkBackendRegistry implements AutoCloseable {
                 + " detail=" + worldResult.detail().replaceAll("[\\r\\n\\t]", " "));
         if (worldResult.isComplete() && allocator.retireClosed(new MatchId(id))) {
             entries.remove(id, entry);
+            cleanShutdown = entries.isEmpty() && !permanentShutdownFailure;
             plugin.getLogger().info("[network-op] match-retire id=" + id + " generation="
                     + entry.world.generation() + " stage=RETIRED cleanup=COMPLETE");
             for (UUID playerId : returnPlayers) {
@@ -425,6 +435,22 @@ public final class NetworkBackendRegistry implements AutoCloseable {
                 }
             }
         } else cleanShutdown = false;
+    }
+
+    private boolean evacuateManagedWorldPlayers(ManagedMatchWorlds.OwnedWorld owned,
+            java.util.Set<UUID> returnPlayers) {
+        World destinationWorld = Bukkit.getWorld(plugin.config().lobbyWorld);
+        if (destinationWorld == null || destinationWorld == owned.world()) {
+            destinationWorld = Bukkit.getWorlds().stream().filter(world -> world != owned.world())
+                    .findFirst().orElse(null);
+        }
+        if (destinationWorld == null) return owned.world().getPlayers().isEmpty();
+        org.bukkit.Location destination = destinationWorld.getSpawnLocation();
+        for (Player player : List.copyOf(owned.world().getPlayers())) {
+            returnPlayers.add(player.getUniqueId());
+            if (!player.teleport(destination)) return false;
+        }
+        return owned.world().getPlayers().isEmpty();
     }
 
     private <T> T callMain(java.util.concurrent.Callable<T> operation) throws Exception {
@@ -488,6 +514,7 @@ public final class NetworkBackendRegistry implements AutoCloseable {
             return restored ? "ADMISSION_COMMIT_FAILED" : "PLAY_AGAIN_RECOVERY_REQUIRED";
         }
         if (!source.runtime.game().detachEliminated(playerId)) {
+            permanentShutdownFailure = true;
             cleanShutdown = false;
             plugin.getLogger().severe("Play Again committed to match " + targetId
                     + " but source spectator detach failed; backend requires operator review.");
@@ -585,9 +612,11 @@ public final class NetworkBackendRegistry implements AutoCloseable {
                 else item.getValue().runtime.shutdown();
             }
         }
+        if (!entries.isEmpty()) cleanShutdown = false;
         if (durableIds != null) {
             try { durableIds.close(); }
             catch (IOException failure) {
+                permanentShutdownFailure = true;
                 cleanShutdown = false;
                 plugin.getLogger().log(Level.SEVERE, "Could not release durable match-ID store", failure);
             }

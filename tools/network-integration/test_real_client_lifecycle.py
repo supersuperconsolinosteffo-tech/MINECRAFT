@@ -137,6 +137,12 @@ class RealClientLifecycleTests(unittest.TestCase):
                                registry_source.index("private static void reconcileMemberships")]
         self.assertLess(tick.index("syncLifecycle(aggregate, entry)"),
                         tick.index("reconcileMemberships(aggregate, entry)"))
+        self.assertIn("MatchLifecycle.CLOSING", tick)
+        self.assertIn("entries.isEmpty() && !permanentShutdownFailure", registry_source)
+        retirement = registry_source[registry_source.index("private void retireOnMain"):
+                                     registry_source.index("private <T> T callMain")]
+        self.assertLess(retirement.index("evacuateManagedWorldPlayers"), retirement.index("worlds.destroy"))
+        self.assertIn("owned.world().getPlayers().isEmpty()", retirement)
 
     def test_backend_admission_has_branch_specific_diagnostics_and_queue_rollback(self):
         backend = (ROOT / "src/main/java/dev/maceroulette/game/NetworkBackendRegistry.java").read_text(
