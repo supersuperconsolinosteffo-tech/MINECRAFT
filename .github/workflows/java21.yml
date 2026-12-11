@@ -1,0 +1,301 @@
+name: Java 21 build and tests
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: java21-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Set up Java 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: velocity-plugin/pom.xml
+
+      - name: Set up Node.js 22 for pinned Mineflayer runtime
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Verify toolchain
+        run: |
+          java -version
+          javac -version
+          echo "JAVA21=$JAVA_HOME/bin/java" >> "$GITHUB_ENV"
+
+      - name: Reproducible Java 21 build
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p build/ci
+          set +e
+          ./build.sh 2>&1 | tee build/ci/build-first.log
+          first_status=${PIPESTATUS[0]}
+          set -e
+          if [[ "$first_status" -ne 0 ]]; then
+            diagnostics="$(tail -80 build/ci/build-first.log | tr '\n' ' ' | cut -c1-5000)"
+            echo "::error title=First Java 21 build failed::$diagnostics"
+            exit "$first_status"
+          fi
+          first_hash="$(sha256sum dist/MaceRoulette-*.jar | sort -k2)"
+          set +e
+          ./build.sh 2>&1 | tee build/ci/build-second.log
+          second_status=${PIPESTATUS[0]}
+          set -e
+          if [[ "$second_status" -ne 0 ]]; then
+            diagnostics="$(tail -80 build/ci/build-second.log | tr '\n' ' ' | cut -c1-5000)"
+            echo "::error title=Second Java 21 build failed::$diagnostics"
+            exit "$second_status"
+          fi
+          second_hash="$(sha256sum dist/MaceRoulette-*.jar | sort -k2)"
+          printf 'First build SHA-256: %s\nSecond build SHA-256: %s\n' "$first_hash" "$second_hash"
+          if [[ "$first_hash" != "$second_hash" ]]; then
+            echo 'Two clean builds produced different plugin JAR bytes.' >&2
+            exit 1
+          fi
+          printf '### Reproducible Paper role artifacts\n\n```text\n%s\n```\n' \
+            "$second_hash" >> "$GITHUB_STEP_SUMMARY"
+          echo '::notice title=Reproducible Paper artifacts::All three role JAR hashes match across clean builds.'
+          (cd dist && sha256sum MaceRoulette-*.jar > SHA256SUMS)
+
+      - name: Set up Java 25 for Velocity 4.3.1 annotation processor
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Record Java 25 runtime
+        run: echo "JAVA25=$JAVA_HOME/bin/java" >> "$GITHUB_ENV"
+
+      - name: Build pinned Velocity 4.3.1 plugin
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p build/ci
+          set +e
+          mvn -B -ntp -f velocity-plugin/pom.xml clean package 2>&1 | tee build/ci/velocity-build-first.log
+          velocity_status=${PIPESTATUS[0]}
+          set -e
+          if [[ "$velocity_status" -ne 0 ]]; then
+            diagnostics="$(tail -80 build/ci/velocity-build-first.log | tr '\n' ' ' | cut -c1-5000)"
+            echo "::error title=First Velocity 4.3.1 build failed::$diagnostics"
+            exit "$velocity_status"
+          fi
+          first_velocity_hash="$(sha256sum velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar | awk '{print $1}')"
+          set +e
+          mvn -B -ntp -f velocity-plugin/pom.xml clean package 2>&1 | tee build/ci/velocity-build-second.log
+          velocity_status=${PIPESTATUS[0]}
+          set -e
+          if [[ "$velocity_status" -ne 0 ]]; then
+            diagnostics="$(tail -80 build/ci/velocity-build-second.log | tr '\n' ' ' | cut -c1-5000)"
+            echo "::error title=Second Velocity 4.3.1 build failed::$diagnostics"
+            exit "$velocity_status"
+          fi
+          second_velocity_hash="$(sha256sum velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar | awk '{print $1}')"
+          printf 'First Velocity SHA-256: %s\\nSecond Velocity SHA-256: %s\\n' "$first_velocity_hash" "$second_velocity_hash"
+          if [[ "$first_velocity_hash" != "$second_velocity_hash" ]]; then
+            echo 'Two clean builds produced different Velocity plugin JAR bytes.' >&2
+            exit 1
+          fi
+          cp velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar dist/
+          python3 tools/package_network_bundle.py dist velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar 1.3.0
+          (cd dist && sha256sum MaceRoulette-*.jar MaceRoulette-Network-*.zip > SHA256SUMS)
+          cat dist/SHA256SUMS
+          printf '\n### Artifact file sizes\n\n| Artifact | Bytes | SHA-256 |\n|---|---:|---|\n' >> "$GITHUB_STEP_SUMMARY"
+          while read -r checksum artifact; do
+            size="$(stat -c '%s' "dist/$artifact")"
+            echo "::notice title=Network artifact SHA-256::$artifact $checksum bytes=$size"
+            printf '| `%s` | %s | `%s` |\n' "$artifact" "$size" "$checksum" >> "$GITHUB_STEP_SUMMARY"
+          done < dist/SHA256SUMS
+
+      - name: Restore Java 21 for Paper tests
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Run full server-independent test suite
+        shell: bash
+        run: |
+          set -o pipefail
+          test_log="$(mktemp)"
+          set +e
+          tools/run-tests.sh 2>&1 | tee "$test_log"
+          test_status=${PIPESTATUS[0]}
+          set -e
+          if [[ "$test_status" -ne 0 ]]; then
+            diagnostics="$(tail -35 "$test_log" | tr '\n' ' ' | cut -c1-5000)"
+            echo "::error title=Server-independent tests failed::$diagnostics"
+            exit "$test_status"
+          fi
+          result="$(grep -E 'passed: [0-9]+[[:space:]]+failed: [0-9]+' "$test_log" | tail -1)"
+          if [[ -z "$result" ]]; then
+            echo 'Test summary line was not produced.' >&2
+            exit 1
+          fi
+          if [[ "$result" =~ passed:\ ([0-9]+)[[:space:]]+failed:\ ([0-9]+) ]]; then
+            passed_count="${BASH_REMATCH[1]}"
+            failed_count="${BASH_REMATCH[2]}"
+          else
+            echo 'Test summary line could not be parsed.' >&2
+            exit 1
+          fi
+          printf '### Server-independent tests\n\n- Passed: %s\n- Failed: %s\n' "$passed_count" "$failed_count" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Server-independent tests::passed=${passed_count} failed=${failed_count}"
+
+      - name: Compile test-only live Paper probe
+        run: |
+          mkdir -p "$RUNNER_TEMP/mr-network-probe-classes"
+          javac -encoding UTF-8 \
+            -sourcepath "tools/network-integration:tools/network-integration/compile-stubs" \
+            -cp 'libs/*' -d "$RUNNER_TEMP/mr-network-probe-classes" \
+            tools/network-integration/TestProbePlugin.java \
+            tools/network-integration/TestPacketReceiveHandler.java
+
+      - name: Validate isolated Minecraft integration harness
+        run: |
+          python3 -m py_compile tools/network-integration/run.py tools/network-integration/acquire_runtime.py \
+            tools/network-integration/test_real_client_lifecycle.py
+          python3 tools/network-integration/test_acquire_runtime.py
+          python3 tools/network-integration/test_probe_packaging.py
+          python3 tools/network-integration/test_config_editing.py
+          python3 tools/network-integration/test_real_client_lifecycle.py
+          node --check tools/network-integration/click_npc.js
+          mkdir -p "$RUNNER_TEMP/mr-network-client"
+          cp tools/network-integration/package.json tools/network-integration/package-lock.json \
+            "$RUNNER_TEMP/mr-network-client/"
+          npm ci --prefix "$RUNNER_TEMP/mr-network-client" --ignore-scripts --no-audit --no-fund
+          NODE_PATH="$RUNNER_TEMP/mr-network-client/node_modules" node -e \
+            'if (require("mineflayer/package.json").version !== "4.39.0") process.exit(1)'
+          NODE_PATH="$RUNNER_TEMP/mr-network-client/node_modules" node tools/network-integration/test_mineflayer_velocity.js
+
+      - name: Test offline install, upgrade, checksum rejection, and rollback
+        run: python3 tools/test_install_network_bundle.py
+
+      - name: Acquire immutable official Paper, Velocity, and Citizens runtimes
+        shell: bash
+        run: |
+          mkdir -p build/ci/runtime
+          set +e
+          python3 tools/network-integration/acquire_runtime.py --output build/ci/runtime \
+            > build/ci/runtime-acquisition.log 2>&1
+          acquire_status=$?
+          set -e
+          cat build/ci/runtime-acquisition.log
+          if [[ "$acquire_status" -ne 0 ]]; then
+            diagnostic="$(tail -30 build/ci/runtime-acquisition.log | tr '\n' ' ' | cut -c1-4000)"
+            echo "::error title=Official runtime acquisition failed::$diagnostic"
+            exit "$acquire_status"
+          fi
+          cat build/ci/runtime/runtime-lock.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run real disposable Paper-Citizens-Velocity acceptance
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          mkdir -p build/ci/runtime-evidence
+          set +e
+          python3 tools/network-integration/run.py \
+            --paper build/ci/runtime/paper-1.21.4-232.jar \
+            --velocity build/ci/runtime/velocity-4.3.1-45.jar \
+            --citizens build/ci/runtime/Citizens-2.0.37-b3714.jar \
+            --frontend-plugin dist/MaceRoulette-Frontend-1.2.5.jar \
+            --backend-plugin dist/MaceRoulette-Backend-1.2.5.jar \
+            --velocity-plugin dist/MaceRoulette-Velocity-1.3.0.jar \
+            --runtime-lock build/ci/runtime/runtime-lock.json \
+            --java21 "$JAVA21" --java25 "$JAVA25" \
+            --artifact-dir build/ci/runtime-evidence \
+            > build/ci/runtime-acceptance.log 2>&1
+          acceptance_status=$?
+          set -e
+          cat build/ci/runtime-acceptance.log
+          if [[ "$acceptance_status" -ne 0 ]]; then
+            if [[ -f build/ci/runtime-evidence/failure.json ]]; then
+              {
+                printf '### Live runtime acceptance failure diagnostics\n\n```json\n'
+                cat build/ci/runtime-evidence/failure.json
+                printf '\n```\n'
+              } >> "$GITHUB_STEP_SUMMARY"
+              python3 - <<'PY'
+          import json
+          from pathlib import Path
+          evidence = json.loads(Path('build/ci/runtime-evidence/failure.json').read_text())
+          for username in ('MRTest01', 'MRTest02'):
+              trace = evidence.get('correlated_player_traces', {}).get(username)
+              if not trace:
+                  print(f'::error title={username} correlated trace::No trace file captured for this player.')
+                  continue
+              client = [{'at': event.get('at'), 'event': event.get('event'),
+                         'stage': event.get('stage'), 'reason': event.get('reason'),
+                         'matchId': event.get('matchId'), 'source': event.get('source')}
+                        for event in trace.get('client_stages', [])[-12:]]
+              detail = json.dumps({'failure': (evidence.get('error') or '').splitlines()[0],
+                                   'errorType': evidence.get('error_type'), 'uuid': trace.get('uuid'),
+                                   'client': client}, separators=(',', ':')).replace('\n', ' ')
+              print(f'::error title={username} client trace::{detail[:2800]}')
+              server_path = [line for line in trace.get('server_stages', [])
+                             if ('stage=' in line or 'MRTEST_USE_ENTITY' in line
+                                 or 'MRTEST_CITIZENS_RIGHT_CLICK' in line
+                                 or 'MRTEST_PLAYER_INTERACT_ENTITY' in line
+                                 or 'MRTEST_PLAYER_LOGIN' in line or 'MRTEST_PLAYER_KICK' in line)][-10:]
+              print(f'::error title={username} server path::'
+                    + json.dumps(server_path, separators=(',', ':')).replace('\n', ' ')[:3000])
+              for service in ('hub', 'backend', 'velocity'):
+                  diagnostics = evidence.get('server_diagnostics', {}).get(service, {})
+                  logs = diagnostics.get('relevant', [])[-12:]
+                  errors = diagnostics.get('errors', [])[-8:]
+                  error_context = diagnostics.get('error_context', [])[-16:]
+                  admission_failures = diagnostics.get('admission_failures', [])[-20:]
+                  print(f'::error title={username} {service} diagnostics::'
+                        + json.dumps(logs, separators=(',', ':')).replace('\n', ' ')[:2800])
+                  print(f'::error title={username} {service} errors::'
+                        + json.dumps(errors, separators=(',', ':')).replace('\n', ' ')[:2200])
+                  if service == 'backend' and admission_failures:
+                      print(f'::error title={username} backend admission failures::'
+                            + json.dumps(admission_failures, separators=(',', ':')).replace('\n', ' ')[:5000])
+                  if service == 'velocity' and error_context:
+                      print(f'::error title={username} velocity exception context::'
+                            + json.dumps(error_context, separators=(',', ':')).replace('\n', ' ')[:5000])
+          PY
+            fi
+            diagnostic="$(tail -c 3500 build/ci/runtime-acceptance.log | tr '\n' ' ')"
+            echo "::error title=Live runtime acceptance failed::$diagnostic"
+            exit "$acceptance_status"
+          fi
+          cat build/ci/runtime-evidence/evidence.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check patch formatting
+        run: git diff --check
+
+      - name: Upload install bundle, runtime lock, and acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: MaceRoulette-${{ github.sha }}
+          path: |
+            dist/MaceRoulette-*.jar
+            dist/MaceRoulette-Network-*.zip
+            dist/SHA256SUMS
+            build/ci/runtime/runtime-lock.json
+            build/ci/runtime-acquisition.log
+            build/ci/runtime-acceptance.log
+            build/ci/runtime-evidence/**
+          if-no-files-found: warn
+          retention-days: 14
