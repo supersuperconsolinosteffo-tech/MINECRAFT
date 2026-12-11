@@ -501,7 +501,7 @@ for (let offset = 0; offset < count; offset++) {
 const input = readline.createInterface({ input: process.stdin, terminal: false });
 input.on('line', line => {
   const [command, username] = line.trim().split(/\s+/, 2);
-  if (command === 'ARM' && /^MRTest(?:0[1-9]|1[0-2])$/.test(username || '')) {
+  if (command === 'ARM' && /^MRTest(?:0[1-9]|1[0-6])$/.test(username || '')) {
     armedUsers.add(username);
     emit('BOT_ARMED_FOR_NPC_CLICK', { username });
   } else if (command === 'QUIT' && /^MRTest(?:0[1-9]|1[0-2])$/.test(username || '')) {

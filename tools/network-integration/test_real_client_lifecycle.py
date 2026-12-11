@@ -18,6 +18,7 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertNotIn("mineflayer-pathfinder", package["dependencies"])
 
         client = (INTEGRATION / "click_npc.js").read_text(encoding="utf-8")
+        self.assertIn("MRTest(?:0[1-9]|1[0-6])", client)
         self.assertIn("bot.lookAt(targetPosition.offset(0, 0.5, 0), true)", client)
         self.assertIn("bot.setControlState('forward', true)", client)
         self.assertIn("bot.setControlState('sprint', false)", client)
