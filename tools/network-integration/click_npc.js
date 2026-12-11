@@ -68,6 +68,51 @@ function runBot(index) {
   let returnCommandSent = false;
   let nonFiniteClientPositionReported = false;
   let lastServerPositionSync = null;
+  let physicsTicks = 0;
+  // Observe the actual Mineflayer physics simulation boundary without changing the entity state.
+  // This captures the last finite input and first non-finite simulation result, if one occurs.
+  if (bot.physics && typeof bot.physics.simulatePlayer === 'function') {
+    const simulatePlayer = bot.physics.simulatePlayer.bind(bot.physics);
+    bot.physics.simulatePlayer = (entity, world) => {
+      physicsTicks++;
+      const before = {
+        position: vec3Json(entity.pos), velocity: vec3Json(entity.vel),
+        yaw: entity.yaw, pitch: entity.pitch, onGround: entity.onGround,
+        control: entity.control, attributes: entity.attributes,
+        effects: bot.entity?.effects ?? null
+      };
+      const result = simulatePlayer(entity, world);
+      const finiteVector = value => value && [value.x, value.y, value.z].every(Number.isFinite);
+      if (!finiteVector(result?.pos) || !finiteVector(result?.vel)) {
+        const describeBlock = position => {
+          if (!finiteVector(position)) return null;
+          const block = bot.blockAt(position);
+          return block ? { name: block.name, type: block.type, shapes: block.shapes,
+            position: vec3Json(block.position) } : null;
+        };
+        const diagnostics = {
+          username, uuid: bot.player?.uuid || bot.uuid || null, physicsTicks, stage,
+          before, after: { position: vec3Json(result?.pos), velocity: vec3Json(result?.vel),
+            onGround: result?.onGround },
+          blocks: {
+            feet: describeBlock(entity.pos), below: describeBlock(entity.pos?.offset(0, -1, 0)),
+            belowCenter: describeBlock(entity.pos?.offset(0, -0.5, 0))
+          }, lastServerPositionSync,
+          physics: {
+            playerHalfWidth: bot.physics.playerHalfWidth,
+            playerHeight: bot.physics.playerHeight,
+            gravity: bot.physics.gravity,
+            airborneInertia: bot.physics.airborneInertia,
+            waterInertia: bot.physics.waterInertia,
+            airborneAcceleration: bot.physics.airborneAcceleration,
+            movementSpeedAttribute: bot.physics.movementSpeedAttribute
+          }
+        };
+        emit('PHYSICS_NONFINITE_RESULT', { ...diagnostics, reason: JSON.stringify(diagnostics) });
+      }
+      return result;
+    };
+  }
   // Observe absolute/relative server teleports before and after Mineflayer applies them. A NaN
   // movement packet seen by Paper must be traced to the server position update or the client-side
   // physics step; this observer never changes the packet or the bot's movement.
@@ -120,7 +165,7 @@ function runBot(index) {
     if (!nonFiniteClientPositionReported && position
         && (![position.x, position.y, position.z, bot.entity.yaw, bot.entity.pitch].every(Number.isFinite))) {
       nonFiniteClientPositionReported = true;
-      const physics = bot.physics?.physics ?? null;
+      const physics = bot.physics ?? null;
       const details = {
         username, uuid: bot.player?.uuid || bot.uuid || null,
         previousPosition: vec3Json(oldPosition), position: vec3Json(position),
