@@ -1189,7 +1189,7 @@ def main() -> int:
                 raise AcceptanceError(f"fresh post-cleanup lifecycle leaked registry or world state: "
                                       f"unexpected={leaked_state}; report={final_report}")
             evidence["stages"]["fresh_player_entry_after_complete_cleanup"] = {
-                "passed": True, "prior_empty_state": empty_after_two,
+                "passed": True, "prior_empty_state": empty_after_initial_matches,
                 "new_players": fresh_uuids, "correlated_admissions": fresh_completed,
                 "new_match_attack": fresh_attack, "disconnect_eliminations": fresh_eliminations,
                 "verified_state_restores": fresh_restores,

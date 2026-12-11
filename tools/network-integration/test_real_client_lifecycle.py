@@ -200,6 +200,8 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("clonesDistinct", probe)
         self.assertIn("fresh_player_entry_after_complete_cleanup", runner)
         self.assertIn('"\\n".join(hub_server.history[fresh_started:])', runner)
+        self.assertIn('"prior_empty_state": empty_after_initial_matches', runner)
+        self.assertNotIn('"prior_empty_state": empty_after_two', runner)
         self.assertIn("MRTEST_MATCH_AUDIENCE_", runner)
         self.assertIn('Component.text(args[2])', probe)
         self.assertIn('args[2].matches("MRTEST_MATCH_AUDIENCE_[0-9]+")', probe)
