@@ -435,13 +435,37 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
                 (Map<Integer, Object>) field(backend, "entries");
         Object entry = entries.get(matchId);
         if (entry == null) throw new IllegalArgumentException("unknown active test match " + matchId);
+        Object allocator = field(backend, "allocator");
+        Class<?> matchIdType = Class.forName("dev.maceroulette.network.domain.MatchId");
+        Object domainId = matchIdType.getConstructor(int.class).newInstance(matchId);
+        Optional<?> aggregateResult = (Optional<?>) allocator.getClass()
+                .getMethod("find", matchIdType).invoke(allocator, domainId);
+        Object aggregate = aggregateResult.orElseThrow(() -> new IllegalStateException("match aggregate is missing"));
+        Class<?> lifecycleType = Class.forName("dev.maceroulette.network.domain.MatchLifecycle");
+        Object countdown = Enum.valueOf((Class<Enum>) lifecycleType.asSubclass(Enum.class), "COUNTDOWN");
+        Object starting = Enum.valueOf((Class<Enum>) lifecycleType.asSubclass(Enum.class), "STARTING");
+        Object running = Enum.valueOf((Class<Enum>) lifecycleType.asSubclass(Enum.class), "RUNNING");
+        String lifecycle = invoke(aggregate, "lifecycle").toString();
+        if (lifecycle.equals("WAITING")) {
+            aggregate.getClass().getMethod("transitionTo", lifecycleType).invoke(aggregate, countdown);
+            lifecycle = invoke(aggregate, "lifecycle").toString();
+        }
+        if (lifecycle.equals("COUNTDOWN")) {
+            int countdownSeconds = aggregate.getClass().getField("COUNTDOWN_SECONDS").getInt(null);
+            aggregate.getClass().getMethod("advanceCountdown", int.class).invoke(aggregate, countdownSeconds);
+            lifecycle = invoke(aggregate, "lifecycle").toString();
+        }
+        if (!lifecycle.equals("STARTING")) {
+            throw new IllegalStateException("test match aggregate did not enter STARTING: " + lifecycle);
+        }
         Object runtime = field(entry, "runtime");
         Object game = runtime.getClass().getMethod("game").invoke(runtime);
         boolean started = (Boolean) game.getClass().getMethod("forceStart", CommandSender.class)
                 .invoke(game, sender);
+        if (started) aggregate.getClass().getMethod("transitionTo", lifecycleType).invoke(aggregate, running);
         Object state = game.getClass().getMethod("state").invoke(game);
         getLogger().info("MRTEST_MATCH_FORCE_START match=" + matchId + " result=" + started
-                + " state=" + state);
+                + " state=" + state + " lifecycle=" + invoke(aggregate, "lifecycle"));
         if (!started) throw new IllegalStateException("test match force-start was refused: " + matchId);
     }
 
