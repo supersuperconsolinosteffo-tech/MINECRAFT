@@ -78,6 +78,14 @@ function runBot(index) {
         || bot.physics.simulatePlayer.__maceObserved) return;
     const physics = bot.physics;
     const simulatePlayer = physics.simulatePlayer.bind(physics);
+    bot._client.on('position', packet => {
+      const applied = {
+        username, position: vec3Json(bot.entity?.position),
+        velocity: vec3Json(bot.entity?.velocity), onGround: bot.entity?.onGround,
+        packetFlags: packet.flags, teleportId: packet.teleportId ?? null
+      };
+      emit('CLIENT_POSITION_SYNC_APPLIED', { ...applied, reason: JSON.stringify(applied) });
+    });
     const observedSimulatePlayer = (entity, world) => {
       physicsTicks++;
       const before = {
@@ -179,11 +187,13 @@ function runBot(index) {
   });
   bot._client.on('entity_velocity', packet => {
     if (bot.entity && packet.entityId === bot.entity.id) {
+      const packetEvidence = {
+        entityId: packet.entityId, velocityX: packet.velocityX,
+        velocityY: packet.velocityY, velocityZ: packet.velocityZ,
+        velocityBefore: vec3Json(bot.entity.velocity)
+      };
       emit('CLIENT_SELF_VELOCITY_PACKET', {
-        username, packet: {
-          entityId: packet.entityId, velocityX: packet.velocityX,
-          velocityY: packet.velocityY, velocityZ: packet.velocityZ
-        }, beforeApply: vec3Json(bot.entity.velocity), reason: JSON.stringify(packet)
+        username, ...packetEvidence, reason: JSON.stringify(packetEvidence)
       });
     }
   });
