@@ -20,6 +20,9 @@ class RealClientLifecycleTests(unittest.TestCase):
         client = (INTEGRATION / "click_npc.js").read_text(encoding="utf-8")
         self.assertIn("MRTest(?:0[1-9]|1[0-6])", client)
         self.assertIn("command === 'QUIT' && /^MRTest(?:0[1-9]|1[0-6])$/", client)
+        self.assertIn("command === 'JOIN' && /^MRTest(?:0[1-9]|1[0-6])$/", client)
+        self.assertIn("bot.chat('/mr join')", client)
+        self.assertIn("BOT_COMMAND_JOIN_DUPLICATE_SENT", client)
         self.assertIn("bot.lookAt(targetPosition.offset(0, 0.5, 0), true)", client)
         self.assertIn("bot.setControlState('forward', true)", client)
         self.assertIn("bot.setControlState('sprint', false)", client)
@@ -206,6 +209,49 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn('Component.text(args[2])', probe)
         self.assertIn('args[2].matches("MRTEST_MATCH_AUDIENCE_[0-9]+")', probe)
         self.assertNotIn('Component.text("MRTEST_MATCH_MARKER_" + args[2])', probe)
+
+    def test_network_join_command_reuses_frontend_admission_and_preserves_role_separation(self):
+        plugin = (ROOT / "src/main/java/dev/maceroulette/MaceRoulettePlugin.java").read_text(
+            encoding="utf-8")
+        command = (ROOT / "src/main/java/dev/maceroulette/command/NetworkJoinCommand.java").read_text(
+            encoding="utf-8")
+        frontend = (ROOT / "src/main/java/dev/maceroulette/network/NetworkFrontend.java").read_text(
+            encoding="utf-8")
+        permission = (ROOT / "src/main/resources/plugin.yml").read_text(encoding="utf-8")
+        frontend_start = plugin.index('if (role.equals("frontend"))')
+        standalone_start = plugin.index('if (!role.equals("standalone"))')
+        frontend_role = plugin[frontend_start:standalone_start]
+        backend_role = plugin[plugin.index('if (role.equals("backend"))'):frontend_start]
+        standalone_role = plugin[standalone_start:]
+        self.assertIn('registerCommand("maceroulette", new NetworkJoinCommand(this));', frontend_role)
+        self.assertNotIn('registerCommand("maceroulette", new NetworkJoinCommand(this));', backend_role)
+        self.assertNotIn('registerCommand("maceroulette", new NetworkJoinCommand(this));', standalone_role)
+        self.assertIn('registerCommand("maceroulette", new MaceRouletteCommand(this));', standalone_role)
+        self.assertIn('args[0].equalsIgnoreCase("join")', command)
+        self.assertIn('frontend.requestEntry(player, NetworkFrontend.EntrySource.COMMAND)', command)
+        self.assertIn('player.hasPermission("maceroulette.play")', frontend)
+        self.assertIn('case "PLAYER_ALREADY_ATTACHED", "ALREADY_MEMBER"',
+                      (ROOT / "src/main/java/dev/maceroulette/network/NetworkEntryFeedback.java").read_text(
+                          encoding="utf-8"))
+        feedback = (ROOT / "src/main/java/dev/maceroulette/network/NetworkEntryFeedback.java").read_text(
+            encoding="utf-8")
+        velocity = (ROOT / "velocity-plugin/src/main/java/dev/maceroulette/velocity/MaceRouletteVelocity.java").read_text(
+            encoding="utf-8")
+        self.assertIn('case "BACKEND_UNAVAILABLE", "BACKEND_SERVER_UNREGISTERED", "PROXY_CLOSED"', feedback)
+        self.assertIn('case "NO_ELIGIBLE_MATCH", "NO_MATCH_AVAILABLE", "INSTANCE_LIMIT_REACHED"', feedback)
+        self.assertIn("Mace Roulette could not confirm your admission", velocity)
+        self.assertIn("Mace Roulette connection timed out. Please try again from the frontend.", velocity)
+        self.assertIn('requestEntry(player, EntrySource.NPC)', frontend)
+        self.assertIn('requestEntry(player, NetworkFrontend.EntrySource.COMMAND)', command)
+        self.assertIn('stage = source == EntrySource.NPC ? "NPC_ENTRY" : "COMMAND_ENTRY"', frontend)
+        self.assertIn("maceroulette.play:", permission)
+        self.assertIn("default: true", permission[permission.index("maceroulette.play:"):])
+        # The live harness's existing NPC interaction remains the acceptance path; this guard
+        # ensures the command addition does not remove or replace NPC-driven admission.
+        runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")
+        self.assertIn("citizens_npc_bound", runner)
+        self.assertIn("citizens_click_transfer_arrival_admission_return", runner)
+        self.assertIn("real_citizens_interaction", runner)
 
     def test_acceptance_requires_real_click_before_admission_and_cleans_both_matches(self):
         runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")

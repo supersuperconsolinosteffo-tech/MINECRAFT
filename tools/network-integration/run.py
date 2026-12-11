@@ -34,6 +34,7 @@ MINEFLAYER_PIN = "4.39.0"
 ACCEPTANCE_ASSERTIONS = {
     "real_citizens_interaction": "citizens_interaction_each_player",
     "duplicate_click_deduplication_and_exactly_once_routing": "correlated_npc_to_admission",
+    "network_join_command_admission": "network_join_command_after_cleanup",
     "two_attack_matches_and_runtime_world_clone_isolation": "two_concurrent_matches_and_world_isolation",
     "match_ui_audience_isolation": "match_ui_audience_isolation",
     "fresh_player_can_enter_after_previous_matches_are_fully_cleaned": "fresh_player_entry_after_complete_cleanup",
@@ -65,7 +66,9 @@ def request_stage_lines(request_id: str, player_id: str, hub_history: list[str],
                         velocity_history: list[str], backend_history: list[str]) -> dict[str, list[str]]:
     return {
         "frontend_entry": [line for line in hub_history
-                           if f"request={request_id} stage=NPC_ENTRY player={player_id} " in line],
+                           if f"request={request_id} stage=" in line
+                           and re.search(r"\bstage=(?:NPC_ENTRY|COMMAND_ENTRY)\b", line)
+                           and f"player={player_id} " in line],
         "proxy_reserve": [line for line in velocity_history
                           if f"request={request_id} stage=BACKEND_RESERVE player={player_id} " in line],
         "proxy_reservation_result": [line for line in velocity_history
@@ -1020,6 +1023,9 @@ def main() -> int:
             fresh_started = len(hub_server.history)
             fresh_clients, fresh_clients_log = start_clients(13, 4, False)
             fresh_usernames = ("MRTest13", "MRTest14", "MRTest15", "MRTest16")
+            fresh_command_user = "MRTest16"
+            fresh_npc_usernames = tuple(username for username in fresh_usernames
+                                        if username != fresh_command_user)
             fresh_uuids = {}
             for username in fresh_usernames:
                 wait_file_pattern(fresh_clients_log,
@@ -1033,6 +1039,18 @@ def main() -> int:
                 if not player_uuid:
                     raise AcceptanceError(f"fresh post-cleanup client {username} has no authenticated UUID")
                 fresh_uuids[username] = player_uuid
+                if username == fresh_command_user:
+                    if not fresh_clients.stdin:
+                        raise AcceptanceError("fresh Mineflayer command stream closed before /mr join")
+                    fresh_clients.stdin.write(f"JOIN {username}\n")
+                    fresh_clients.stdin.flush()
+                    wait_file_pattern(fresh_clients_log,
+                        rf'"event":"BOT_COMMAND_JOIN_SENT","username":"{username}".*"command":"/mr join"',
+                        15, "send the real player's /mr join command on the network frontend")
+                    wait_file_pattern(fresh_clients_log,
+                        rf'"event":"BOT_ACCEPTED","username":"{username}"', 180,
+                        "admit a fresh player through /mr join")
+                    continue
                 wait_file_pattern(fresh_clients_log,
                     rf'"event":"BOT_POSITIONED_FOR_NPC_CLICK","username":"{username}"', 90,
                     f"walk fresh client {username} into actual NPC range")
@@ -1057,13 +1075,17 @@ def main() -> int:
                     rf'"event":"BOT_ACCEPTED","username":"{username}"', 180,
                     f"admit fresh post-cleanup player {username} through the Citizens NPC")
             fresh_frontend_entries = re.findall(
-                r"\[network-op\] request=([0-9a-f-]{36}) stage=NPC_ENTRY player=([0-9a-f-]{36})",
+                r"\[network-op\] request=([0-9a-f-]{36}) stage=(NPC_ENTRY|COMMAND_ENTRY) player=([0-9a-f-]{36})",
                 "\n".join(hub_server.history[fresh_started:]))
+            fresh_entry_sources = Counter(entry_source for _, entry_source, _ in fresh_frontend_entries)
             if (len(fresh_frontend_entries) != 4
-                    or len({request_id for request_id, _ in fresh_frontend_entries}) != 4
-                    or {player for _, player in fresh_frontend_entries} != set(fresh_uuids.values())):
-                raise AcceptanceError(f"fresh clients did not produce four real post-cleanup NPC entries: {fresh_frontend_entries}")
+                    or len({request_id for request_id, _, _ in fresh_frontend_entries}) != 4
+                    or {player for _, _, player in fresh_frontend_entries} != set(fresh_uuids.values())
+                    or fresh_entry_sources != Counter({"NPC_ENTRY": 3, "COMMAND_ENTRY": 1})):
+                raise AcceptanceError("fresh post-cleanup NPC/command entries were missing, duplicated, or used the wrong path: "
+                                      f"entries={fresh_frontend_entries}; sources={fresh_entry_sources}")
             fresh_hub_log = "\n".join(hub_server.history[fresh_started:])
+            fresh_npc_uuids = {fresh_uuids[username] for username in fresh_npc_usernames}
             fresh_packet_players = set(re.findall(
                 rf"MRTEST_USE_ENTITY_RECEIVED player=([0-9a-f-]{{36}}) entityId={entity_id} attack=false",
                 fresh_hub_log))
@@ -1073,14 +1095,14 @@ def main() -> int:
             fresh_citizens_players = {clicker for clicked_id, clicked_uuid, clicker in re.findall(
                 r"MRTEST_CITIZENS_RIGHT_CLICK npcId=(\d+) npcUuid=([0-9a-f-]{36}) clicker=([0-9a-f-]{36})",
                 fresh_hub_log) if int(clicked_id) == int(npc_id) and clicked_uuid == npc_uuid}
-            if (fresh_packet_players != set(fresh_uuids.values())
-                    or fresh_dispatch_players != set(fresh_uuids.values())
-                    or fresh_citizens_players != set(fresh_uuids.values())):
+            if (fresh_packet_players != fresh_npc_uuids
+                    or fresh_dispatch_players != fresh_npc_uuids
+                    or fresh_citizens_players != fresh_npc_uuids):
                 raise AcceptanceError("fresh re-entry clients did not traverse actual use-entity, Paper, and Citizens events: "
                                       f"packet={fresh_packet_players} paper={fresh_dispatch_players} "
-                                      f"citizens={fresh_citizens_players} expected={set(fresh_uuids.values())}")
+                                      f"citizens={fresh_citizens_players} expected={fresh_npc_uuids}")
             fresh_completed = []
-            for request_id, player_id in fresh_frontend_entries:
+            for request_id, entry_source, player_id in fresh_frontend_entries:
                 lines = request_stage_lines(request_id, player_id, hub_server.history,
                                             servers[2].history, servers[1].history)
                 multiplicity = {stage: len(observed) for stage, observed in lines.items() if len(observed) != 1}
@@ -1096,13 +1118,30 @@ def main() -> int:
                 if not identity:
                     raise AcceptanceError(f"fresh admission {request_id} lacked reservation identity: {reservation}")
                 fresh_completed.append({"request_id": request_id, "player_id": player_id,
-                                        "match_id": int(identity.group(1)),
+                                        "entry_source": entry_source, "match_id": int(identity.group(1)),
                                         "generation": int(identity.group(2)), "lines": lines})
             fresh_duplicate_events = [json.loads(line) for line in fresh_clients_log.read_text(
                 encoding="utf-8", errors="replace").splitlines() if line]
-            if (sum(event.get("event") == "NPC_CLICKED" for event in fresh_duplicate_events) != 4
-                    or sum(event.get("event") == "NPC_DUPLICATE_CLICK_SENT" for event in fresh_duplicate_events) != 1):
-                raise AcceptanceError("fresh re-entry duplicate-click test did not observe two clicks and one deliberate duplicate packet")
+            command_player_uuid = fresh_uuids[fresh_command_user]
+            command_suppressions = [line for line in hub_server.history[fresh_started:]
+                                    if f"stage=ENTRY_REQUEST_SUPPRESSED player={command_player_uuid} " in line
+                                    and "source=COMMAND" in line]
+            if (sum(event.get("event") == "NPC_CLICKED" for event in fresh_duplicate_events) != 3
+                    or sum(event.get("event") == "NPC_DUPLICATE_CLICK_SENT" for event in fresh_duplicate_events) != 1
+                    or sum(event.get("event") == "BOT_COMMAND_JOIN_SENT" for event in fresh_duplicate_events) != 1
+                    or sum(event.get("event") == "BOT_COMMAND_JOIN_DUPLICATE_SENT" for event in fresh_duplicate_events) != 1
+                    or len(command_suppressions) != 1):
+                raise AcceptanceError("fresh test did not observe NPC regression and exactly one accepted /mr join request "
+                                      "with its duplicate suppressed")
+            command_admissions = [entry for entry in fresh_completed
+                                  if entry["entry_source"] == "COMMAND_ENTRY"]
+            if len(command_admissions) != 1 or command_admissions[0]["player_id"] != command_player_uuid:
+                raise AcceptanceError(f"fresh /mr join did not produce exactly one correlated admission: {command_admissions}")
+            evidence["stages"]["network_join_command_after_cleanup"] = {
+                "passed": True, "request_id": command_admissions[0]["request_id"],
+                "player_id": command_player_uuid, "entry_source": "COMMAND_ENTRY",
+                "backend_stages": command_admissions[0]["lines"],
+                "duplicate_command_suppression": command_suppressions[0]}
             fresh_report_id = str(uuid.uuid4())
             backend_server.send(f"mrtest report {fresh_report_id}")
             fresh_report_line = backend_server.wait_for(

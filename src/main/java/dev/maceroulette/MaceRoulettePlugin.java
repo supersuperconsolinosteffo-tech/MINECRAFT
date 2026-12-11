@@ -17,6 +17,7 @@ import dev.maceroulette.game.NetworkBackendRegistry;
 import dev.maceroulette.network.BackendSettings;
 import dev.maceroulette.command.NetworkAdminCommand;
 import dev.maceroulette.command.NetworkFrontendCommand;
+import dev.maceroulette.command.NetworkJoinCommand;
 import dev.maceroulette.network.FrontendSettings;
 import dev.maceroulette.network.NetworkFrontend;
 import dev.maceroulette.game.MovementFreeze;
@@ -62,6 +63,7 @@ public final class MaceRoulettePlugin extends JavaPlugin {
                 frontend = new NetworkFrontend(this, FrontendSettings.load(getConfig()));
                 frontend.start();
                 registerCommand("mrnetwork", new NetworkFrontendCommand(this));
+                registerCommand("maceroulette", new NetworkJoinCommand(this));
                 return;
             } catch (Exception startupFailure) {
                 getLogger().severe("Citizens frontend startup failed closed: "

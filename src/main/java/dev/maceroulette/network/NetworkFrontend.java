@@ -28,12 +28,14 @@ import org.bukkit.plugin.Plugin;
 
 /** Citizens-enabled frontend role. All TCP calls run asynchronously and carry only the player request. */
 public final class NetworkFrontend implements AutoCloseable {
+    public enum EntrySource { NPC, COMMAND }
+
     private final MaceRoulettePlugin plugin;
     private final FrontendSettings settings;
     private final Path bindingFile;
     private final AuthenticatedControlClient proxy;
     private final ConcurrentHashMap<UUID, Boolean> inFlight = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<UUID, Long> lastClick = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<UUID, Long> lastEntryRequest = new ConcurrentHashMap<>();
     private final Listener eventListener = new Listener() { };
     private final AtomicBoolean closed = new AtomicBoolean();
     private volatile int npcId = -1;
@@ -128,59 +130,81 @@ public final class NetworkFrontend implements AutoCloseable {
                 return;
             }
             verifyBinding();
-            UUID playerId = player.getUniqueId();
-            plugin.getLogger().info("[network-op] stage=CITIZENS_CLICK_ACCEPTED player=" + playerId
+            plugin.getLogger().info("[network-op] stage=CITIZENS_CLICK_ACCEPTED player=" + player.getUniqueId()
                     + " username=" + player.getName() + " npcId=" + clickedId + " npcUuid=" + clickedUuid
                     + " frontend=" + settings.identity() + " destination=" + settings.destination());
-            long now = System.currentTimeMillis();
-            Long last = lastClick.put(playerId, now);
-            if (last != null && now - last < 1500L) {
-                plugin.getLogger().info("[network-op] stage=NPC_CLICK_SUPPRESSED player=" + playerId
-                        + " reason=per-player-cooldown elapsedMs=" + (now - last));
-                return;
-            }
-            if (inFlight.putIfAbsent(playerId, Boolean.TRUE) != null) {
-                plugin.getLogger().info("[network-op] stage=NPC_CLICK_SUPPRESSED player=" + playerId
-                        + " reason=per-player-request-in-flight");
-                return;
-            }
-            message(playerId, "Requesting a Mace Roulette match...");
-            String username = player.getName();
-            plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> requestEntry(playerId, username));
+            requestEntry(player, EntrySource.NPC);
         } catch (Exception failure) {
             if (player != null) message(player.getUniqueId(), "The game NPC is not ready; please contact an administrator.");
             plugin.getLogger().warning("Citizens interaction rejected: " + failure.getClass().getSimpleName());
         }
     }
 
-    private void requestEntry(UUID playerId, String username) {
+    /** Submit the same authenticated admission request used by the Citizens NPC flow. */
+    public boolean requestEntry(Player player, EntrySource source) {
+        if (player == null || source == null || closed.get()) return false;
+        UUID playerId = player.getUniqueId();
+        if (!player.isOnline()) return false;
+        if (!player.hasPermission("maceroulette.play")) {
+            message(playerId, NetworkEntryFeedback.permissionDenied());
+            return false;
+        }
+
+        long now = System.currentTimeMillis();
+        Long last = lastEntryRequest.get(playerId);
+        if (last != null && now - last < 1500L) {
+            message(playerId, inFlight.containsKey(playerId)
+                    ? NetworkEntryFeedback.requestInProgress()
+                    : "Please wait before requesting another Mace Roulette match.");
+            plugin.getLogger().info("[network-op] stage=ENTRY_REQUEST_SUPPRESSED player=" + playerId
+                    + " source=" + source + " reason=per-player-cooldown elapsedMs=" + (now - last));
+            return false;
+        }
+        if (inFlight.putIfAbsent(playerId, Boolean.TRUE) != null) {
+            message(playerId, NetworkEntryFeedback.requestInProgress());
+            plugin.getLogger().info("[network-op] stage=ENTRY_REQUEST_SUPPRESSED player=" + playerId
+                    + " source=" + source + " reason=per-player-request-in-flight");
+            return false;
+        }
+        lastEntryRequest.put(playerId, now);
+        message(playerId, "Requesting a Mace Roulette match...");
+        String username = player.getName();
+        try {
+            plugin.getServer().getScheduler().runTaskAsynchronously(plugin,
+                    () -> requestEntry(playerId, username, source));
+            return true;
+        } catch (RuntimeException schedulingFailure) {
+            inFlight.remove(playerId);
+            message(playerId, NetworkEntryFeedback.proxyUnavailable());
+            plugin.getLogger().warning("Could not schedule network entry for player " + playerId
+                    + " (" + schedulingFailure.getClass().getSimpleName() + ")");
+            return false;
+        }
+    }
+
+    private void requestEntry(UUID playerId, String username, EntrySource source) {
         String responseText;
         UUID requestId = UUID.randomUUID();
         try {
             NetworkMessage request = new NetworkMessage(NetworkMessage.Type.RESERVE_REQUEST,
                     requestId, playerId, settings.identity(), settings.destination(),
                     0, 0, 0, "", "", "");
-            plugin.getLogger().info("[network-op] request=" + requestId + " stage=NPC_ENTRY player="
-                    + playerId + " username=" + username + " npcId=" + npcId + " npcUuid=" + npcUuid
+            String stage = source == EntrySource.NPC ? "NPC_ENTRY" : "COMMAND_ENTRY";
+            plugin.getLogger().info("[network-op] request=" + requestId + " stage=" + stage + " player="
+                    + playerId + " username=" + username + " entrySource=" + source
+                    + (source == EntrySource.NPC ? " npcId=" + npcId + " npcUuid=" + npcUuid : "")
                     + " frontend=" + settings.identity() + " destination=" + settings.destination()
                     + " peer=" + settings.velocityIdentity());
             NetworkMessage response = proxy.exchange(request);
             plugin.getLogger().info("[network-op] request=" + requestId + " stage=PROXY_RESULT result="
                     + response.status() + " match=" + response.matchId() + " generation=" + response.generation());
-            if (response.type() == NetworkMessage.Type.ADMISSION_RESULT
-                    && (response.status().equals("TRANSFER_PENDING") || response.status().equals("TRANSFER_STARTED"))) {
-                responseText = "Connecting to your Mace Roulette match...";
-            } else if (response.type() == NetworkMessage.Type.ERROR) {
-                responseText = "Match entry unavailable: " + safeStatus(response.status());
-            } else {
-                responseText = "Match entry was not accepted. Please try again shortly.";
-            }
+            responseText = NetworkEntryFeedback.forResponse(response);
         } catch (IOException | RuntimeException failure) {
             String detail = String.valueOf(failure.getMessage()).replaceAll("[\\r\\n\\t]", " ");
             if (detail.length() > 180) detail = detail.substring(0, 180);
             plugin.getLogger().warning("[network-op] request=" + requestId + " stage=PROXY_EXCHANGE_FAILED player="
                     + playerId + " failure=" + failure.getClass().getSimpleName() + " detail=" + detail);
-            responseText = "Could not reach the game network. Please try again shortly.";
+            responseText = NetworkEntryFeedback.proxyUnavailable();
         } finally {
             inFlight.remove(playerId);
         }
@@ -193,11 +217,6 @@ public final class NetworkFrontend implements AutoCloseable {
             Player player = Bukkit.getPlayer(playerId);
             if (player != null && player.isOnline()) player.sendMessage(text);
         });
-    }
-
-    private static String safeStatus(String status) {
-        if (status == null || !status.matches("[A-Z0-9_]{1,40}")) return "REQUEST_REJECTED";
-        return status;
     }
 
     private synchronized void loadBinding() throws IOException {
@@ -270,7 +289,7 @@ public final class NetworkFrontend implements AutoCloseable {
         if (closed.compareAndSet(false, true)) {
             org.bukkit.event.HandlerList.unregisterAll(eventListener);
             inFlight.clear();
-            lastClick.clear();
+            lastEntryRequest.clear();
         }
     }
 }
