@@ -922,7 +922,8 @@ def main() -> int:
                     "NPC_WAITING_FOR_GROUND", "NPC_POSITION_LOST", "BOT_POSITIONED_FOR_NPC_CLICK",
                     "BOT_ARMED_FOR_NPC_CLICK", "BOT_ACCEPTED", "BOT_KICKED", "BOT_FAILED",
                     "BOT_NONFINITE_POSITION_STATE", "PHYSICS_NONFINITE_RESULT",
-                    "CLIENT_SERVER_POSITION_SYNC", "CLIENT_POSITION_SYNC_WORLD_STATE",
+                    "CLIENT_PHYSICS_OBSERVER_INSTALLED", "CLIENT_SERVER_POSITION_SYNC",
+                    "CLIENT_POSITION_SYNC_WORLD_STATE",
                     "BOT_ERROR", "BOT_CONNECTION_ENDED"}]
                 server_lines = [line for line in all_server_lines if player_uuid and player_uuid in line
                                 and re.search(r"stage=|MRTEST_USE_ENTITY|MRTEST_PLAYER_INTERACT|"

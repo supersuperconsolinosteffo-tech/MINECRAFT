@@ -64,6 +64,8 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("BOT_NONFINITE_POSITION_STATE", client)
         self.assertIn("PHYSICS_NONFINITE_RESULT", client)
         self.assertIn("bot.physics.simulatePlayer", client)
+        self.assertIn("installPhysicsObserver();", client)
+        self.assertIn("CLIENT_PHYSICS_OBSERVER_INSTALLED", client)
         self.assertIn("PHYSICS_NONFINITE_RESULT", runner)
         self.assertIn("CLIENT_POSITION_SYNC_WORLD_STATE", runner)
         self.assertIn("packetKeys: Object.keys(packet)", client)

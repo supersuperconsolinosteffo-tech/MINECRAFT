@@ -71,9 +71,12 @@ function runBot(index) {
   let physicsTicks = 0;
   // Observe the actual Mineflayer physics simulation boundary without changing the entity state.
   // This captures the last finite input and first non-finite simulation result, if one occurs.
-  if (bot.physics && typeof bot.physics.simulatePlayer === 'function') {
-    const simulatePlayer = bot.physics.simulatePlayer.bind(bot.physics);
-    bot.physics.simulatePlayer = (entity, world) => {
+  function installPhysicsObserver() {
+    if (!bot.physics || typeof bot.physics.simulatePlayer !== 'function'
+        || bot.physics.simulatePlayer.__maceObserved) return;
+    const physics = bot.physics;
+    const simulatePlayer = physics.simulatePlayer.bind(physics);
+    const observedSimulatePlayer = (entity, world) => {
       physicsTicks++;
       const before = {
         position: vec3Json(entity.pos), velocity: vec3Json(entity.vel),
@@ -112,6 +115,9 @@ function runBot(index) {
       }
       return result;
     };
+    observedSimulatePlayer.__maceObserved = true;
+    physics.simulatePlayer = observedSimulatePlayer;
+    emit('CLIENT_PHYSICS_OBSERVER_INSTALLED', { username });
   }
   // Observe absolute/relative server teleports before and after Mineflayer applies them. A NaN
   // movement packet seen by Paper must be traced to the server position update or the client-side
@@ -388,6 +394,7 @@ function runBot(index) {
     username, uuid: bot.player?.uuid || bot.uuid || null, initialServer: 'hub'
   }));
   bot.on('spawn', () => {
+    installPhysicsObserver();
     // Paper 1.21.4 gates normal interaction packet dispatch until this vanilla client-load
     // acknowledgement arrives. Mineflayer 4.31.0 does not emit it itself.
     sendPlayerLoaded('spawn');
