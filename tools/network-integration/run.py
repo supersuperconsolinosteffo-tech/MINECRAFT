@@ -1063,7 +1063,7 @@ def main() -> int:
                     or len({request_id for request_id, _ in fresh_frontend_entries}) != 4
                     or {player for _, player in fresh_frontend_entries} != set(fresh_uuids.values())):
                 raise AcceptanceError(f"fresh clients did not produce four real post-cleanup NPC entries: {fresh_frontend_entries}")
-            fresh_hub_log = "\n".join(hub_server.history)
+            fresh_hub_log = "\n".join(hub_server.history[fresh_started:])
             fresh_packet_players = set(re.findall(
                 rf"MRTEST_USE_ENTITY_RECEIVED player=([0-9a-f-]{{36}}) entityId={entity_id} attack=false",
                 fresh_hub_log))
