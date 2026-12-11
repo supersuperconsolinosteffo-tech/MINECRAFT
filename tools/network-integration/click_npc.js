@@ -69,6 +69,8 @@ function runBot(index) {
   let nonFiniteClientPositionReported = false;
   let lastServerPositionSync = null;
   let physicsTicks = 0;
+  let physicsNonFiniteReported = false;
+  let lastFinitePhysicsState = null;
   // Observe the actual Mineflayer physics simulation boundary without changing the entity state.
   // This captures the last finite input and first non-finite simulation result, if one occurs.
   function installPhysicsObserver() {
@@ -81,12 +83,19 @@ function runBot(index) {
       const before = {
         position: vec3Json(entity.pos), velocity: vec3Json(entity.vel),
         yaw: entity.yaw, pitch: entity.pitch, onGround: entity.onGround,
-        control: entity.control, attributes: entity.attributes,
+        control: entity.control,
+        movementSpeedAttribute: bot.physics?.movementSpeedAttribute ?? null,
+        movementSpeed: entity.attributes?.[bot.physics?.movementSpeedAttribute] ?? null,
         effects: bot.entity?.effects ?? null
       };
-      const result = simulatePlayer(entity, world);
       const finiteVector = value => value && [value.x, value.y, value.z].every(Number.isFinite);
-      if (!finiteVector(result?.pos) || !finiteVector(result?.vel)) {
+      const inputFinite = finiteVector(entity.pos) && finiteVector(entity.vel)
+        && Number.isFinite(entity.yaw) && Number.isFinite(entity.pitch);
+      if (inputFinite) lastFinitePhysicsState = before;
+      const result = simulatePlayer(entity, world);
+      const resultFinite = finiteVector(result?.pos) && finiteVector(result?.vel);
+      if (!resultFinite && !physicsNonFiniteReported) {
+        physicsNonFiniteReported = true;
         const describeBlock = position => {
           if (!finiteVector(position)) return null;
           const block = bot.blockAt(position);
@@ -95,7 +104,8 @@ function runBot(index) {
         };
         const diagnostics = {
           username, uuid: bot.player?.uuid || bot.uuid || null, physicsTicks, stage,
-          before, after: { position: vec3Json(result?.pos), velocity: vec3Json(result?.vel),
+          lastFinitePhysicsState, before,
+          after: { position: vec3Json(result?.pos), velocity: vec3Json(result?.vel),
             onGround: result?.onGround },
           blocks: {
             feet: describeBlock(entity.pos), below: describeBlock(entity.pos?.offset(0, -1, 0)),
@@ -153,7 +163,8 @@ function runBot(index) {
           east: describeBlock(feet.offset(1, 0, 0)),
           north: describeBlock(feet.offset(0, 0, -1)),
           south: describeBlock(feet.offset(0, 0, 1)),
-          appliedPosition: vec3Json(bot.entity.position)
+          appliedPosition: vec3Json(bot.entity.position),
+          appliedVelocity: vec3Json(bot.entity.velocity)
         };
         emit('CLIENT_POSITION_SYNC_WORLD_STATE', {
           username, position: vec3Json(feet), ...worldState,
@@ -165,6 +176,16 @@ function runBot(index) {
         });
       }
     });
+  });
+  bot._client.on('entity_velocity', packet => {
+    if (bot.entity && packet.entityId === bot.entity.id) {
+      emit('CLIENT_SELF_VELOCITY_PACKET', {
+        username, packet: {
+          entityId: packet.entityId, velocityX: packet.velocityX,
+          velocityY: packet.velocityY, velocityZ: packet.velocityZ
+        }, beforeApply: vec3Json(bot.entity.velocity), reason: JSON.stringify(packet)
+      });
+    }
   });
   bot.on('move', oldPosition => {
     const position = bot.entity?.position;
