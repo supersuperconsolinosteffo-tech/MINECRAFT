@@ -7,6 +7,6 @@
     "node": ">=22 <27"
   },
   "dependencies": {
-    "mineflayer": "4.34.0"
+    "mineflayer": "4.39.0"
   }
 }

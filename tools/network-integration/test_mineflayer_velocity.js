@@ -1,19 +1,23 @@
 'use strict';
 
-// Regression for Minecraft 1.21.4: the protocol decodes entity_velocity as
-// { entityId, velocity: { x, y, z } }. Older Mineflayer releases read the
-// pre-1.21 flat velocityX/Y/Z fields, producing undefined components and NaN
-// physics velocity as soon as the server sends a velocity update (notably
-// during transfer/teleport). Exercise the real pinned protocol decoder and the
-// real Mineflayer entity packet handler; do not patch or sanitize physics.
+// Regressions for Minecraft 1.21.4's real client protocol: entity_velocity is
+// { entityId, velocity: { x, y, z } }, and a server switch re-enters
+// CONFIGURATION where the client must send settings again. Older Mineflayer /
+// minecraft-protocol combinations used obsolete velocity fields and omitted
+// client settings on reconfiguration. Exercise the pinned protocol decoder,
+// Mineflayer entity handler, and minecraft-protocol configuration state logic;
+// do not patch or sanitize physics.
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const mineflayer = require('mineflayer');
 const minecraftData = require('minecraft-data');
 const { createDeserializer } = require('minecraft-protocol/src/transforms/serializer');
+const protocolPlay = require('minecraft-protocol/src/client/play');
+const protocolStates = require('minecraft-protocol/src/states');
 const injectEntities = require('mineflayer/lib/plugins/entities');
+const injectSettings = require('mineflayer/lib/plugins/settings');
 
-assert.equal(require('mineflayer/package.json').version, '4.34.0');
+assert.equal(require('mineflayer/package.json').version, '4.39.0');
 
 const bot = new EventEmitter();
 bot.version = '1.21.4';
@@ -43,4 +47,32 @@ assert.ok(Number.isFinite(bot.entity.velocity.z));
 assert.ok(Math.abs(bot.entity.velocity.x - 0.075) < 1e-9);
 assert.ok(Math.abs(bot.entity.velocity.y + 0.09375) < 1e-9);
 assert.ok(Math.abs(bot.entity.velocity.z - 0.25) < 1e-9);
-console.log('PASS: 1.21.4 entity velocity packets preserve finite Mineflayer physics velocity');
+
+const settingsBot = new EventEmitter();
+settingsBot._client = new EventEmitter();
+settingsBot.settingsPackets = [];
+settingsBot._client.write = (name, params) => settingsBot.settingsPackets.push({ name, params });
+injectSettings(settingsBot, {});
+settingsBot._client.emit('login');
+const settingsPacket = settingsBot.settingsPackets.find(packet => packet.name === 'settings');
+assert.ok(settingsPacket, 'Mineflayer emits client settings');
+assert.equal(settingsPacket.params.particleStatus, 'all', '1.21.4 settings include the particle-status field');
+
+// A transfer makes the client re-enter CONFIGURATION. Verify the protocol
+// client sends settings in both initial configuration and reconfiguration.
+const configClient = new EventEmitter();
+configClient.version = '1.21.4';
+configClient.state = protocolStates.LOGIN;
+configClient.writes = [];
+configClient.write = (name, params) => configClient.writes.push({ state: configClient.state, name, params });
+protocolPlay(configClient, {});
+configClient.emit('success', { uuid: '00112233-4455-6677-8899-aabbccddeeff', username: 'MRVelocityRegression' });
+const settingsCount = () => configClient.writes.filter(packet =>
+  packet.state === protocolStates.CONFIGURATION && packet.name === 'settings').length;
+assert.equal(settingsCount(), 1, 'initial configuration sends client settings');
+configClient.state = protocolStates.PLAY;
+configClient.emit('start_configuration');
+assert.equal(configClient.state, protocolStates.CONFIGURATION);
+assert.equal(settingsCount(), 2, 'server transfer reconfiguration resends client settings');
+assert.ok(configClient.writes.some(packet => packet.name === 'configuration_acknowledged'));
+console.log('PASS: 1.21.4 velocity stays finite and transfer reconfiguration sends client settings');

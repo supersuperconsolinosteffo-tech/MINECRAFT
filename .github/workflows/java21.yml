@@ -183,7 +183,7 @@ jobs:
             "$RUNNER_TEMP/mr-network-client/"
           npm ci --prefix "$RUNNER_TEMP/mr-network-client" --ignore-scripts --no-audit --no-fund
           NODE_PATH="$RUNNER_TEMP/mr-network-client/node_modules" node -e \
-            'if (require("mineflayer/package.json").version !== "4.34.0") process.exit(1)'
+            'if (require("mineflayer/package.json").version !== "4.39.0") process.exit(1)'
           NODE_PATH="$RUNNER_TEMP/mr-network-client/node_modules" node tools/network-integration/test_mineflayer_velocity.js
 
       - name: Test offline install, upgrade, checksum rejection, and rollback
