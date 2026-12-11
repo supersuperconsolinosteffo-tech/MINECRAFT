@@ -198,6 +198,9 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("clonesDistinct", probe)
         self.assertIn("fresh_player_entry_after_complete_cleanup", runner)
         self.assertIn("MRTEST_MATCH_AUDIENCE_", runner)
+        self.assertIn('Component.text(args[2])', probe)
+        self.assertIn('args[2].matches("MRTEST_MATCH_AUDIENCE_[0-9]+")', probe)
+        self.assertNotIn('Component.text("MRTEST_MATCH_MARKER_" + args[2])', probe)
 
     def test_acceptance_requires_real_click_before_admission_and_cleans_both_matches(self):
         runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")

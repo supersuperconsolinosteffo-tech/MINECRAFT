@@ -599,10 +599,12 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
 
     private void marker(String[] args) throws Exception {
         if (args.length != 3) throw new IllegalArgumentException("mark <match-id> <marker>");
+        if (!args[2].matches("MRTEST_MATCH_AUDIENCE_[0-9]+")) {
+            throw new IllegalArgumentException("marker must be a test audience token");
+        }
         Object runtime = runtime(Integer.parseInt(args[1]));
         Object ui = invoke(runtime, "ui");
-        ui.getClass().getMethod("broadcastRaw", Component.class)
-                .invoke(ui, Component.text("MRTEST_MATCH_MARKER_" + args[2]));
+        ui.getClass().getMethod("broadcastRaw", Component.class).invoke(ui, Component.text(args[2]));
         getLogger().info("MRTEST_MARKER_SENT match=" + args[1] + " marker=" + args[2]);
     }
 
