@@ -10,6 +10,27 @@
 - Outer Actions archive metadata size: 1,884,624 bytes
 - GitHub Actions archive digest: `sha256:a2e767972c86ac9e80e4555fd98e75ce2be417e8f3fcebdcc980adc856137031` (**outer Actions artifact archive, not inner release ZIP**)
 
+## `/mr join` candidate CI (not a release)
+
+- Candidate source commit: `6c17da31546c01712595ee984486e6b35e27c322`
+- CI run: [48900118839](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/48900118839) — **failure**.
+- Java 21 Paper reproducible build and Java 25 Velocity build: passed. Full server-independent suite: 446 passed, 0 failed.
+- `Validate isolated Minecraft integration harness`: failed because its role-separation test expects a Velocity admission-confirmation message that the checked-in Velocity source does not contain. Runtime acquisition and real live acceptance did not run.
+- Actions artifact: `MaceRoulette-6c17da31546c01712595ee984486e6b35e27c322`, ID `16582013995`. Outer Actions archive metadata digest: `sha256:a5c058dd869bf523b4e9148a9b0c6d279c806456a429d947a12454239ded13cf` (outer archive only).
+- CI build annotations reported these pre-acceptance build outputs (hashes are not independently verified against downloaded bytes):
+
+| Candidate-run file | Bytes | CI-reported SHA-256 |
+|---|---:|---|
+| `MaceRoulette-Network-1.3.0.zip` (inner bundle ZIP) | 731,188 | `85ef8deb5763bfa3238a08c7d40f60206595a7d14a60aef3bd0df2a20c30fa48` |
+| `MaceRoulette-Frontend-1.2.5.jar` | 350,091 | `16c46f0ca19dff95f7e0714a4f10a137880951a3cc8d9d364478a2236c7e9a37` |
+| `MaceRoulette-Backend-1.2.5.jar` | 350,091 | `d56dab9af4aadd19892bbe5799cb972933e919e98a5b2a998f6404952a6a4486` |
+| `MaceRoulette-Velocity-1.3.0.jar` | 46,945 | `ba746242e983c52ceba6d561bd874ab070ea044de94ffb9302a92596f24c4f30` |
+| `MaceRoulette-1.2.5.jar` (standalone Paper JAR) | 350,090 | `1aa8b0e6225ff3a152cf900a12fee57e7d6bd8bbbaa543d65cc20ff31949f391` |
+
+The ZIP digest above is the inner package SHA-256. It is distinct from the Actions outer archive metadata digest `sha256:a5c058dd869bf523b4e9148a9b0c6d279c806456a429d947a12454239ded13cf`.
+
+The artifact contains a pre-acceptance build output only. It is not a newly validated release and must not be installed. No 1.3.1 release was built. This candidate run does not supersede or alter the old 1.3.0 evidence listed above.
+
 ## Critical independent-verification limitation
 
 The authenticated GitHub CLI `gh run download` for the exact run/artifact redirected to signed `productionresultssa7.blob.core.windows.net` storage and failed with `EOF`. Fetching the run logs with `gh run view --log` also failed with `EOF` at `results-receiver.actions.githubusercontent.com`. The metadata API still reports the artifact unexpired; the signed payload/log hosts are outside this workspace's permitted outbound-host list. No artifact ZIP was extracted or inspected. Therefore **the package inventory, member byte sizes, embedded release ZIP size, and member SHA-256 values have not been independently verified here**. Do not present the CI-reported inner package digest or role-JAR hashes below as locally verified checksums. CI reports reproducible builds, a release manifest, artifact upload/download and round-trip verification; that remains CI evidence, not a substitute for a direct package inspection.
