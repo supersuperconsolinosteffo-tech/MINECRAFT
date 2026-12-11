@@ -1059,20 +1059,29 @@ public final class GameManager {
     // ------------------------------------------------------------------ player session events
 
     public void handleQuit(Player player) {
+        UUID playerId = player.getUniqueId();
+        boolean participant = session != null && session.isParticipant(playerId);
+        boolean living = participant && session.isLiving(playerId);
+        plugin.getLogger().info("[network-op] stage=PLAYER_QUIT_HANDLING player=" + playerId
+                + " participant=" + participant + " living=" + living
+                + " state=" + state.current() + " livingCount=" + (session == null ? 0 : session.livingCount()));
         plugin.freeze().release(player);
-        queue.remove(player.getUniqueId());
-        if (session == null || !session.isParticipant(player.getUniqueId())) {
-            plugin.playerStates().forget(player.getUniqueId());
+        queue.remove(playerId);
+        if (session == null || !participant) {
+            plugin.playerStates().forget(playerId);
         }
         if (session == null) {
+            plugin.getLogger().info("[network-op] stage=PLAYER_QUIT_HANDLED player=" + playerId
+                    + " result=NO_SESSION state=" + state.current());
             return;
         }
-        if (session.isParticipant(player.getUniqueId()) && session.isLiving(player.getUniqueId())) {
-            plugin.eliminations().eliminate(player, "round.failed", true);
-        }
+        if (living) plugin.eliminations().eliminate(player, "round.failed", true);
         if (state.is(GameState.COUNTDOWN) && queue.size() < plugin.config().minPlayers) {
             cancelCountdown("countdown.cancelled");
         }
+        plugin.getLogger().info("[network-op] stage=PLAYER_QUIT_HANDLED player=" + playerId
+                + " result=" + (living ? "ELIMINATED" : "ALREADY_OUT")
+                + " state=" + state.current() + " livingCount=" + (session == null ? 0 : session.livingCount()));
         refreshQueueDisplay();
     }
 

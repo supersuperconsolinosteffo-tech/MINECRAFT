@@ -125,6 +125,8 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("store.deleteVerified(record)", states)
         self.assertIn("plugin.playerStates().capture(player)", game)
         self.assertIn("session.isEliminated(uuid)", game)
+        self.assertIn("stage=PLAYER_QUIT_HANDLING", game)
+        self.assertIn("stage=PLAYER_QUIT_HANDLED", game)
 
     def test_backend_admission_has_branch_specific_diagnostics_and_queue_rollback(self):
         backend = (ROOT / "src/main/java/dev/maceroulette/game/NetworkBackendRegistry.java").read_text(
