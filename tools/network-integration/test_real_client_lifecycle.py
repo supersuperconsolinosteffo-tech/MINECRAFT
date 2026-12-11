@@ -128,6 +128,12 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("session.isEliminated(uuid)", game)
         self.assertIn("stage=PLAYER_QUIT_HANDLING", game)
         self.assertIn("stage=PLAYER_QUIT_HANDLED", game)
+        registry_source = (ROOT / "src/main/java/dev/maceroulette/game/NetworkBackendRegistry.java").read_text(
+            encoding="utf-8")
+        tick = registry_source[registry_source.index("private void tick()"):
+                               registry_source.index("private static void reconcileMemberships")]
+        self.assertLess(tick.index("syncLifecycle(aggregate, entry)"),
+                        tick.index("reconcileMemberships(aggregate, entry)"))
 
     def test_backend_admission_has_branch_specific_diagnostics_and_queue_rollback(self):
         backend = (ROOT / "src/main/java/dev/maceroulette/game/NetworkBackendRegistry.java").read_text(

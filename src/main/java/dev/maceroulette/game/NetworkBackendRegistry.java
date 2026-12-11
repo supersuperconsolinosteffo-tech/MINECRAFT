@@ -342,8 +342,11 @@ public final class NetworkBackendRegistry implements AutoCloseable {
             MatchAggregate aggregate = allocator.find(new MatchId(item.getKey())).orElse(null);
             if (aggregate == null) continue;
             Entry entry = item.getValue();
-            reconcileMemberships(aggregate, entry);
+            // Observe a just-started runtime before disconnect reconciliation can drop its roster
+            // below the startup threshold. Once gameplay has begun, departures must not rewind
+            // STARTING to WAITING and strand the managed world outside the retirement path.
             syncLifecycle(aggregate, entry);
+            reconcileMemberships(aggregate, entry);
             dev.maceroulette.core.GameState gameState = entry.runtime.game().state();
             if ((aggregate.lifecycle() == MatchLifecycle.RUNNING
                     || aggregate.lifecycle() == MatchLifecycle.STARTING)
