@@ -995,9 +995,10 @@ def main() -> int:
                             ("at", "event", "uuid", "entityId", "npcUuid", "npcId", "click", "matchId",
                              "reason", "message", "mode", "distanceSquared", "clientOnGround", "onGround",
                              "sameWorld", "playerPosition", "targetPosition", "yaw", "x", "y", "z",
-                             "pitch", "flags", "teleportId", "appliedPosition", "appliedYaw",
-                             "appliedPitch", "previousPosition", "position", "velocity",
-                             "lastServerPositionSync")
+                             "pitch", "flags", "teleportId", "appliedPosition", "appliedVelocity",
+                             "appliedYaw", "appliedPitch", "packetFlags", "previousPosition",
+                             "position", "velocity", "lastServerPositionSync", "physicsTicks",
+                             "lastFinitePhysicsState", "before", "after", "blocks", "physics")
                             if event.get(key) is not None} for event in trace["client_stages"][-5:]]
             concise_trace[username] = {"uuid": trace["uuid"], "client": client_tail,
                                        "server": [line[:180] for line in trace["server_stages"][-2:]]}
