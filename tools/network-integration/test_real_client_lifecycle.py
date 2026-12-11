@@ -166,6 +166,39 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn('event.get("target") != int(entity_id)', runner)
         self.assertNotIn('event.get("target") != int(npc_id)', runner)
 
+    def test_exactly_once_stages_restores_and_reentry_order_are_required(self):
+        runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")
+        backend = (ROOT / "src/main/java/dev/maceroulette/game/PlayerStateManager.java").read_text(
+            encoding="utf-8")
+        for stage in ("frontend_entry", "proxy_reserve", "proxy_reservation_result",
+                      "backend_reserve_received", "backend_reserve_result", "proxy_connect",
+                      "proxy_arrival", "backend_arrival_received", "backend_arrival_result",
+                      "backend_membership_commit", "proxy_admission_result"):
+            self.assertIn(f'"{stage}"', runner)
+        self.assertIn('"status": "PASS"', runner)
+        self.assertIn('else "NOT_REACHED"', runner)
+        self.assertIn("player-state-restore player=", backend)
+        self.assertIn("MRTest01 re-entered before its first admission's player-state snapshot", runner)
+        self.assertIn("re-entered before its first admission's player-state snapshot", runner)
+
+    def test_cleanup_order_and_direct_leak_queries_are_asserted(self):
+        runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")
+        probe = (INTEGRATION / "TestProbePlugin.java").read_text(encoding="utf-8")
+        registry = (ROOT / "src/main/java/dev/maceroulette/game/NetworkBackendRegistry.java").read_text(
+            encoding="utf-8")
+        for stage in ("RUNTIME_SHUTDOWN", "WORLD_EVACUATION", "WORLD_DESTROY", "RETIRED"):
+            self.assertIn(stage, runner)
+        for state in ("allocatorMatches", "allocatorReservations", "allocatorMemberships",
+                      "registryEntries", "loadedManagedWorlds", "managedWorldDirectories",
+                      "ownerMarkers", "snapshotRecords", "partialSnapshotFiles"):
+            self.assertIn(f'"{state}"', probe)
+        self.assertIn("result=COMPLETE remainingPlayers=", registry)
+        self.assertIn("stage=PLAYER_QUIT_HANDLED", runner)
+        self.assertIn("componentsDistinct", probe)
+        self.assertIn("clonesDistinct", probe)
+        self.assertIn("fresh_player_entry_after_complete_cleanup", runner)
+        self.assertIn("MRTEST_MATCH_AUDIENCE_", runner)
+
     def test_acceptance_requires_real_click_before_admission_and_cleans_both_matches(self):
         runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")
         probe = (INTEGRATION / "TestProbePlugin.java").read_text(encoding="utf-8")
@@ -173,7 +206,11 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("NPC_ENTRY", runner)
         self.assertIn("BACKEND_ADMISSION", runner)
         self.assertIn("stage=RETIRED cleanup=COMPLETE", runner)
-        self.assertIn('"activeMatches") != 0', runner)
+        self.assertIn('"activeMatches": 0', runner)
+        self.assertIn('"allocatorReservations": 0', runner)
+        self.assertIn('"allocatorMemberships": 0', runner)
+        self.assertIn('"managedWorldDirectories": []', runner)
+        self.assertIn('"snapshotRecords": 0', runner)
         self.assertIn("BOT_QUIT_REQUESTED_FOR_MATCH_COMPLETION", client)
         self.assertIn("match-cleanup", client)
         self.assertIn("match-retire", (ROOT / "src/main/java/dev/maceroulette/game/NetworkBackendRegistry.java").read_text(

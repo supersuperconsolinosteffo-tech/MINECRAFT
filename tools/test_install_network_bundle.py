@@ -165,4 +165,41 @@ class InstallerTests(unittest.TestCase):
         self.assertNotEqual(missing.returncode, 0)
         self.assertIn("Citizens", missing.stderr)
 
+    def test_built_network_package_installs_and_rolls_back(self):
+        package_text = os.environ.get("MACE_NETWORK_BUNDLE")
+        if not package_text:
+            self.skipTest("CI did not provide the built network package")
+        package = Path(package_text).resolve(strict=True)
+        package_hash = digest(package.read_bytes())
+        with zipfile.ZipFile(package) as archive:
+            sums = {
+                name: expected
+                for line in archive.read("SHA256SUMS").decode("utf-8").splitlines()
+                for expected, name in [line.split("  ", 1)]
+            }
+            members = {
+                "hub": ("Paper/Hub-MaceRoulette-Frontend-1.2.5.jar",
+                       archive.read("Paper/Hub-MaceRoulette-Frontend-1.2.5.jar")),
+                "backend": ("Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar",
+                            archive.read("Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar")),
+                "velocity": ("Velocity/MaceRoulette-Velocity-1.3.0.jar",
+                             archive.read("Velocity/MaceRoulette-Velocity-1.3.0.jar")),
+            }
+            for role, (member, data) in members.items():
+                self.assertEqual(sums.get(member), digest(data), f"packaged {role} checksum differs")
+        install = self.cmd(bundle=package, bundle_hash=package_hash)
+        self.assertEqual(install.returncode, 0, install.stderr)
+        backup_id = next(self.backups.iterdir()).name
+        installed = {
+            "hub": self.roots["hub"] / "plugins" / "MaceRoulette-Frontend-1.2.5.jar",
+            "backend": self.roots["backend"] / "plugins" / "MaceRoulette-Backend-1.2.5.jar",
+            "velocity": self.roots["velocity"] / "plugins" / "MaceRoulette-Velocity-1.3.0.jar",
+        }
+        for role, target in installed.items():
+            self.assertTrue(target.is_file(), f"installer omitted {target}")
+            self.assertEqual(target.read_bytes(), members[role][1], f"installed {role} bytes differ from package")
+        rollback = self.cmd(mode="rollback", extra=("--backup-id", backup_id))
+        self.assertEqual(rollback.returncode, 0, rollback.stderr)
+        self.assertFalse((self.roots["hub"] / "plugins" / "MaceRoulette-Frontend-1.2.5.jar").exists())
+
 if __name__ == "__main__": unittest.main(verbosity=2)

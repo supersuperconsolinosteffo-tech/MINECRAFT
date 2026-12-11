@@ -274,7 +274,11 @@ public final class PlayerStateManager {
             if (record != null) store.deleteVerified(record);
             persisted.remove(uuid);
             snapshots.remove(uuid);
-            networkAdmissionCaptures.remove(uuid);
+            boolean networkAdmission = networkAdmissionCaptures.remove(uuid);
+            if (networkAdmission) {
+                Bukkit.getLogger().info("[network-op] player-state-restore player=" + uuid
+                        + " match=" + matchKey + " generation=" + generation + " result=VERIFIED");
+            }
             return true;
         } catch (IOException | RuntimeException failure) {
             Bukkit.getLogger().log(Level.SEVERE, "Player state restore is unverified for " + uuid

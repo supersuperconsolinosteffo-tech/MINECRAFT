@@ -116,6 +116,39 @@ jobs:
           fi
           cp velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar dist/
           python3 tools/package_network_bundle.py dist velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar 1.3.0
+          bundle="dist/MaceRoulette-Network-1.3.0.zip"
+          first_bundle_hash="$(sha256sum "$bundle" | awk '{print $1}')"
+          cp "$bundle" build/ci/network-bundle-first.zip
+          python3 tools/package_network_bundle.py dist velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar 1.3.0
+          second_bundle_hash="$(sha256sum "$bundle" | awk '{print $1}')"
+          if [[ "$first_bundle_hash" != "$second_bundle_hash" ]]; then
+            echo 'Deterministic package rebuild produced different ZIP bytes.' >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import hashlib, zipfile
+          from pathlib import Path
+          bundle = Path('dist/MaceRoulette-Network-1.3.0.zip')
+          files = {'Paper/Hub-MaceRoulette-Frontend-1.2.5.jar': Path('dist/MaceRoulette-Frontend-1.2.5.jar'),
+                   'Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar': Path('dist/MaceRoulette-Backend-1.2.5.jar'),
+                   'Velocity/MaceRoulette-Velocity-1.3.0.jar': Path('dist/MaceRoulette-Velocity-1.3.0.jar')}
+          with zipfile.ZipFile(bundle) as archive:
+              names = set(archive.namelist())
+              declared = {}
+              for line in archive.read('SHA256SUMS').decode().splitlines():
+                  digest, name = line.split('  ', 1)
+                  declared[name] = digest
+              if names != set(declared) | {'SHA256SUMS'}:
+                  raise SystemExit('bundle checksum manifest does not exactly cover ZIP members')
+              for name, digest in declared.items():
+                  data = archive.read(name)
+                  if hashlib.sha256(data).hexdigest() != digest:
+                      raise SystemExit(f'internal checksum mismatch: {name}')
+              for member, built in files.items():
+                  if archive.read(member) != built.read_bytes():
+                      raise SystemExit(f'packaged role JAR differs from tested build output: {member}')
+          print(f'package verified: bytes={bundle.stat().st_size} sha256={hashlib.sha256(bundle.read_bytes()).hexdigest()}')
+          PY
           (cd dist && sha256sum MaceRoulette-*.jar MaceRoulette-Network-*.zip > SHA256SUMS)
           cat dist/SHA256SUMS
           printf '\n### Artifact file sizes\n\n| Artifact | Bytes | SHA-256 |\n|---|---:|---|\n' >> "$GITHUB_STEP_SUMMARY"
@@ -186,7 +219,9 @@ jobs:
             'if (require("mineflayer/package.json").version !== "4.39.0") process.exit(1)'
           NODE_PATH="$RUNNER_TEMP/mr-network-client/node_modules" node tools/network-integration/test_mineflayer_velocity.js
 
-      - name: Test offline install, upgrade, checksum rejection, and rollback
+      - name: Test offline install, upgrade, checksum rejection, and package rollback
+        env:
+          MACE_NETWORK_BUNDLE: dist/MaceRoulette-Network-1.3.0.zip
         run: python3 tools/test_install_network_bundle.py
 
       - name: Acquire immutable official Paper, Velocity, and Citizens runtimes
@@ -281,8 +316,43 @@ jobs:
           fi
           cat build/ci/runtime-evidence/evidence.json >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Check patch formatting
-        run: git diff --check
+      - name: Build exact-source release evidence manifest
+        env:
+          EXPECTED_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          from datetime import datetime, timezone
+          from pathlib import Path
+          evidence_path = Path('build/ci/runtime-evidence/evidence.json')
+          lock_path = Path('build/ci/runtime/runtime-lock.json')
+          evidence = json.loads(evidence_path.read_text())
+          if evidence.get('verdict') != 'PASS' or evidence.get('source_commit') != os.environ['EXPECTED_SOURCE_SHA']:
+              raise SystemExit('refusing to publish a package manifest without PASS evidence for this exact SHA')
+          failures = {key: value for key, value in evidence.get('assertions', {}).items()
+                      if value.get('status') != 'PASS'}
+          if failures:
+              raise SystemExit(f'acceptance assertions are not all PASS: {failures}')
+          files = {}
+          for path in sorted(Path('dist').glob('MaceRoulette-*.jar')) + [Path('dist/MaceRoulette-Network-1.3.0.zip')]:
+              data = path.read_bytes()
+              files[path.name] = {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+          release = {'schema': 1, 'source_commit': os.environ['EXPECTED_SOURCE_SHA'],
+                     'generated_utc': datetime.now(timezone.utc).isoformat(),
+                     'runtime_lock_sha256': hashlib.sha256(lock_path.read_bytes()).hexdigest(),
+                     'runtimes': json.loads(lock_path.read_text())['artifacts'],
+                     'acceptance_evidence_sha256': hashlib.sha256(evidence_path.read_bytes()).hexdigest(),
+                     'acceptance_assertions': evidence['assertions'], 'artifacts': files}
+          manifest = Path('build/ci/runtime-evidence/release-manifest.json')
+          manifest.write_text(json.dumps(release, indent=2, sort_keys=True) + '\n')
+          print(json.dumps(release, indent=2))
+          PY
+          cat build/ci/runtime-evidence/release-manifest.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check committed patch formatting
+        run: |
+          git show --format= --check HEAD
+          git diff --check
 
       - name: Upload install bundle, runtime lock, and acceptance evidence
         if: always()
@@ -297,5 +367,63 @@ jobs:
             build/ci/runtime-acquisition.log
             build/ci/runtime-acceptance.log
             build/ci/runtime-evidence/**
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
+
+      - name: Download and verify the uploaded package and live evidence
+        if: success()
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: MaceRoulette-${{ github.sha }}
+          path: build/ci/artifact-roundtrip
+
+      - name: Verify artifact round-trip and assertion report
+        if: success()
+        env:
+          EXPECTED_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          import zipfile
+          root = Path('build/ci/artifact-roundtrip')
+          bundle = root / 'dist/MaceRoulette-Network-1.3.0.zip'
+          sha_file = root / 'dist/SHA256SUMS'
+          evidence_path = root / 'build/ci/runtime-evidence/evidence.json'
+          acceptance_log = root / 'build/ci/runtime-acceptance.log'
+          local_bundle = Path('dist/MaceRoulette-Network-1.3.0.zip')
+          local_evidence = Path('build/ci/runtime-evidence/evidence.json')
+          for required in (bundle, sha_file, evidence_path, acceptance_log,
+                           root / 'build/ci/runtime/runtime-lock.json',
+                           root / 'build/ci/runtime-acquisition.log'):
+              if not required.is_file():
+                  raise SystemExit(f'artifact round-trip missing required file: {required}')
+          hashes = dict(line.split('  ', 1)[::-1] for line in sha_file.read_text().splitlines())
+          actual_hash = hashlib.sha256(bundle.read_bytes()).hexdigest()
+          if actual_hash != hashlib.sha256(local_bundle.read_bytes()).hexdigest():
+              raise SystemExit('downloaded package differs from the locally validated release ZIP')
+          if hashes.get('MaceRoulette-Network-1.3.0.zip') != actual_hash:
+              raise SystemExit('downloaded package outer SHA-256 does not match uploaded checksum manifest')
+          if hashlib.sha256(evidence_path.read_bytes()).hexdigest() != hashlib.sha256(local_evidence.read_bytes()).hexdigest():
+              raise SystemExit('downloaded acceptance evidence differs from the source run output')
+          evidence = json.loads(evidence_path.read_text())
+          if evidence.get('verdict') != 'PASS' or evidence.get('source_commit') != __import__('os').environ['EXPECTED_SOURCE_SHA']:
+              raise SystemExit('downloaded live evidence is not PASS for the exact workflow source SHA')
+          failed = {name: row for name, row in evidence.get('assertions', {}).items()
+                    if row.get('status') != 'PASS'}
+          if failed:
+              raise SystemExit(f'downloaded evidence contains non-PASS assertions: {failed}')
+          with zipfile.ZipFile(bundle) as archive:
+              bad_member = archive.testzip()
+              if bad_member:
+                  raise SystemExit(f'downloaded package has a corrupt ZIP member: {bad_member}')
+              for name in ('Paper/Hub-MaceRoulette-Frontend-1.2.5.jar',
+                           'Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar',
+                           'Velocity/MaceRoulette-Velocity-1.3.0.jar', 'SHA256SUMS'):
+                  if name not in archive.namelist():
+                      raise SystemExit(f'downloaded package is missing {name}')
+          print(f'ARTIFACT_ROUNDTRIP_PASS source={evidence["source_commit"]} '
+                f'bundle_bytes={bundle.stat().st_size} bundle_sha256={actual_hash} '
+                f'assertions={len(evidence["assertions"])}')
+          PY
+          printf '\n### Uploaded-artifact round-trip\n\nDownloaded and verified package and PASS evidence for `${{ github.sha }}`.\n' >> "$GITHUB_STEP_SUMMARY"

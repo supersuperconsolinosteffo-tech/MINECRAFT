@@ -2,11 +2,14 @@ package dev.maceroulette.networktest;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
@@ -359,8 +362,8 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
 
     private void verifyPlayerPosition(String[] args) throws Exception {
         if (args.length != 3) throw new IllegalArgumentException("verify-position <npcId> <testPlayer>");
-        if (!args[2].matches("MRTest(?:0[1-9]|1[0-2])")) {
-            throw new IllegalArgumentException("only disposable MRTest01-MRTest12 clients may be verified");
+        if (!args[2].matches("MRTest(?:0[1-9]|1[0-6])")) {
+            throw new IllegalArgumentException("only disposable MRTest01-MRTest16 clients may be verified");
         }
         int npcId = Integer.parseInt(args[1]);
         Player player = Bukkit.getPlayerExact(args[2]);
@@ -480,6 +483,49 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         Field entriesField = backend.getClass().getDeclaredField("entries");
         entriesField.setAccessible(true);
         @SuppressWarnings("unchecked") Map<Integer, Object> entries = (Map<Integer, Object>) entriesField.get(backend);
+        Object allocator = readField(backend, "allocator");
+        @SuppressWarnings("unchecked") List<Object> aggregateSnapshot = (List<Object>) invoke(allocator, "matches");
+        List<Map<String, Object>> allocatorMatches = new ArrayList<>();
+        int reservationCount = 0;
+        int membershipCount = 0;
+        for (Object aggregate : aggregateSnapshot) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            Object matchId = invoke(aggregate, "id");
+            row.put("id", invoke(matchId, "value"));
+            row.put("generation", invoke(aggregate, "generation"));
+            @SuppressWarnings("unchecked") List<Object> reservations = (List<Object>) invoke(aggregate, "reservations");
+            @SuppressWarnings("unchecked") List<Object> memberships = (List<Object>) invoke(aggregate, "memberships");
+            Map<String, Integer> states = new LinkedHashMap<>();
+            for (Object membership : memberships) {
+                String state = invoke(membership, "state").toString();
+                states.merge(state, 1, Integer::sum);
+            }
+            reservationCount += reservations.size();
+            membershipCount += memberships.size();
+            row.put("reservations", reservations.size());
+            row.put("memberships", states);
+            allocatorMatches.add(row);
+        }
+        List<Map<String, Object>> loadedManagedWorlds = new ArrayList<>();
+        for (World world : Bukkit.getWorlds()) {
+            if (world.getName().startsWith("mr_match_")) {
+                loadedManagedWorlds.add(Map.of("name", world.getName(), "players", world.getPlayers().size()));
+            }
+        }
+        Path pluginData = plugin.getDataFolder().toPath();
+        int ownerMarkers = countFiles(pluginData.resolve("network-backend/world-owners"), ".properties");
+        int snapshotRecords = countFiles(pluginData.resolve("matches"), ".snapshot")
+                + countFiles(pluginData.resolve("network-pending-player-snapshots"), ".snapshot");
+        int partialSnapshotFiles = countFiles(pluginData.resolve("matches"), ".tmp")
+                + countFiles(pluginData.resolve("network-pending-player-snapshots"), ".tmp");
+        List<String> managedWorldDirectories = new ArrayList<>();
+        Path worldContainer = Bukkit.getWorldContainer().toPath();
+        if (java.nio.file.Files.isDirectory(worldContainer)) {
+            try (var children = java.nio.file.Files.list(worldContainer)) {
+                children.filter(path -> path.getFileName().toString().startsWith("mr_match_"))
+                        .forEach(path -> managedWorldDirectories.add(path.getFileName().toString()));
+            }
+        }
         List<Map<String, Object>> matches = new ArrayList<>();
         for (int id : ids) {
             Object entry = entries.get(id);
@@ -527,9 +573,28 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
             row.put("weaponDelivered", weaponDelivered);
             matches.add(row);
         }
-        getLogger().info("MRTEST_REPORT correlation=" + args[1] + " data=" + json(Map.of(
-                "accepting", backend.getClass().getMethod("isAccepting").invoke(backend),
-                "activeMatches", ids.size(), "matches", matches)));
+        Map<String, Object> report = new LinkedHashMap<>();
+        report.put("accepting", backend.getClass().getMethod("isAccepting").invoke(backend));
+        report.put("activeMatches", ids.size());
+        report.put("matches", matches);
+        report.put("allocatorMatches", allocatorMatches);
+        report.put("allocatorReservations", reservationCount);
+        report.put("allocatorMemberships", membershipCount);
+        report.put("registryEntries", entries.size());
+        report.put("loadedManagedWorlds", loadedManagedWorlds);
+        report.put("managedWorldDirectories", managedWorldDirectories);
+        report.put("ownerMarkers", ownerMarkers);
+        report.put("snapshotRecords", snapshotRecords);
+        report.put("partialSnapshotFiles", partialSnapshotFiles);
+        getLogger().info("MRTEST_REPORT correlation=" + args[1] + " data=" + json(report));
+    }
+
+    private static int countFiles(Path root, String suffix) throws Exception {
+        if (!java.nio.file.Files.exists(root)) return 0;
+        try (var paths = java.nio.file.Files.walk(root)) {
+            return (int) paths.filter(java.nio.file.Files::isRegularFile)
+                    .filter(path -> path.getFileName().toString().endsWith(suffix)).count();
+        }
     }
 
     private void marker(String[] args) throws Exception {
@@ -560,11 +625,34 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         boolean separateWorlds = !worldA.getUID().equals(worldB.getUID());
         boolean markerPresent = worldA.getBlockAt(x, y, z).getType() == Material.GOLD_BLOCK;
         boolean isolatedBlock = worldB.getBlockAt(x, y, z).getType() == Material.AIR;
+        Object plugin = invoke(runtimeA, "plugin");
+        Object backend = plugin.getClass().getMethod("networkBackend").invoke(plugin);
+        @SuppressWarnings("unchecked") Map<Integer, Object> entries =
+                (Map<Integer, Object>) readField(backend, "entries");
+        Object entryA = entries.get(idA);
+        Object entryB = entries.get(idB);
+        boolean distinctTickTasks = field(entryA, "tickTask") != field(entryB, "tickTask");
+        String[] isolatedComponents = {"game", "ui", "clones", "arena", "lobby", "items", "maceManager",
+                "freeze", "swaps", "eliminations", "playerStates"};
+        boolean componentsDistinct = true;
+        for (String component : isolatedComponents) {
+            componentsDistinct &= invoke(runtimeA, component) != invoke(runtimeB, component);
+        }
+        @SuppressWarnings("unchecked") Map<UUID, Location> clonesA = (Map<UUID, Location>) invoke(invoke(runtimeA, "clones"), "cloneLocations");
+        @SuppressWarnings("unchecked") Map<UUID, Location> clonesB = (Map<UUID, Location>) invoke(invoke(runtimeB, "clones"), "cloneLocations");
+        Set<UUID> overlappingCloneOwners = new HashSet<>(clonesA.keySet());
+        overlappingCloneOwners.retainAll(clonesB.keySet());
+        boolean clonesDistinct = !clonesA.isEmpty() && !clonesB.isEmpty() && overlappingCloneOwners.isEmpty();
         getLogger().info("MRTEST_ISOLATION matchA=" + idA + " matchB=" + idB
                 + " worldA=" + worldA.getName() + " worldB=" + worldB.getName()
                 + " distinctWorlds=" + separateWorlds + " markerPresent=" + markerPresent
-                + " blockIsolated=" + isolatedBlock);
-        if (!separateWorlds || !markerPresent || !isolatedBlock) throw new AssertionError("managed world isolation failed");
+                + " blockIsolated=" + isolatedBlock + " distinctTickTasks=" + distinctTickTasks
+                + " componentsDistinct=" + componentsDistinct + " clonesDistinct=" + clonesDistinct
+                + " cloneCounts=" + clonesA.size() + "," + clonesB.size());
+        if (!separateWorlds || !markerPresent || !isolatedBlock || !distinctTickTasks
+                || !componentsDistinct || !clonesDistinct) {
+            throw new AssertionError("managed match runtime isolation failed");
+        }
     }
 
     private Object runtime(int id) throws Exception {

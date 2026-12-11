@@ -31,6 +31,19 @@ VELOCITY_API_LINE = "4.3.1"
 VELOCITY_BUILD = 45
 CITIZENS_BUILD = 3714
 MINEFLAYER_PIN = "4.39.0"
+ACCEPTANCE_ASSERTIONS = {
+    "real_citizens_interaction": "citizens_interaction_each_player",
+    "duplicate_click_deduplication_and_exactly_once_routing": "correlated_npc_to_admission",
+    "two_attack_matches_and_runtime_world_clone_isolation": "two_concurrent_matches_and_world_isolation",
+    "match_ui_audience_isolation": "match_ui_audience_isolation",
+    "fresh_player_can_enter_after_previous_matches_are_fully_cleaned": "fresh_player_entry_after_complete_cleanup",
+    "disconnect_elimination_and_match_completion": "both_match_lifecycles_completed_cleanup_and_returned",
+    "per_admission_state_restore_and_fresh_reentry": "both_match_lifecycles_completed_cleanup_and_returned",
+    "survivors_return_to_hub": "both_match_lifecycles_completed_cleanup_and_returned",
+    "ordered_evacuation_destruction_and_retirement": "both_match_lifecycles_completed_cleanup_and_returned",
+    "empty_allocator_reservation_membership_world_snapshot_state": "registry_reservation_membership_world_snapshot_state_empty",
+    "clean_disposable_server_shutdown": "clean_shutdown",
+}
 
 class AcceptanceError(RuntimeError):
     pass
@@ -41,6 +54,39 @@ def sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+def assertion_statuses(evidence: dict) -> dict[str, dict[str, str]]:
+    stages = evidence.get("stages", {})
+    return {name: {"status": "PASS" if stages.get(stage, {}).get("passed") is True else "NOT_REACHED",
+                   "evidence_stage": stage}
+            for name, stage in ACCEPTANCE_ASSERTIONS.items()}
+
+def request_stage_lines(request_id: str, player_id: str, hub_history: list[str],
+                        velocity_history: list[str], backend_history: list[str]) -> dict[str, list[str]]:
+    return {
+        "frontend_entry": [line for line in hub_history
+                           if f"request={request_id} stage=NPC_ENTRY player={player_id} " in line],
+        "proxy_reserve": [line for line in velocity_history
+                          if f"request={request_id} stage=BACKEND_RESERVE player={player_id} " in line],
+        "proxy_reservation_result": [line for line in velocity_history
+                                      if f"request={request_id} stage=BACKEND_RESERVATION player={player_id} " in line],
+        "backend_reserve_received": [line for line in backend_history
+                                     if f"request={request_id} stage=CONTROL_RECEIVED type=RESERVE_REQUEST player={player_id} " in line],
+        "backend_reserve_result": [line for line in backend_history
+                                   if f"request={request_id} type=RESERVE_REQUEST player={player_id} peer=velocity-main " in line],
+        "proxy_connect": [line for line in velocity_history
+                          if f"request={request_id} stage=CONNECTION_RESULT player={player_id} " in line],
+        "proxy_arrival": [line for line in velocity_history
+                          if f"request={request_id} stage=BACKEND_ARRIVAL player={player_id} " in line],
+        "backend_arrival_received": [line for line in backend_history
+                                     if f"request={request_id} stage=CONTROL_RECEIVED type=ARRIVAL_REQUEST player={player_id} " in line],
+        "backend_arrival_result": [line for line in backend_history
+                                   if f"request={request_id} type=ARRIVAL_REQUEST player={player_id} peer=velocity-main " in line],
+        "backend_membership_commit": [line for line in backend_history
+                                       if f"request={request_id} stage=BACKEND_MATCH_MEMBERSHIP_CONFIRMED player={player_id} " in line],
+        "proxy_admission_result": [line for line in velocity_history
+                                    if f"request={request_id} stage=BACKEND_ADMISSION player={player_id} " in line],
+    }
 
 def free_port() -> int:
     with socket.socket() as sock:
@@ -337,7 +383,11 @@ def main() -> int:
     args.frontend_plugin = getattr(args, "frontend_plugin")
     args.backend_plugin = getattr(args, "backend_plugin")
     args.velocity_plugin = getattr(args, "velocity_plugin")
+    source_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    workflow_commit = os.environ.get("GITHUB_SHA")
     try:
+        if workflow_commit and workflow_commit != source_commit:
+            raise AcceptanceError(f"workflow source SHA {workflow_commit} differs from checkout HEAD {source_commit}")
         external, plugins, versions, java21, java25 = load_artifacts(args)
         # Verify the runtime binaries before creating any process or network listener.
         for executable, major in ((java21, 21), (java25, 25)):
@@ -352,8 +402,9 @@ def main() -> int:
             cleanup = True
         else:
             cleanup = False
-        evidence = {"schema": 1, "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                    "verdict": "C", "versions": versions,
+        evidence = {"schema": 1, "source_commit": source_commit,
+                    "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "verdict": "RUNNING", "versions": versions,
                     "plugin_artifacts": {name: {"file": path.name, "sha256": sha256(path)}
                                          for name, path in plugins.items()},
                     "stages": {}, "limitations": []}
@@ -648,6 +699,12 @@ def main() -> int:
                            or match.get("assassin") not in match.get("members", []) for match in matches)):
                 raise AcceptanceError(f"expected two active matches in ATTACK with delivered weapons and 4+8 real players; got {matches}")
             ids = sorted(match["id"] for match in matches)
+            all_members = [player_uuid for match in matches for player_uuid in match.get("members", [])]
+            expected_member_uuids = set(bot_uuids.values())
+            if (len(all_members) != len(set(all_members)) or set(all_members) != expected_member_uuids
+                    or len(expected_member_uuids) != 12):
+                raise AcceptanceError(f"concurrent match membership leaked, duplicated, or omitted clients: "
+                                      f"matchMembers={all_members}, expected={expected_member_uuids}")
             username_by_uuid = {player_uuid: username for username, player_uuid in bot_uuids.items()}
             survivors_by_match = {}
             for match in matches:
@@ -660,8 +717,10 @@ def main() -> int:
                     "username": survivor, "uuid": bot_uuids[survivor],
                     "generation": match["generation"], "members": sorted(roster)}
             backend_server.send(f"mrtest isolation {ids[0]} {ids[1]}")
-            isolation_line = backend_server.wait_for(r"MRTEST_ISOLATION .*distinctWorlds=true markerPresent=true blockIsolated=true", 30,
-                                              "same-process match world isolation")
+            isolation_line = backend_server.wait_for(
+                r"MRTEST_ISOLATION .*distinctWorlds=true markerPresent=true blockIsolated=true "
+                r"distinctTickTasks=true componentsDistinct=true clonesDistinct=true cloneCounts=[1-9]\d*,[1-9]\d*",
+                30, "same-process world, lifecycle task, runtime collaborator, and clone isolation")
             evidence["stages"]["two_concurrent_matches_and_world_isolation"] = {
                 "passed": True, "match_ids": ids, "member_counts": counts, "worlds": worlds,
                 "runtime_active": [match.get("runtimeActive") for match in matches],
@@ -669,6 +728,40 @@ def main() -> int:
                 "assassins": [match.get("assassin") for match in matches],
                 "weapon_delivery_verified": [match.get("weaponDelivered") for match in matches],
                 "backend_process": "single process", "isolation_log": isolation_line}
+            audience_tags = {match["id"]: f"MRTEST_MATCH_AUDIENCE_{match['id']}" for match in matches}
+            expected_audience = {}
+            for match in matches:
+                tag = audience_tags[match["id"]]
+                backend_server.send(f"mrtest mark {match['id']} {tag}")
+                backend_server.wait_for(
+                    rf"MRTEST_MARKER_SENT match={match['id']} marker={tag}", 15,
+                    f"send test audience marker from match {match['id']}")
+                for player_uuid in match["members"]:
+                    username = username_by_uuid.get(player_uuid)
+                    if not username:
+                        raise AcceptanceError(f"unknown UUID in match {match['id']} audience: {player_uuid}")
+                    trace_path = client_trace_dir / f"{username}.jsonl"
+                    wait_file_pattern(trace_path,
+                        rf'"event":"CHAT_MESSAGE".*"message":"{re.escape(tag)}"', 20,
+                        f"observe isolated UI audience marker for {username}")
+                    expected_audience[player_uuid] = tag
+            time.sleep(0.5)
+            audience_delivery = {}
+            for player_uuid, expected_tag in expected_audience.items():
+                username = username_by_uuid[player_uuid]
+                trace_path = client_trace_dir / f"{username}.jsonl"
+                events = [json.loads(line) for line in trace_path.read_text(
+                    encoding="utf-8", errors="replace").splitlines() if line]
+                observed_tags = [event.get("message") for event in events
+                                 if event.get("event") == "CHAT_MESSAGE"
+                                 and str(event.get("message", "")).startswith("MRTEST_MATCH_AUDIENCE_")]
+                if observed_tags != [expected_tag]:
+                    raise AcceptanceError(f"UI audience crossed matches or duplicated output for {username}: "
+                                          f"expected={[expected_tag]}, observed={observed_tags}")
+                audience_delivery[username] = observed_tags
+            evidence["stages"]["match_ui_audience_isolation"] = {
+                "passed": True, "deliveries": audience_delivery,
+                "expected_match_tags": audience_tags}
 
             frontend_entries = re.findall(
                 r"\[network-op\] request=([0-9a-f-]{36}) stage=NPC_ENTRY player=([0-9a-f-]{36})",
@@ -676,20 +769,35 @@ def main() -> int:
             velocity_text = "\n".join(servers[2].history)
             backend_text_log = "\n".join(servers[1].history)
             completed = []
+            request_ids = [request_id for request_id, _ in frontend_entries]
+            if len(request_ids) != len(set(request_ids)):
+                raise AcceptanceError(f"frontend emitted duplicate admission request IDs: {request_ids}")
             for request_id, player_id in frontend_entries:
-                proxy_reservation = re.search(
-                    rf"request={request_id} stage=BACKEND_RESERVATION player={player_id} result=(?:RESERVED_NEW|RESERVED_EXISTING|PLAYER_ALREADY_RESERVED)",
-                    velocity_text)
-                backend_reservation = re.search(
-                    rf"request={request_id} type=RESERVE_REQUEST player={player_id} peer=velocity-main result=(?:RESERVED_NEW|RESERVED_EXISTING|PLAYER_ALREADY_RESERVED)",
-                    backend_text_log)
-                if (f"request={request_id} stage=BACKEND_RESERVE player={player_id}" in velocity_text
-                        and proxy_reservation and backend_reservation
-                        and f"request={request_id} stage=CONNECTION_RESULT player={player_id} result=CONNECTED" in velocity_text
-                        and f"request={request_id} stage=BACKEND_ADMISSION player={player_id} result=ADMITTED" in velocity_text
-                        and f"request={request_id} type=ARRIVAL_REQUEST player={player_id} peer=velocity-main result=ADMITTED" in backend_text_log
-                        and f"MRTEST_PLAYER_JOIN role=backend uuid={player_id}" in backend_text_log):
-                    completed.append({"request_id": request_id, "player_id": player_id})
+                request_lines = request_stage_lines(request_id, player_id, hub_server.history,
+                                                    servers[2].history, servers[1].history)
+                non_single = {stage: len(lines) for stage, lines in request_lines.items() if len(lines) != 1}
+                if non_single:
+                    raise AcceptanceError(f"request {request_id} did not traverse every admission stage exactly once: "
+                                          f"counts={non_single}; lines={request_lines}")
+                proxy_reservation = request_lines["proxy_reservation_result"][0]
+                backend_reservation = request_lines["backend_reserve_result"][0]
+                expected_result = r"result=(?:RESERVED_NEW|RESERVED_EXISTING)\b"
+                if (not re.search(expected_result, proxy_reservation)
+                        or not re.search(expected_result, backend_reservation)
+                        or "result=CONNECTED" not in request_lines["proxy_connect"][0]
+                        or "result=ADMITTED" not in request_lines["backend_arrival_result"][0]
+                        or "result=ADMITTED" not in request_lines["proxy_admission_result"][0]
+                        or f"MRTEST_PLAYER_JOIN role=backend uuid={player_id}" not in backend_text_log):
+                    raise AcceptanceError(f"request {request_id} has a non-successful or uncorrelated admission trace: "
+                                          f"{request_lines}")
+                reservation_identity = re.search(r"\bmatch=(\d+) generation=(\d+)\b", proxy_reservation)
+                if not reservation_identity:
+                    raise AcceptanceError(f"request {request_id} reservation lacks match/generation identity: {proxy_reservation}")
+                completed.append({"request_id": request_id, "player_id": player_id,
+                                  "match_id": int(reservation_identity.group(1)),
+                                  "generation": int(reservation_identity.group(2)),
+                                  "exactly_once_stage_counts": {stage: len(lines)
+                                                                for stage, lines in request_lines.items()}})
             if len(completed) != 13:
                 raise AcceptanceError(f"expected all 13 correlated frontend→proxy→backend admissions, got {len(completed)}")
             client_events = []
@@ -779,23 +887,44 @@ def main() -> int:
                     raise AcceptanceError(f"Mineflayer input closed before lifecycle quit for {username}")
                 process.stdin.write(f"QUIT {username}\n")
                 process.stdin.flush()
+            disconnect_eliminations = {}
             for username in leaving_players:
                 log_path = client_one_log if username == "MRTest01" else client_rest_log
                 wait_file_pattern(log_path,
                     rf'"event":"BOT_QUIT_REQUESTED_FOR_MATCH_COMPLETION","username":"{username}"',
                     20, f"request real client disconnect for {username}")
+                player_uuid = bot_uuids[username]
                 backend_server.wait_for(
-                    rf"MRTEST_PLAYER_QUIT role=backend uuid={re.escape(bot_uuids[username])}",
-                    30, f"observe server-side disconnect elimination for {username}")
+                    rf"MRTEST_PLAYER_QUIT role=backend uuid={re.escape(player_uuid)}",
+                    30, f"observe server-side disconnect for {username}")
+                disconnect_eliminations[username] = backend_server.wait_for(
+                    rf"stage=PLAYER_QUIT_HANDLED player={re.escape(player_uuid)} result=ELIMINATED ",
+                    30, f"verify real PlayerQuitEvent eliminated living match participant {username}")
             cleanup_lines = {}
             for match in matches:
                 match_id = int(match["id"])
                 generation = int(match["generation"])
                 try:
-                    cleanup_lines[match_id] = backend_server.wait_for(
+                    retired_line = backend_server.wait_for(
                         rf"match-retire id={match_id} generation={generation} "
                         r"stage=RETIRED cleanup=COMPLETE",
                         90, f"complete runtime and world cleanup for match {match_id}")
+                    lifecycle_stages = {
+                        "runtime_shutdown": rf"match-retire id={match_id} generation={generation} stage=RUNTIME_SHUTDOWN result=COMPLETE",
+                        "world_evacuation": rf"match-retire id={match_id} generation={generation} stage=WORLD_EVACUATION result=COMPLETE remainingPlayers=0",
+                        "world_destroy": rf"match-retire id={match_id} generation={generation} stage=WORLD_DESTROY cleanup=COMPLETE",
+                        "retired": rf"match-retire id={match_id} generation={generation} stage=RETIRED cleanup=COMPLETE",
+                    }
+                    observed = {}
+                    for stage, pattern in lifecycle_stages.items():
+                        observed[stage] = [line for line in backend_server.history if re.search(pattern, line)]
+                    multiplicity = {stage: len(lines) for stage, lines in observed.items() if len(lines) != 1}
+                    if multiplicity:
+                        raise AcceptanceError(f"match {match_id} cleanup stages were missing or repeated: {multiplicity}")
+                    order = [backend_server.history.index(observed[stage][0]) for stage in lifecycle_stages]
+                    if order != sorted(order):
+                        raise AcceptanceError(f"match {match_id} cleanup did not order shutdown → evacuation → destroy → retire: {observed}")
+                    cleanup_lines[match_id] = {stage: lines[0] for stage, lines in observed.items()}
                 except AcceptanceError as failure:
                     correlation = str(uuid.uuid4())
                     backend_server.send(f"mrtest report {correlation}")
@@ -803,6 +932,48 @@ def main() -> int:
                         rf"MRTEST_REPORT correlation={correlation} data=", 15,
                         f"capture backend state after match {match_id} cleanup timeout")
                     raise AcceptanceError(f"{failure}; backendState={state_line}") from failure
+            expected_restores = Counter((entry["player_id"], entry["match_id"], entry["generation"])
+                                        for entry in completed)
+            actual_restores = Counter()
+            restore_events = {}
+            for line in backend_server.history:
+                restore = re.search(r"player-state-restore player=([0-9a-f-]{36}) match=match-(\d+) "
+                                    r"generation=(\d+) result=VERIFIED", line)
+                if restore:
+                    key = (restore.group(1), int(restore.group(2)), int(restore.group(3)))
+                    actual_restores[key] += 1
+                    restore_events.setdefault(key, []).append(line)
+            if actual_restores != expected_restores:
+                raise AcceptanceError(f"verified state restores did not exactly match all correlated admissions: "
+                                      f"expected={expected_restores}, observed={actual_restores}")
+            restore_for_request = {}
+            for entry in completed:
+                key = (entry["player_id"], entry["match_id"], entry["generation"])
+                commit_line = next(line for line in backend_server.history
+                                   if f"request={entry['request_id']} stage=BACKEND_MATCH_MEMBERSHIP_CONFIRMED "
+                                   f"player={entry['player_id']} " in line)
+                pending_restore_lines = restore_events[key]
+                commit_index = backend_server.history.index(commit_line)
+                restore_line = next((line for line in pending_restore_lines
+                                     if backend_server.history.index(line) > commit_index), None)
+                if restore_line is None:
+                    raise AcceptanceError(f"admission {entry['request_id']} has no subsequent verified state restore")
+                pending_restore_lines.remove(restore_line)
+                restore_for_request[entry["request_id"]] = restore_line
+                retired = cleanup_lines.get(entry["match_id"], {}).get("retired")
+                if retired and backend_server.history.index(restore_line) > backend_server.history.index(retired):
+                    raise AcceptanceError(f"player state for request {entry['request_id']} restored after match retirement")
+            first_player_entries = [entry for entry in completed if entry["player_id"] == bot_uuids.get("MRTest01")]
+            if len(first_player_entries) != 2:
+                raise AcceptanceError(f"expected two distinct correlated admissions for MRTest01's fresh re-entry, got {first_player_entries}")
+            reentry_reservation = next(line for line in backend_server.history
+                                       if f"request={first_player_entries[1]['request_id']} "
+                                       "stage=CONTROL_RECEIVED type=RESERVE_REQUEST " in line)
+            if backend_server.history.index(restore_for_request[first_player_entries[0]["request_id"]]) \
+                    >= backend_server.history.index(reentry_reservation):
+                raise AcceptanceError("MRTest01 re-entered before its first admission's player-state snapshot was verified restored")
+            restored_states = {f"{player}:{match_id}:{generation}": count
+                               for (player, match_id, generation), count in sorted(expected_restores.items())}
             survivors_returned = {}
             for match_id, survivor in sorted(survivors_by_match.items()):
                 player_uuid = survivor["uuid"]
@@ -827,8 +998,205 @@ def main() -> int:
                 rf"MRTEST_REPORT correlation={correlation} data=", 30,
                 "verify backend registry has no active match entries after cleanup")
             final_report = json.loads(final_report_line.split(" data=", 1)[1])
-            if final_report.get("activeMatches") != 0 or final_report.get("matches") != []:
-                raise AcceptanceError(f"backend retained active match resources after cleanup: {final_report}")
+            required_empty_state = {
+                "activeMatches": 0,
+                "matches": [],
+                "allocatorMatches": [],
+                "allocatorReservations": 0,
+                "allocatorMemberships": 0,
+                "registryEntries": 0,
+                "loadedManagedWorlds": [],
+                "managedWorldDirectories": [],
+                "ownerMarkers": 0,
+                "snapshotRecords": 0,
+                "partialSnapshotFiles": 0,
+            }
+            leaked_state = {key: final_report.get(key) for key, expected in required_empty_state.items()
+                            if final_report.get(key) != expected}
+            if leaked_state:
+                raise AcceptanceError(f"backend retained registry, membership, reservation, world, marker, or snapshot state: "
+                                      f"unexpected={leaked_state}; report={final_report}")
+            empty_after_initial_matches = final_report
+            fresh_started = len(hub_server.history)
+            fresh_clients, fresh_clients_log = start_clients(13, 4, False)
+            fresh_usernames = ("MRTest13", "MRTest14", "MRTest15", "MRTest16")
+            fresh_uuids = {}
+            for username in fresh_usernames:
+                wait_file_pattern(fresh_clients_log,
+                    rf'"event":"BOT_SPAWNED","username":"{username}"', 30,
+                    f"spawn fresh post-cleanup client {username}")
+                trace_path = client_trace_dir / f"{username}.jsonl"
+                trace_events = [json.loads(line) for line in trace_path.read_text(
+                    encoding="utf-8", errors="replace").splitlines() if line]
+                player_uuid = next((event.get("uuid") for event in trace_events
+                                    if event.get("event") == "BOT_SPAWNED" and event.get("uuid")), None)
+                if not player_uuid:
+                    raise AcceptanceError(f"fresh post-cleanup client {username} has no authenticated UUID")
+                fresh_uuids[username] = player_uuid
+                wait_file_pattern(fresh_clients_log,
+                    rf'"event":"BOT_POSITIONED_FOR_NPC_CLICK","username":"{username}"', 90,
+                    f"walk fresh client {username} into actual NPC range")
+                probe_cursor = len(hub_server.history)
+                hub_server.send(f"mrtest verify-position {npc_id} {username}")
+                verified_position = wait_server_history_after(
+                    hub_server, probe_cursor,
+                    rf"MRTEST_PLAYER_POSITION_VERIFIED player={re.escape(player_uuid)} username={username} "
+                    rf"npcId={npc_id} .*inRange=true onGround=true collisionBelow=true",
+                    20, f"verify fresh client {username} position on the server")
+                verified_distance = float(re.search(r"distanceSquared=([0-9.]+)", verified_position).group(1))
+                if verified_distance > 6.25:
+                    raise AcceptanceError(f"fresh client {username} is outside genuine NPC click range: {verified_position}")
+                if not fresh_clients.stdin:
+                    raise AcceptanceError("fresh Mineflayer client command stream closed before arm")
+                fresh_clients.stdin.write(f"ARM {username}\n")
+                fresh_clients.stdin.flush()
+                wait_file_pattern(fresh_clients_log,
+                    rf'"event":"BOT_ARMED_FOR_NPC_CLICK","username":"{username}"', 15,
+                    f"arm fresh real NPC interaction for {username}")
+                wait_file_pattern(fresh_clients_log,
+                    rf'"event":"BOT_ACCEPTED","username":"{username}"', 180,
+                    f"admit fresh post-cleanup player {username} through the Citizens NPC")
+            fresh_frontend_entries = re.findall(
+                r"\[network-op\] request=([0-9a-f-]{36}) stage=NPC_ENTRY player=([0-9a-f-]{36})",
+                "\n".join(hub_server.history[fresh_started:]))
+            if (len(fresh_frontend_entries) != 4
+                    or len({request_id for request_id, _ in fresh_frontend_entries}) != 4
+                    or {player for _, player in fresh_frontend_entries} != set(fresh_uuids.values())):
+                raise AcceptanceError(f"fresh clients did not produce four real post-cleanup NPC entries: {fresh_frontend_entries}")
+            fresh_hub_log = "\n".join(hub_server.history)
+            fresh_packet_players = set(re.findall(
+                rf"MRTEST_USE_ENTITY_RECEIVED player=([0-9a-f-]{{36}}) entityId={entity_id} attack=false",
+                fresh_hub_log))
+            fresh_dispatch_players = set(re.findall(
+                rf"MRTEST_PLAYER_INTERACT_ENTITY player=([0-9a-f-]{{36}}) entityId={entity_id}",
+                fresh_hub_log))
+            fresh_citizens_players = {clicker for clicked_id, clicked_uuid, clicker in re.findall(
+                r"MRTEST_CITIZENS_RIGHT_CLICK npcId=(\d+) npcUuid=([0-9a-f-]{36}) clicker=([0-9a-f-]{36})",
+                fresh_hub_log) if int(clicked_id) == int(npc_id) and clicked_uuid == npc_uuid}
+            if (fresh_packet_players != set(fresh_uuids.values())
+                    or fresh_dispatch_players != set(fresh_uuids.values())
+                    or fresh_citizens_players != set(fresh_uuids.values())):
+                raise AcceptanceError("fresh re-entry clients did not traverse actual use-entity, Paper, and Citizens events: "
+                                      f"packet={fresh_packet_players} paper={fresh_dispatch_players} "
+                                      f"citizens={fresh_citizens_players} expected={set(fresh_uuids.values())}")
+            fresh_completed = []
+            for request_id, player_id in fresh_frontend_entries:
+                lines = request_stage_lines(request_id, player_id, hub_server.history,
+                                            servers[2].history, servers[1].history)
+                multiplicity = {stage: len(observed) for stage, observed in lines.items() if len(observed) != 1}
+                if multiplicity:
+                    raise AcceptanceError(f"fresh admission {request_id} did not execute exactly once at every stage: {multiplicity}")
+                reservation = lines["proxy_reservation_result"][0]
+                if (not re.search(r"result=(?:RESERVED_NEW|RESERVED_EXISTING)\b", reservation)
+                        or "result=CONNECTED" not in lines["proxy_connect"][0]
+                        or "result=ADMITTED" not in lines["backend_arrival_result"][0]
+                        or "result=ADMITTED" not in lines["proxy_admission_result"][0]):
+                    raise AcceptanceError(f"fresh admission {request_id} had an unsuccessful correlated route: {lines}")
+                identity = re.search(r"\bmatch=(\d+) generation=(\d+)\b", reservation)
+                if not identity:
+                    raise AcceptanceError(f"fresh admission {request_id} lacked reservation identity: {reservation}")
+                fresh_completed.append({"request_id": request_id, "player_id": player_id,
+                                        "match_id": int(identity.group(1)),
+                                        "generation": int(identity.group(2)), "lines": lines})
+            fresh_duplicate_events = [json.loads(line) for line in fresh_clients_log.read_text(
+                encoding="utf-8", errors="replace").splitlines() if line]
+            if (sum(event.get("event") == "NPC_CLICKED" for event in fresh_duplicate_events) != 4
+                    or sum(event.get("event") == "NPC_DUPLICATE_CLICK_SENT" for event in fresh_duplicate_events) != 1):
+                raise AcceptanceError("fresh re-entry duplicate-click test did not observe two clicks and one deliberate duplicate packet")
+            fresh_report_id = str(uuid.uuid4())
+            backend_server.send(f"mrtest report {fresh_report_id}")
+            fresh_report_line = backend_server.wait_for(
+                rf"MRTEST_REPORT correlation={fresh_report_id} data=", 30,
+                "query allocator state after fresh post-cleanup admissions")
+            fresh_report = json.loads(fresh_report_line.split(" data=", 1)[1])
+            fresh_matches = fresh_report.get("matches", [])
+            if (fresh_report.get("activeMatches") != 1 or len(fresh_matches) != 1
+                    or sorted(len(match.get("members", [])) for match in fresh_matches) != [4]
+                    or set(fresh_matches[0].get("members", [])) != set(fresh_uuids.values())
+                    or fresh_matches[0].get("gameState") not in {"WAITING", "COUNTDOWN"}):
+                raise AcceptanceError(f"fresh post-cleanup players did not create one new isolated WAITING match: {fresh_report}")
+            fresh_match = fresh_matches[0]
+            backend_server.send(f"mrtest force-start {fresh_match['id']}")
+            backend_server.wait_for(
+                rf"MRTEST_MATCH_FORCE_START match={fresh_match['id']} result=true state=", 15,
+                "start the fresh post-cleanup match through its real game lifecycle")
+            fresh_attack = None
+            fresh_deadline = time.monotonic() + 120
+            while time.monotonic() < fresh_deadline:
+                correlation = str(uuid.uuid4())
+                backend_server.send(f"mrtest report {correlation}")
+                candidate = backend_server.wait_for(rf"MRTEST_REPORT correlation={correlation} data=", 20,
+                                                    "query fresh post-cleanup match lifecycle")
+                candidate_data = json.loads(candidate.split(" data=", 1)[1])
+                rows = candidate_data.get("matches", [])
+                if (len(rows) == 1 and rows[0].get("gameState") == "ATTACK"
+                        and rows[0].get("weaponDelivered") is True
+                        and set(rows[0].get("members", [])) == set(fresh_uuids.values())):
+                    fresh_attack = rows[0]
+                    break
+                time.sleep(0.5)
+            if not fresh_attack:
+                raise AcceptanceError(f"fresh post-cleanup match failed to reach ATTACK with both clients: {candidate_data}")
+            for username in fresh_usernames:
+                if not fresh_clients.stdin:
+                    raise AcceptanceError("fresh Mineflayer command stream closed before lifecycle completion")
+                fresh_clients.stdin.write(f"QUIT {username}\n")
+                fresh_clients.stdin.flush()
+            fresh_eliminations = {}
+            for username, player_id in fresh_uuids.items():
+                wait_file_pattern(fresh_clients_log,
+                    rf'"event":"BOT_QUIT_REQUESTED_FOR_MATCH_COMPLETION","username":"{username}"', 20,
+                    f"disconnect fresh player {username} to finish the new match")
+                fresh_eliminations[username] = backend_server.wait_for(
+                    rf"stage=PLAYER_QUIT_HANDLED player={re.escape(player_id)} result=ELIMINATED ", 30,
+                    f"verify fresh client's real disconnect elimination for {username}")
+            fresh_match_id = int(fresh_attack["id"])
+            fresh_generation = int(fresh_attack["generation"])
+            fresh_retired = backend_server.wait_for(
+                rf"match-retire id={fresh_match_id} generation={fresh_generation} stage=RETIRED cleanup=COMPLETE",
+                90, "complete fresh post-cleanup match runtime and world cleanup")
+            fresh_cleanup_patterns = (
+                rf"match-retire id={fresh_match_id} generation={fresh_generation} stage=RUNTIME_SHUTDOWN result=COMPLETE",
+                rf"match-retire id={fresh_match_id} generation={fresh_generation} stage=WORLD_EVACUATION result=COMPLETE remainingPlayers=0",
+                rf"match-retire id={fresh_match_id} generation={fresh_generation} stage=WORLD_DESTROY cleanup=COMPLETE",
+                rf"match-retire id={fresh_match_id} generation={fresh_generation} stage=RETIRED cleanup=COMPLETE")
+            fresh_cleanup_lines = [[line for line in backend_server.history if re.search(pattern, line)]
+                                   for pattern in fresh_cleanup_patterns]
+            cleanup_indexes = [backend_server.history.index(lines[0]) for lines in fresh_cleanup_lines if lines]
+            if any(len(lines) != 1 for lines in fresh_cleanup_lines) or cleanup_indexes != sorted(cleanup_indexes):
+                raise AcceptanceError(f"fresh match cleanup did not prove shutdown, evacuation, destruction, retirement: "
+                                      f"{fresh_cleanup_lines}")
+            fresh_restores = {}
+            for entry in fresh_completed:
+                restore_pattern = (rf"player-state-restore player={re.escape(entry['player_id'])} "
+                                   rf"match=match-{entry['match_id']} generation={entry['generation']} result=VERIFIED")
+                restore_lines = [line for line in backend_server.history if re.search(restore_pattern, line)]
+                if len(restore_lines) != 1:
+                    raise AcceptanceError(f"fresh admission {entry['request_id']} did not get exactly one verified state restore: {restore_lines}")
+                commit = entry["lines"]["backend_membership_commit"][0]
+                if backend_server.history.index(restore_lines[0]) <= backend_server.history.index(commit):
+                    raise AcceptanceError(f"fresh player state was restored before admission commit: {entry['request_id']}")
+                fresh_restores[entry["player_id"]] = restore_lines[0]
+            correlation = str(uuid.uuid4())
+            backend_server.send(f"mrtest report {correlation}")
+            final_report_line = backend_server.wait_for(
+                rf"MRTEST_REPORT correlation={correlation} data=", 30,
+                "directly query all registry, reservation, membership, world, marker, and snapshot state after fresh re-entry cleanup")
+            final_report = json.loads(final_report_line.split(" data=", 1)[1])
+            leaked_state = {key: final_report.get(key) for key, expected in required_empty_state.items()
+                            if final_report.get(key) != expected}
+            if leaked_state:
+                raise AcceptanceError(f"fresh post-cleanup lifecycle leaked registry or world state: "
+                                      f"unexpected={leaked_state}; report={final_report}")
+            evidence["stages"]["fresh_player_entry_after_complete_cleanup"] = {
+                "passed": True, "prior_empty_state": empty_after_two,
+                "new_players": fresh_uuids, "correlated_admissions": fresh_completed,
+                "new_match_attack": fresh_attack, "disconnect_eliminations": fresh_eliminations,
+                "verified_state_restores": fresh_restores,
+                "cleanup_order": [lines[0] for lines in fresh_cleanup_lines],
+                "final_empty_state": final_report}
+            evidence["stages"]["registry_reservation_membership_world_snapshot_state_empty"] = {
+                "passed": True, "backend_state_query": final_report}
             evidence["stages"]["both_match_lifecycles_completed_cleanup_and_returned"] = {
                 "passed": True, "matches": [
                     {"id": int(match["id"]), "generation": int(match["generation"]),
@@ -837,7 +1205,10 @@ def main() -> int:
                      "cleanup": cleanup_lines[int(match["id"])]}
                     for match in matches],
                 "survivors_returned_to_hub": survivors_returned,
-                "final_backend_report": final_report_line}
+                "disconnect_eliminations": disconnect_eliminations,
+                "verified_player_state_restores": restored_states,
+                "final_backend_report": final_report_line,
+                "empty_registry_invariant": "MatchAllocator.retireClosed removes a match only after cleanup COMPLETE, zero reservations, and every membership is DEPARTED."}
             evidence["limitations"].extend([
                 "This harness does not yet exercise spectator Play Again, process restart recovery, stale-ticket fault injection, or crash-time world/player-state reconciliation.",
                 "The runtime lock must be built from the exact staging jars and checked-in deployment stack; a successful smoke run is not a release or production deployment."])
@@ -869,6 +1240,13 @@ def main() -> int:
             evidence["stages"]["clean_shutdown"] = {"passed": clean_shutdown,
                 "process_returncodes": {server.name: server.process.returncode if server.process else None
                                          for server in servers}}
+            evidence["assertions"] = assertion_statuses(evidence)
+            not_passed = {name: result for name, result in evidence["assertions"].items()
+                          if result["status"] != "PASS"}
+            exception_active = sys.exc_info()[0] is not None
+            evidence["verdict"] = "PASS" if clean_shutdown and not not_passed and not exception_active else "FAIL"
+            if not_passed and clean_shutdown and not exception_active:
+                raise AcceptanceError(f"acceptance evidence has assertions not marked PASS: {not_passed}")
             if not clean_shutdown:
                 evidence["limitations"].append("At least one server process did not exit cleanly after the isolated test.")
             evidence_path = temp / "evidence.json"
@@ -897,7 +1275,11 @@ def main() -> int:
         print("PASS: observed real Citizens NPC → Velocity → backend admission, Lobby return, and 4+8 concurrent isolated matches.")
         return 0
     except Exception as failure:
-        diagnostic = {"passed": False, "error_type": failure.__class__.__name__, "error": str(failure)}
+        current_evidence = locals().get("evidence", {})
+        diagnostic = {"passed": False, "verdict": "FAIL", "source_commit": source_commit,
+                      "failed_check": {"status": "FAIL", "reason": str(failure)},
+                      "assertions": assertion_statuses(current_evidence),
+                      "error_type": failure.__class__.__name__, "error": str(failure)}
         client_diagnostics = locals().get("client_diagnostic_snapshots", {})
         if client_diagnostics:
             diagnostic["client_diagnostics"] = client_diagnostics

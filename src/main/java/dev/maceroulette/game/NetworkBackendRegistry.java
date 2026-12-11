@@ -418,6 +418,9 @@ public final class NetworkBackendRegistry implements AutoCloseable {
                     + entry.world.generation() + " stage=WORLD_EVACUATION result=FAILED");
             return;
         }
+        plugin.getLogger().info("[network-op] match-retire id=" + id + " generation="
+                + entry.world.generation() + " stage=WORLD_EVACUATION result=COMPLETE remainingPlayers="
+                + entry.world.world().getPlayers().size());
         CleanupResult worldResult = worlds.destroy(entry.world);
         aggregate.recordCleanupResult(worldResult);
         plugin.getLogger().info("[network-op] match-retire id=" + id + " generation="
