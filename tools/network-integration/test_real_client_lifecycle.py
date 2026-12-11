@@ -13,8 +13,8 @@ class RealClientLifecycleTests(unittest.TestCase):
     def test_clients_walk_toward_the_npc_without_teleports_or_extra_plugins(self):
         package = json.loads((INTEGRATION / "package.json").read_text(encoding="utf-8"))
         lock = json.loads((INTEGRATION / "package-lock.json").read_text(encoding="utf-8"))
-        self.assertEqual(package["dependencies"]["mineflayer"], "4.31.0")
-        self.assertEqual(lock["packages"][""]["dependencies"]["mineflayer"], "4.31.0")
+        self.assertEqual(package["dependencies"]["mineflayer"], "4.34.0")
+        self.assertEqual(lock["packages"][""]["dependencies"]["mineflayer"], "4.34.0")
         self.assertNotIn("mineflayer-pathfinder", package["dependencies"])
 
         client = (INTEGRATION / "click_npc.js").read_text(encoding="utf-8")

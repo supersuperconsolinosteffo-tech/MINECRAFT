@@ -29,6 +29,11 @@ jobs:
           cache: maven
           cache-dependency-path: velocity-plugin/pom.xml
 
+      - name: Set up Node.js 22 for pinned Mineflayer runtime
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
       - name: Verify toolchain
         run: |
           java -version
@@ -178,7 +183,8 @@ jobs:
             "$RUNNER_TEMP/mr-network-client/"
           npm ci --prefix "$RUNNER_TEMP/mr-network-client" --ignore-scripts --no-audit --no-fund
           NODE_PATH="$RUNNER_TEMP/mr-network-client/node_modules" node -e \
-            'if (require("mineflayer/package.json").version !== "4.31.0") process.exit(1)'
+            'if (require("mineflayer/package.json").version !== "4.34.0") process.exit(1)'
+          NODE_PATH="$RUNNER_TEMP/mr-network-client/node_modules" node tools/network-integration/test_mineflayer_velocity.js
 
       - name: Test offline install, upgrade, checksum rejection, and rollback
         run: python3 tools/test_install_network_bundle.py

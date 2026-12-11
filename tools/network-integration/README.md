@@ -10,7 +10,7 @@ The test-only `TestProbePlugin` runs only in the disposable servers and queries 
 - Velocity server jar from the exact reviewed 4.3.1 build.
 - Citizens jar from the reviewed 2.0.37 release/source build compatible with Paper 1.21.4.
 - Locally built `MaceRoulette-Frontend-1.2.5.jar`, `MaceRoulette-Backend-1.2.5.jar`, and `MaceRoulette-Velocity-1.3.0.jar`.
-- JDK 21 (`java` and sibling `javac`), JDK 25, Node.js 20–26, npm, and the repository's bundled Paper API libraries.
+- JDK 21 (`java` and sibling `javac`), JDK 25, Node.js 22–26, npm, and the repository's bundled Paper API libraries. The acceptance client pins Mineflayer 4.34.0: 1.21.4's `entity_velocity` packet uses a nested velocity vector, which older 4.31.0 interpreted as three missing legacy fields and turned into non-finite physics state.
 - An independently prepared runtime lock containing the exact versions and SHA-256 digests for the Paper, Velocity, and Citizens jars. The runner refuses an absent/mismatched digest; it does not fetch an unpinned `latest` build.
 
 ## Exact pinned runtime inputs and acquisition
