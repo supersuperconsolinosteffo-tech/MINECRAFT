@@ -547,7 +547,7 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
         entriesField.setAccessible(true);
         Object entry = ((Map<?, ?>) entriesField.get(backend)).get(id);
         if (entry == null) throw new IllegalArgumentException("missing active match " + id);
-        return invoke(entry, "runtime");
+        return field(entry, "runtime");
     }
 
     private static Object invoke(Object target, String method) throws Exception {
