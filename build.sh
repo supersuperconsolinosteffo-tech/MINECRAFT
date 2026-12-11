@@ -33,7 +33,7 @@ CP="$(ls "$ROOT"/libs/*.jar | grep -v ecj.jar | tr '\n' ':')"
 rm -rf "$CLASSES"
 mkdir -p "$CLASSES" "$ROOT/dist"
 
-echo "== compiling $(find "$ROOT/src/main/java" -name '*.java' | wc -l) source files with ECJ 3.37 (Java 21) =="
+echo "== compiling $(find "$ROOT/src/main/java" "$ROOT/network-common/src/main/java" -name '*.java' | wc -l) source files with ECJ 3.37 (Java 21) =="
 LOG="$OUT/compile.log"
 mkdir -p "$OUT"
 set +e
@@ -41,12 +41,12 @@ set +e
     -source 21 -target 21 \
     -classpath "$CP" \
     -d "$CLASSES" \
-    $(find "$ROOT/src/main/java" -name '*.java' | sort) > "$LOG" 2>&1
+    $(find "$ROOT/src/main/java" "$ROOT/network-common/src/main/java" -name '*.java' | sort) > "$LOG" 2>&1
 ECJ_STATUS=$?
 set -e
 if [ $ECJ_STATUS -ne 0 ] || grep -q "ERROR in" "$LOG"; then
-    echo "compilation failed:" >&2
-    grep -A2 "ERROR in" "$LOG" | head -120 >&2
+    echo "compilation failed; compiler diagnostics follow:" >&2
+    grep -A3 "ERROR in" "$LOG" | head -160 >&2
     exit 1
 fi
 if grep -q "WARNING in" "$LOG"; then
@@ -55,9 +55,18 @@ if grep -q "WARNING in" "$LOG"; then
 fi
 echo "   compiled $(find "$CLASSES" -name '*.class' | wc -l) classes"
 
-echo "== packaging =="
-python3 "$ROOT/tools/package_jar.py" "$CLASSES" "$ROOT/src/main/resources" "$JAR" "$VERSION"
-echo "   $JAR ($(du -h "$JAR" | cut -f1))"
+echo "== packaging Paper role artifacts =="
+python3 "$ROOT/tools/package_jar.py" "$CLASSES" "$ROOT/src/main/resources" "$JAR" "$VERSION" standalone
+python3 "$ROOT/tools/package_jar.py" "$CLASSES" "$ROOT/src/main/resources" \
+    "$ROOT/dist/MaceRoulette-Backend-$VERSION.jar" "$VERSION" backend
+python3 "$ROOT/tools/package_jar.py" "$CLASSES" "$ROOT/src/main/resources" \
+    "$ROOT/dist/MaceRoulette-Frontend-$VERSION.jar" "$VERSION" frontend
 
-echo "== verifying jar =="
-python3 "$ROOT/tools/verify_jar.py" "$JAR" dev.maceroulette.MaceRoulettePlugin
+python3 "$ROOT/tools/create_role_configs.py" "$ROOT/src/main/resources/config.yml" "$ROOT/dist"
+
+echo "== verifying Paper role artifacts =="
+for role_jar in "$JAR" "$ROOT/dist/MaceRoulette-Backend-$VERSION.jar" "$ROOT/dist/MaceRoulette-Frontend-$VERSION.jar"; do
+    python3 "$ROOT/tools/verify_jar.py" "$role_jar" dev.maceroulette.MaceRoulettePlugin
+    echo "   $role_jar ($(du -h "$role_jar" | cut -f1))"
+done
+(cd "$ROOT/dist" && sha256sum MaceRoulette-*.jar > SHA256SUMS)

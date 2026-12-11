@@ -1,6 +1,5 @@
 package dev.maceroulette.game;
 
-import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.ArenaPlan;
 import dev.maceroulette.core.BlockPos;
 import dev.maceroulette.core.BlockRole;
@@ -28,13 +27,14 @@ import org.bukkit.block.data.BlockData;
  */
 public final class ArenaManager {
 
-    private final MaceRoulettePlugin plugin;
+    private final MatchRuntime plugin;
     private final Map<BlockRole, BlockData> roleData = new EnumMap<>(BlockRole.class);
     private BlockJournal journal;
     private boolean built;
     private double currentRadius;
+    private boolean recoveryReady;
 
-    public ArenaManager(MaceRoulettePlugin plugin) {
+    public ArenaManager(MatchRuntime plugin) {
         this.plugin = plugin;
     }
 
@@ -42,19 +42,29 @@ public final class ArenaManager {
         return plugin.config();
     }
 
-    public void prepare() {
+    public boolean prepare() {
         buildPalette();
         File file = new File(plugin.getDataFolder(), "arena-journal.yml");
         journal = BlockJournal.load(file, plugin.getLogger());
         if (!journal.isEmpty()) {
-            plugin.getLogger().warning("[arena] Found " + journal.size()
-                    + " un-restored blocks from a previous run - restoring them now.");
-            int restored = journal.restore();
-            plugin.getLogger().info("[arena] Restored " + restored + " block(s).");
-            journal.save();
+            plugin.getLogger().warning("[arena] Found unretired journal evidence - performing full preflight recovery.");
+            dev.maceroulette.network.domain.CleanupResult result = journal.restoreVerified();
+            if (!result.isComplete()) {
+                recoveryReady = false;
+                plugin.getLogger().severe("[arena] Recovery did not complete (" + result.status()
+                        + "): " + result.detail() + ". Matchmaking is disabled; preserve the journal.");
+                return false;
+            }
+            plugin.getLogger().info("[arena] Recovery completed: " + result.detail());
         }
         built = false;
         currentRadius = 0;
+        recoveryReady = true;
+        return true;
+    }
+
+    public boolean recoveryReady() {
+        return recoveryReady && journal != null && !journal.isQuarantined();
     }
 
     private void buildPalette() {
@@ -130,27 +140,40 @@ public final class ArenaManager {
     /** Builds (or rebuilds) the platform at the given radius. */
     public boolean build(double radius) {
         World world = world();
-        if (world == null) {
+        if (world == null || !recoveryReady()) {
             return false;
         }
         buildPalette();
         if (journal == null) {
             journal = BlockJournal.load(new File(plugin.getDataFolder(), "arena-journal.yml"), plugin.getLogger());
         }
+        if (journal.isQuarantined()) return false;
         ConfigModel cfg = config();
         int floorY = floorY();
         List<PlannedBlock> platform = ArenaPlan.buildPlatform(cfg.centerX, cfg.centerZ, radius, floorY,
                 cfg.ringEvery, cfg.floorThickness);
+        try {
+            for (PlannedBlock planned : platform) {
+                journal.record(world.getBlockAt(planned.pos().x(), planned.pos().y(), planned.pos().z()));
+            }
+            recordAbove(world, cfg, radius, floorY);
+        } catch (RuntimeException unsafe) {
+            plugin.getLogger().severe("[arena] Preflight refused to mutate the arena: " + unsafe.getMessage());
+            return false;
+        }
+        if (!journal.saveVerified()) {
+            recoveryReady = false;
+            plugin.getLogger().severe("[arena] Preimage journal was not durable; refusing arena mutation.");
+            return false;
+        }
         for (PlannedBlock planned : platform) {
             Block block = world.getBlockAt(planned.pos().x(), planned.pos().y(), planned.pos().z());
-            journal.record(block);
             BlockData data = roleData.get(planned.role());
             if (data != null && !block.getBlockData().matches(data)) {
                 block.setBlockData(data, false);
             }
         }
         clearAbove(world, cfg, radius, floorY);
-        journal.save();
         built = true;
         currentRadius = radius;
         plugin.getLogger().info("[arena] Built circular arena (radius " + radius + ", "
@@ -158,28 +181,37 @@ public final class ArenaManager {
         return true;
     }
 
-    private void clearAbove(World world, ConfigModel cfg, double radius, int floorY) {
+    private void recordAbove(World world, ConfigModel cfg, double radius, int floorY) {
         int height = cfg.clearAboveHeight;
-        if (height <= 0) {
-            return;
-        }
+        if (height <= 0) return;
         int minX = (int) Math.floor(cfg.centerX - radius);
         int maxX = (int) Math.ceil(cfg.centerX + radius);
         int minZ = (int) Math.floor(cfg.centerZ - radius);
         int maxZ = (int) Math.ceil(cfg.centerZ + radius);
         for (int x = minX; x <= maxX; x++) {
             for (int z = minZ; z <= maxZ; z++) {
-                if (!CircleGeometry.inside(x + 0.5, z + 0.5, cfg.centerX, cfg.centerZ, radius)) {
-                    continue;
-                }
+                if (!CircleGeometry.inside(x + 0.5, z + 0.5, cfg.centerX, cfg.centerZ, radius)) continue;
                 for (int y = floorY + 1; y <= floorY + height; y++) {
                     Block block = world.getBlockAt(x, y, z);
-                    if (block.getType().isAir()) {
-                        continue;
-                    }
-                    // Keep the mace display area clear but never touch other players' builds outside.
-                    journal.record(block);
-                    block.setBlockData(Material.AIR.createBlockData(), false);
+                    if (!block.getType().isAir()) journal.record(block);
+                }
+            }
+        }
+    }
+
+    private void clearAbove(World world, ConfigModel cfg, double radius, int floorY) {
+        int height = cfg.clearAboveHeight;
+        if (height <= 0) return;
+        int minX = (int) Math.floor(cfg.centerX - radius);
+        int maxX = (int) Math.ceil(cfg.centerX + radius);
+        int minZ = (int) Math.floor(cfg.centerZ - radius);
+        int maxZ = (int) Math.ceil(cfg.centerZ + radius);
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                if (!CircleGeometry.inside(x + 0.5, z + 0.5, cfg.centerX, cfg.centerZ, radius)) continue;
+                for (int y = floorY + 1; y <= floorY + height; y++) {
+                    Block block = world.getBlockAt(x, y, z);
+                    if (!block.getType().isAir()) block.setBlockData(Material.AIR.createBlockData(), false);
                 }
             }
         }
@@ -196,25 +228,35 @@ public final class ArenaManager {
         if (effective >= currentRadius - 1.0E-4) {
             return false;
         }
+        if (!recoveryReady() || journal == null || journal.isQuarantined()) return false;
         List<BlockPos> removal = ArenaPlan.shrinkRemoval(cfg.centerX, cfg.centerZ, currentRadius,
                 effective, floorY(), cfg.floorThickness);
+        List<PlannedBlock> rim = ArenaPlan.rimRing(cfg.centerX, cfg.centerZ, effective, floorY());
+        try {
+            for (BlockPos pos : removal) journal.record(world.getBlockAt(pos.x(), pos.y(), pos.z()));
+            for (PlannedBlock planned : rim) {
+                journal.record(world.getBlockAt(planned.pos().x(), planned.pos().y(), planned.pos().z()));
+            }
+        } catch (RuntimeException unsafe) {
+            plugin.getLogger().severe("[arena] Shrink preflight refused: " + unsafe.getMessage());
+            recoveryReady = false;
+            return false;
+        }
+        if (!journal.saveVerified()) {
+            plugin.getLogger().severe("[arena] Shrink preimage was not durable; refusing block changes.");
+            recoveryReady = false;
+            return false;
+        }
         for (BlockPos pos : removal) {
             Block block = world.getBlockAt(pos.x(), pos.y(), pos.z());
-            journal.record(block);
-            if (!block.getType().isAir()) {
-                block.setBlockData(Material.AIR.createBlockData(), false);
-            }
+            if (!block.getType().isAir()) block.setBlockData(Material.AIR.createBlockData(), false);
         }
         // Redraw the rim so the new edge is clearly readable.
-        for (PlannedBlock planned : ArenaPlan.rimRing(cfg.centerX, cfg.centerZ, effective, floorY())) {
+        for (PlannedBlock planned : rim) {
             Block block = world.getBlockAt(planned.pos().x(), planned.pos().y(), planned.pos().z());
-            journal.record(block);
             BlockData data = roleData.get(BlockRole.RIM);
-            if (data != null) {
-                block.setBlockData(data, false);
-            }
+            if (data != null) block.setBlockData(data, false);
         }
-        journal.save();
         currentRadius = effective;
         plugin.getLogger().info("[arena] Shrunk to radius " + effective + " (" + removal.size()
                 + " blocks removed)");
@@ -236,13 +278,19 @@ public final class ArenaManager {
         if (journal.isEmpty()) {
             built = false;
             currentRadius = 0;
+            return true;
+        }
+        dev.maceroulette.network.domain.CleanupResult result = journal.restoreVerified();
+        if (!result.isComplete()) {
+            recoveryReady = false;
+            plugin.getLogger().severe("[arena] Cleanup not complete (" + result.status() + "): "
+                    + result.detail() + "; instance must remain quarantined.");
             return false;
         }
-        int restored = journal.restore();
-        journal.save();
         built = false;
         currentRadius = 0;
-        plugin.getLogger().info("[arena] Restored " + restored + " block(s) to the original world state.");
+        recoveryReady = true;
+        plugin.getLogger().info("[arena] Cleanup complete: " + result.detail());
         return true;
     }
 

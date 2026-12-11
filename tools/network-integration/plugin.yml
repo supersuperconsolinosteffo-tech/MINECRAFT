@@ -1,0 +1,11 @@
+name: MaceRouletteNetworkTestProbe
+version: 1.0.0
+main: dev.maceroulette.networktest.TestProbePlugin
+api-version: '1.21'
+commands:
+  mrtest:
+    description: Isolated Mace Roulette network acceptance probe
+    permission: mrtest.admin
+permissions:
+  mrtest.admin:
+    default: op

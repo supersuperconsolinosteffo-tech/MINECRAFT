@@ -69,6 +69,16 @@ public final class MatchSession {
         return JoinResult.JOINED;
     }
 
+    /** Detaches an eliminated spectator after an explicit Play Again or safe Lobby return. */
+    public boolean leaveEliminated(UUID uuid) {
+        if (!eliminated.remove(uuid)) return false;
+        participants.remove(uuid);
+        living.remove(uuid);
+        disconnected.remove(uuid);
+        swapUsed.remove(uuid);
+        return true;
+    }
+
     /** Removes a player before the match starts (queue leave). */
     public boolean leaveQueue(UUID uuid) {
         if (started) {

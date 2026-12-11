@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Regression guards for real-client positioning and lifecycle acceptance evidence."""
+from __future__ import annotations
+import json
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+INTEGRATION = Path(__file__).resolve().parent
+
+
+class RealClientLifecycleTests(unittest.TestCase):
+    def test_clients_walk_toward_the_npc_without_teleports_or_extra_plugins(self):
+        package = json.loads((INTEGRATION / "package.json").read_text(encoding="utf-8"))
+        lock = json.loads((INTEGRATION / "package-lock.json").read_text(encoding="utf-8"))
+        self.assertEqual(package["dependencies"]["mineflayer"], "4.39.0")
+        self.assertEqual(lock["packages"][""]["dependencies"]["mineflayer"], "4.39.0")
+        self.assertNotIn("mineflayer-pathfinder", package["dependencies"])
+
+        client = (INTEGRATION / "click_npc.js").read_text(encoding="utf-8")
+        self.assertIn("bot.lookAt(targetPosition.offset(0, 0.5, 0), true)", client)
+        self.assertIn("bot.setControlState('forward', true)", client)
+        self.assertIn("bot.setControlState('sprint', false)", client)
+        self.assertIn("bot.setControlState('jump', false)", client)
+        self.assertIn("NPC_WALKING_STARTED", client)
+        self.assertIn("NPC_WAITING_FOR_GROUND", client)
+        self.assertIn("NPC_POSITION_LOST", client)
+        self.assertIn("if (positionReady && distanceSquared > 6.25)", client)
+        self.assertIn("bot.entity.onGround !== true", client)
+        self.assertIn("function vec3Json(position)", client)
+        self.assertNotIn("toJSON()", client)
+        self.assertNotIn("bot.teleport", client)
+
+    def test_acceptance_stages_all_members_before_starting_matches(self):
+        runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")
+        probe = (INTEGRATION / "TestProbePlugin.java").read_text(encoding="utf-8")
+        factory = (ROOT / "src/main/java/dev/maceroulette/game/MatchConfigFactory.java").read_text(encoding="utf-8")
+        self.assertIn('"match.auto-start", base.getBoolean("match.auto-start", true)', factory)
+        self.assertIn('"  auto-start: false", "explicitly staged concurrent matches"', runner)
+        self.assertIn("mrtest force-start {match_id}", runner)
+        self.assertIn('case "force-start" -> forceStart(args, sender)', probe)
+        self.assertIn("MRTEST_MATCH_FORCE_START", probe)
+        self.assertIn('invoke(arenaA, "centerLocation")', probe)
+        self.assertIn("markerPresent=", probe)
+        self.assertNotIn("int x = 1400", probe)
+        self.assertIn('return field(entry, "runtime")', probe)
+
+    def test_start_match_uses_one_player_teleport_before_round_intro(self):
+        source = (ROOT / "src/main/java/dev/maceroulette/game/GameManager.java").read_text(encoding="utf-8")
+        start = source.index("private boolean startMatch(")
+        end = source.index("private void beginRound(", start)
+        start_match = source[start:end]
+        self.assertIn("enterMatchState(player)", start_match)
+        self.assertIn("beginRound(true)", start_match)
+        self.assertNotIn("spawnLocations(", start_match)
+        self.assertNotIn("player.teleport(", start_match)
+        self.assertIn("plugin.freeze().teleport(player, target)", source)
+
+    def test_click_waits_for_client_walk_and_server_range_verification(self):
+        client = (INTEGRATION / "click_npc.js").read_text(encoding="utf-8")
+        probe = (INTEGRATION / "TestProbePlugin.java").read_text(encoding="utf-8")
+        runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")
+        self.assertIn("BOT_POSITIONED_FOR_NPC_CLICK", client)
+        self.assertIn("if (!positionReady)", client)
+        self.assertIn("let positionReady = false", client)
+        self.assertIn("distanceSquared <= 6.25", client)
+        self.assertIn("armedUsers.has(username)", client)
+        self.assertIn("BOT_POSITIONED_FOR_NPC_CLICK", client)
+        self.assertIn("mrtest verify-position", runner)
+        self.assertIn("MRTEST_PLAYER_POSITION_VERIFIED", probe)
+        self.assertIn("worldSpawn=", probe)
+        self.assertIn("movementPackets=", probe)
+        self.assertIn("recordMovementPacket", probe)
+        self.assertIn("MRTEST_INVALID_MOVEMENT_PACKET", probe)
+        self.assertIn("movementPackets=", probe)
+        self.assertIn("CLIENT_SERVER_POSITION_SYNC", client)
+        self.assertIn("CLIENT_POSITION_SYNC_WORLD_STATE", client)
+        self.assertIn("BOT_NONFINITE_POSITION_STATE", client)
+        self.assertIn("PHYSICS_NONFINITE_RESULT", client)
+        self.assertIn("bot.physics.simulatePlayer", client)
+        self.assertIn("installPhysicsObserver();", client)
+        self.assertIn("CLIENT_PHYSICS_OBSERVER_INSTALLED", client)
+        self.assertIn("CLIENT_SELF_VELOCITY_PACKET", client)
+        self.assertIn("CLIENT_POSITION_SYNC_APPLIED", client)
+        self.assertIn("CLIENT_POSITION_SYNC_APPLIED", runner)
+        self.assertIn("CLIENT_SELF_VELOCITY_PACKET", runner)
+        self.assertIn("PHYSICS_NONFINITE_RESULT", runner)
+        self.assertIn("CLIENT_POSITION_SYNC_WORLD_STATE", runner)
+        self.assertIn("packetKeys: Object.keys(packet)", client)
+        self.assertIn("reason: JSON.stringify(lastServerPositionSync)", client)
+        self.assertIn("MRTEST_INVALID_MOVEMENT_PACKET", runner)
+        self.assertIn("CLIENT_SERVER_POSITION_SYNC", runner)
+        self.assertIn("lastServerPositionSync", runner)
+        self.assertIn("appliedPosition", runner)
+        self.assertNotIn("player.teleport(", probe)
+        self.assertIn("world.setSpawnLocation", probe)
+        self.assertIn("getHighestBlockYAt", probe)
+        self.assertIn("NPC_WAITING_FOR_GROUND", client)
+        self.assertIn("GameRule.SPAWN_RADIUS, 0", probe)
+        self.assertIn("enable-player-collisions: false", runner)
+        self.assertIn("velocity.packet-decode-logging=true", runner)
+        self.assertIn('"NPC_WALKING_PROGRESS"', runner)
+        self.assertIn("!sameWorld || !inRange || !onGround || !collisionBelow", probe)
+        self.assertIn("getCollisionShape().getBoundingBoxes()", probe)
+        self.assertIn("MRTEST_PLAYER_POSITION_NOT_VERIFIED", probe)
+        self.assertIn("clientOnGround", client)
+        self.assertIn("verify_deadline = time.monotonic() + 20", runner)
+
+    def test_backend_admission_has_branch_specific_diagnostics_and_queue_rollback(self):
+        backend = (ROOT / "src/main/java/dev/maceroulette/game/NetworkBackendRegistry.java").read_text(
+            encoding="utf-8")
+        game = (ROOT / "src/main/java/dev/maceroulette/game/GameManager.java").read_text(
+            encoding="utf-8")
+        self.assertIn("CONFIRMED_MEMBERSHIP_MISSING", backend)
+        self.assertIn("MATCH_GENERATION_MISMATCH", backend)
+        self.assertIn("snapshotRollback=", backend)
+        self.assertIn("joinNetworkDetailed(player)", backend)
+        self.assertIn("ARENA_RECOVERY_NOT_READY", game)
+        self.assertIn("MATCH_LOBBY_TELEPORT_FAILED", game)
+        self.assertIn("QUEUE_INITIALIZATION_EXCEPTION", game)
+        self.assertIn("queue.remove(uuid)", game)
+
+    def test_acceptance_requires_real_click_before_admission_and_cleans_both_matches(self):
+        runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")
+        probe = (INTEGRATION / "TestProbePlugin.java").read_text(encoding="utf-8")
+        client = (INTEGRATION / "click_npc.js").read_text(encoding="utf-8")
+        self.assertIn("NPC_ENTRY", runner)
+        self.assertIn("BACKEND_ADMISSION", runner)
+        self.assertIn("stage=RETIRED cleanup=COMPLETE", runner)
+        self.assertIn('"activeMatches") != 0', runner)
+        self.assertIn("BOT_QUIT_REQUESTED_FOR_MATCH_COMPLETION", client)
+        self.assertIn("match-cleanup", client)
+        self.assertIn("match-retire", (ROOT / "src/main/java/dev/maceroulette/game/NetworkBackendRegistry.java").read_text(
+            encoding="utf-8"))
+        self.assertIn("runtimeActive", probe)
+
+
+if __name__ == "__main__":
+    unittest.main()

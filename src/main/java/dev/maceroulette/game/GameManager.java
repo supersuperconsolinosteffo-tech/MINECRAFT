@@ -1,6 +1,5 @@
 package dev.maceroulette.game;
 
-import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.CircleGeometry;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.GameState;
@@ -36,7 +35,7 @@ import org.bukkit.util.Vector;
  */
 public final class GameManager {
 
-    private final MaceRoulettePlugin plugin;
+    private final MatchRuntime plugin;
     private final StateMachine state;
     private final Set<UUID> queue = new LinkedHashSet<>();
     private final Set<BukkitTask> tasks = new LinkedHashSet<>();
@@ -58,7 +57,7 @@ public final class GameManager {
     private boolean roundFinalised = true;
     private boolean cleaningUp;
 
-    public GameManager(MaceRoulettePlugin plugin) {
+    public GameManager(MatchRuntime plugin) {
         this.plugin = plugin;
         this.state = new StateMachine(message -> plugin.getLogger().warning("[state] " + message));
     }
@@ -81,6 +80,18 @@ public final class GameManager {
         return Set.copyOf(queue);
     }
 
+    /** Online players that belong to this match's queue or current session, never server-global. */
+    public List<Player> audiencePlayers() {
+        Set<UUID> recipients = new LinkedHashSet<>(queue);
+        if (session != null) recipients.addAll(session.participants());
+        List<Player> online = new ArrayList<>();
+        for (UUID uuid : recipients) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null && player.isOnline()) online.add(player);
+        }
+        return List.copyOf(online);
+    }
+
     public boolean isRunning() {
         return session != null && state.current().isInMatch();
     }
@@ -99,6 +110,10 @@ public final class GameManager {
     /** True while the current round still has its single, unconsumed attempt. */
     public boolean attemptActive() {
         return session != null && session.attemptActive();
+    }
+
+    public boolean ownsPlayer(UUID playerId) {
+        return queue.contains(playerId) || (session != null && session.isParticipant(playerId));
     }
 
     public boolean isQueued(Player player) {
@@ -123,52 +138,107 @@ public final class GameManager {
 
     // ------------------------------------------------------------------ queue
 
-    public void join(Player player) {
-        if (!player.hasPermission("maceroulette.play")) {
+    public record NetworkJoinResult(boolean joined, String reason) { }
+
+    public boolean join(Player player) {
+        return join(player, true);
+    }
+
+    /** Network admission already passed the proxy's authorization; queue rules still apply. */
+    public boolean joinNetwork(Player player) {
+        return joinNetworkDetailed(player).joined();
+    }
+
+    /** Returns a stable failure code for the authenticated backend admission coordinator. */
+    public NetworkJoinResult joinNetworkDetailed(Player player) {
+        return joinDetailed(player, false);
+    }
+
+    private boolean join(Player player, boolean requirePlayPermission) {
+        return joinDetailed(player, requirePlayPermission).joined();
+    }
+
+    private NetworkJoinResult joinDetailed(Player player, boolean requirePlayPermission) {
+        if (player == null || !player.isOnline()) return new NetworkJoinResult(false, "PLAYER_NOT_ONLINE");
+        if (!plugin.arena().recoveryReady()) {
+            plugin.ui().send(player, "error.no-world", "world", plugin.config().arenaWorld);
+            return new NetworkJoinResult(false, "ARENA_RECOVERY_NOT_READY");
+        }
+        if (requirePlayPermission && !player.hasPermission("maceroulette.play")) {
             plugin.ui().send(player, "admin.no-permission");
-            return;
+            return new NetworkJoinResult(false, "PLAY_PERMISSION_REQUIRED");
         }
         if (session != null && session.isParticipant(player.getUniqueId())) {
             if (session.isEliminated(player.getUniqueId())) {
                 plugin.ui().send(player, "join.eliminated");
-            } else {
-                plugin.ui().send(player, "join.already");
+                return new NetworkJoinResult(false, "PLAYER_ALREADY_ELIMINATED");
             }
-            return;
+            plugin.ui().send(player, "join.already");
+            return new NetworkJoinResult(false, "PLAYER_ALREADY_PARTICIPANT");
         }
         if (session != null) {
             plugin.ui().send(player, "join.running");
-            return;
+            return new NetworkJoinResult(false, "MATCH_ALREADY_RUNNING");
         }
-        if (queue.contains(player.getUniqueId())) {
+        UUID uuid = player.getUniqueId();
+        if (queue.contains(uuid)) {
             plugin.ui().send(player, "join.already");
-            return;
+            return new NetworkJoinResult(false, "PLAYER_ALREADY_QUEUED");
         }
         if (queue.size() >= plugin.config().maxPlayers) {
             plugin.ui().send(player, "join.full");
-            return;
+            return new NetworkJoinResult(false, "QUEUE_FULL");
         }
-        queue.add(player.getUniqueId());
-        if (player.getGameMode() == GameMode.SPECTATOR) {
-            player.setGameMode(GameMode.ADVENTURE);
+        if (!plugin.lobby().isInLobby(player.getLocation()) && !plugin.lobby().teleport(player)) {
+            return new NetworkJoinResult(false, "MATCH_LOBBY_TELEPORT_FAILED");
         }
-        if (!plugin.lobby().isInLobby(player.getLocation())) {
-            plugin.lobby().teleport(player);
+        if (!queue.add(uuid)) return new NetworkJoinResult(false, "PLAYER_ALREADY_QUEUED");
+        try {
+            if (player.getGameMode() == GameMode.SPECTATOR) player.setGameMode(GameMode.ADVENTURE);
+            plugin.ui().send(player, "join.success",
+                    "current", String.valueOf(queue.size()),
+                    "max", String.valueOf(plugin.config().maxPlayers));
+            // Both the action bar and the boss bar show the *capacity* (match.max-players), the same
+            // number the chat line uses. The start minimum is still available as {min} for admins who
+            // want to phrase a message around it.
+            plugin.ui().showBossBar(player, bossBarText());
+            refreshQueueDisplay();
+            plugin.ui().sound(player, Sound.BLOCK_NOTE_BLOCK_PLING, 0.8f, 1.4f);
+            tryStartCountdown();
+            return new NetworkJoinResult(true, "ADMITTED_TO_QUEUE");
+        } catch (RuntimeException initializationFailure) {
+            // Queue insertion and client initialization are one admission transaction. Do not leave
+            // a ghost queue member if UI/countdown setup throws; the backend then restores the
+            // durable player snapshot and releases the reservation.
+            queue.remove(uuid);
+            if (state.is(GameState.COUNTDOWN) && queue.size() < plugin.config().minPlayers) {
+                try { cancelCountdown("countdown.cancelled"); }
+                catch (RuntimeException rollbackFailure) {
+                    initializationFailure.addSuppressed(rollbackFailure);
+                }
+            }
+            try { plugin.ui().hideBossBar(player); }
+            catch (RuntimeException rollbackFailure) { initializationFailure.addSuppressed(rollbackFailure); }
+            try { refreshQueueDisplay(); }
+            catch (RuntimeException rollbackFailure) { initializationFailure.addSuppressed(rollbackFailure); }
+            plugin.getLogger().log(java.util.logging.Level.WARNING,
+                    "[network-op] queue-initialization-failed player=" + uuid
+                            + " reason=QUEUE_INITIALIZATION_EXCEPTION", initializationFailure);
+            return new NetworkJoinResult(false, "QUEUE_INITIALIZATION_EXCEPTION");
         }
-        plugin.ui().send(player, "join.success",
-                "current", String.valueOf(queue.size()),
-                "max", String.valueOf(plugin.config().maxPlayers));
-        // Both the action bar and the boss bar show the *capacity* (match.max-players), the same
-        // number the chat line uses. The start minimum is still available as {min} for admins who
-        // want to phrase a message around it.
-        // The same numbers also have to be visible in the boss bar while the queue is filling up;
-        // the bar is created for every queued player, not only for the one who joined last.
-        plugin.ui().showBossBar(player, bossBarText());
-        // One refresh for the whole queue: the player who just joined and everybody already waiting
-        // see the same count, in the action bar and in the boss bar.
-        refreshQueueDisplay();
-        plugin.ui().sound(player, Sound.BLOCK_NOTE_BLOCK_PLING, 0.8f, 1.4f);
-        tryStartCountdown();
+    }
+
+    /** Removes an eliminated spectator after its snapshot was safely restored or handed off. */
+    public boolean detachEliminated(UUID playerId) {
+        if (session == null || !session.leaveEliminated(playerId)) return false;
+        Player player = Bukkit.getPlayer(playerId);
+        if (player != null) {
+            plugin.freeze().release(player);
+            plugin.clones().removeClone(player);
+            plugin.items().purge(player);
+            plugin.ui().hideBossBar(player);
+        }
+        return true;
     }
 
     public void leave(Player player) {
@@ -210,7 +280,7 @@ public final class GameManager {
                 "seconds", String.valueOf(countdownRemaining),
                 "current", String.valueOf(queue.size()));
         updateBossBar();
-        countdownTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+        countdownTask = Bukkit.getScheduler().runTaskTimer(plugin.plugin(), () -> {
             if (!state.is(GameState.COUNTDOWN)) {
                 return;
             }
@@ -273,6 +343,11 @@ public final class GameManager {
     }
 
     private boolean start(org.bukkit.command.CommandSender sender, boolean forced) {
+        if (!plugin.arena().recoveryReady()) {
+            sender.sendMessage(plugin.ui().messages().prefixed("error.no-world",
+                    "world", plugin.config().arenaWorld));
+            return false;
+        }
         if (session != null) {
             sender.sendMessage(plugin.ui().messages().prefixed("join.running"));
             return false;
@@ -347,13 +422,15 @@ public final class GameManager {
             abortToWaiting("match.cancelled");
             return false;
         }
-        List<Location> spawns = plugin.arena().spawnLocations(players.size(), cfg.startingRadius);
-        for (int i = 0; i < players.size(); i++) {
-            Player player = players.get(i);
-            plugin.playerStates().capture(player);
+        for (Player player : players) {
+            if (!plugin.playerStates().capture(player)) {
+                plugin.getLogger().severe("[game] Durable pre-match state could not be committed; aborting before player mutation.");
+                abortToWaiting("match.cancelled");
+                return false;
+            }
+        }
+        for (Player player : players) {
             plugin.playerStates().enterMatchState(player);
-            Location spawn = i < spawns.size() ? spawns.get(i) : plugin.arena().centerLocation();
-            player.teleport(spawn);
             player.setFallDistance(0.0f);
         }
         syncSwapItems();
@@ -365,7 +442,6 @@ public final class GameManager {
         plugin.ui().broadcast("match.start", "players", String.valueOf(players.size()));
         plugin.clones().startTicking();
         for (Player player : players) {
-            plugin.clones().spawnClone(player);
             plugin.ui().showBossBar(player, bossBarText());
         }
         if (!state.transitionTo(GameState.ROUND_INTRO)) {
@@ -373,7 +449,16 @@ public final class GameManager {
             return false;
         }
         plugin.maceManager().showCenterDisplay();
+        // beginRound forms the final player ring and teleports each participant exactly once.
+        // Avoid a staging-spawn teleport immediately followed by that formation teleport: two
+        // server teleports in one tick make clients answer with duplicate move packets, which Paper
+        // correctly rejects as invalid movement.
         beginRound(true);
+        if (session != null && state.is(GameState.ROUND_INTRO)) {
+            for (Player player : players) {
+                plugin.clones().spawnClone(player);
+            }
+        }
         return true;
     }
 
@@ -579,7 +664,7 @@ public final class GameManager {
         }
         Player assassin = Bukkit.getPlayer(picked.get());
         plugin.ui().broadcast("round.choosing");
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        for (Player player : audiencePlayers()) {
             plugin.ui().sound(player, Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, 0.7f, 0.8f);
         }
         updateBossBar();
@@ -700,7 +785,7 @@ public final class GameManager {
                 }
                 default -> plugin.ui().broadcast("round.failed");
             }
-            for (Player player : Bukkit.getOnlinePlayers()) {
+            for (Player player : audiencePlayers()) {
                 plugin.ui().sound(player, Sound.BLOCK_ANVIL_LAND, 0.5f, 0.7f);
             }
         }
@@ -735,7 +820,7 @@ public final class GameManager {
         double after = Math.max(cfg.minRadius, before - cfg.shrinkPerRound);
         if (after < before - 1.0E-4) {
             plugin.ui().broadcast("arena.shrinking");
-            for (Player player : Bukkit.getOnlinePlayers()) {
+            for (Player player : audiencePlayers()) {
                 plugin.ui().sound(player, Sound.BLOCK_BEACON_DEACTIVATE, 0.6f, 0.7f);
             }
             plugin.arena().shrink(after);
@@ -784,7 +869,7 @@ public final class GameManager {
         Player winner = Bukkit.getPlayer(winnerId);
         String name = winner != null ? winner.getName() : "A player";
         plugin.ui().broadcast("win.broadcast", "player", name);
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        for (Player player : audiencePlayers()) {
             plugin.ui().title(player, "win.title", "win.subtitle", "player", name);
             plugin.ui().sound(player, Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
             plugin.ui().particles(player.getLocation().add(0, 1, 0), Particle.FIREWORK, 40, 0.8);
@@ -851,15 +936,21 @@ public final class GameManager {
             plugin.ui().destroyBossBar();
             plugin.items().purgeAll();
             restoreParticipants();
-            plugin.arena().restore();
+            boolean worldRestored = plugin.arena().restore();
             if (session != null) {
                 session.close();
                 session = null;
             }
             queue.clear();
             roundFinalised = true;
-            state.transitionTo(GameState.WAITING);
-            plugin.lobby().giveCompass();
+            if (worldRestored) {
+                state.transitionTo(GameState.WAITING);
+                plugin.lobby().giveCompass();
+            } else {
+                // Keep RESETTING as a fail-closed quarantine state. No new queue or match may
+                // reuse this world until an operator completes and verifies recovery.
+                plugin.getLogger().severe("[game] Cleanup incomplete; matchmaking remains disabled.");
+            }
             updateBossBar();
         } finally {
             cleaningUp = false;
@@ -912,10 +1003,10 @@ public final class GameManager {
             if (player == null) {
                 continue; // stays pending and is restored when the player rejoins
             }
-            plugin.playerStates().restore(player);
-            if (plugin.lobby().isBuilt()) {
-                // The generated lobby is the safe return point; without one the snapshot location
-                // (already restored above) stays authoritative.
+            boolean restored = plugin.playerStates().restore(player);
+            if (restored && plugin.lobby().isBuilt()) {
+                // The generated lobby is the safe return point; without one the verified snapshot
+                // location stays authoritative.
                 plugin.lobby().teleport(player);
             }
         }
@@ -997,10 +1088,10 @@ public final class GameManager {
         }
         if (plugin.playerStates().has(uuid)) {
             // The player was part of an earlier match and left before it ended.
-            plugin.playerStates().restore(player);
-            if (plugin.lobby().isBuilt()) {
-                // The generated lobby is the safe return point; without one the snapshot location
-                // (already restored above) stays authoritative.
+            boolean restored = plugin.playerStates().restore(player);
+            if (restored && plugin.lobby().isBuilt()) {
+                // The generated lobby is the safe return point; without one the verified snapshot
+                // location stays authoritative.
                 plugin.lobby().teleport(player);
             }
         } else if (plugin.config().giveLobbyCompass) {
@@ -1089,7 +1180,7 @@ public final class GameManager {
 
     /** Schedules a task that is automatically cancelled on match cleanup. */
     private BukkitTask later(long delayTicks, Runnable action) {
-        BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+        BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin.plugin(), () -> {
             tasks.removeIf(BukkitTask::isCancelled);
             action.run();
         }, Math.max(1L, delayTicks));

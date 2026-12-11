@@ -1,554 +1,97 @@
-# Mace Roulette Network — Research
+# Mace Roulette Network — Research and Evidence
 
-Phase 0, document 1 of 6.
+**Phase 0 research plus Phase 1 official API checks; public evidence only.** This file distinguishes documented facts, inspected source behavior, observed player-facing behavior and our own inference. It does not claim access to proprietary Hypixel internals. References are public and version-specific where indicated; live upstream pages can change independently.
 
-This document records what was actually found about how established Minecraft minigame networks
-and the relevant open-source projects work. **Every claim carries its evidence class**, because the
-difference between "I read this in Hypixel's own blog" and "I think this is probably how it works"
-matters enormously when it becomes an architecture decision.
+## Evidence tags
 
-## Evidence classes used throughout this package
+- **[API]** Official API or platform documentation.
+- **[CODE]** Public open-source source code/repository.
+- **[PUBLIC]** Published network material, official blog or player-facing behavior; not internal implementation.
+- **[INFERENCE]** Our engineering conclusion, not a fact asserted by the source.
+- **[RECOMMENDATION]** Mace Roulette choice, still subject to approval where noted in [OPEN_DECISIONS.md](OPEN_DECISIONS.md).
+- **[REQ]** User-fixed constraint.
 
-| Tag | Meaning |
-| --- | --- |
-| **[DOC]** | Verified public documentation, official blog, or official API docs. |
-| **[CODE]** | Read directly from open-source source code. Quoted where it matters. |
-| **[OBS]** | Directly observable player-facing behaviour, or a first-hand public report of it. |
-| **[INF]** | Reasoned architectural inference. Not proven. Flagged as such every time. |
+## 1. Findings that affect this design
 
-Anything without a tag does not belong in this document.
+1. **Same-process multi-match hosting is our requirement, not a claim about large networks.** Hypixel publicly described “mini boxes” running 20 game-server instances and “mega boxes” running 5; the cited “instances” are separate game-server processes on machines, not proof of several match arenas inside one Paper JVM. [PUBLIC] [Hypixel developer blog](https://hypixel.net/threads/dev-blog-6-keeping-up-with-the-masses.2251554/). We explicitly choose the required one-backend-JVM model, not Hypixel's process-level isolation.
+2. **Mature open-source minigame code separates arena lifecycle, player routing and reset adapters.** BedWars1058 is a public Java project with documented source structure and GPL-3.0 licensing; its code is a reference, not a dependency or license to copy. [CODE] [BedWars1058 repository](https://github.com/andrei1058/BedWars1058). Existing Phase 0 code inspection recorded its `GameState`, `Arena.joinRandomArena/getSorted`, `Arena.restart`, `support/citizens/JoinNPC`, and spectator/restart task paths. See §2. Its population/status allocation policy differs from our required numeric lowest-ID-first policy, so do not copy its selector.
+3. **Paper world and entity operations need explicit thread boundaries.** Paper's scheduler documentation says synchronous tasks execute on the main server thread and async tasks execute on separate threads; it warns against using async tasks for unsafe Bukkit API work. [API] [Paper scheduler docs](https://docs.papermc.io/paper/dev/scheduler/). Paper 1.21.1 Javadocs expose `WorldCreator#createWorld()`, `World#getChunkAtAsync` and `Entity#teleportAsync`. [API] [WorldCreator 1.21.1](https://jd.papermc.io/paper/1.21.1/org/bukkit/WorldCreator.html), [World 1.21.1](https://jd.papermc.io/paper/1.21.1/org/bukkit/World.html), [Entity 1.21.1](https://jd.papermc.io/paper/1.21.1/org/bukkit/entity/Entity.html). Design interpretation: world create/load/unload, block/entity access, membership and state changes remain main-thread work; only documented async APIs are used for their stated purpose, with completion marshalled/revalidated on main.
+4. **Async teleport is not async world lifecycle.** Paper's teleport guide describes synchronous teleport as potentially loading chunks synchronously and `teleportAsync` as loading a chunk before teleport. [API] [Paper teleport guide](https://docs.papermc.io/paper/dev/entity-teleport/). It does not make `WorldCreator#createWorld`, arbitrary Bukkit world APIs or match mutations safe off-thread.
+5. **Autosave is not rollback.** Paper Javadoc describes `World#setAutoSave` as controlling automatic saves, not undo. [API] [World 1.21.1](https://jd.papermc.io/paper/1.21.1/org/bukkit/World.html). Paper issue #9800 records that disabling autosave does not disable all incremental saving and is aligned with vanilla behavior; issue #13056 documents a chunk-holder memory concern in a particular Paper 1.21.8 fresh-world/autosave-off scenario. These reports establish cautions, not proof that every version exhibits an identical bug. [CODE/issue] [#9800](https://github.com/PaperMC/Paper/issues/9800), [#13056](https://github.com/PaperMC/Paper/issues/13056). We therefore never treat autosave-off as reset or rollback.
+6. **Velocity plugin messaging is transport, not an end-to-end return guarantee.** Velocity documents plugin-message directions and `Server#sendPluginMessage` acceptance; native BungeeCord channel compatibility depends on configuration. It does not make send acceptance proof the player arrived. [API] [Velocity plugin messaging](https://docs.papermc.io/velocity/dev/plugin-messaging/). Remote transfer success needs correlation, target connection and destination application acknowledgement.
+7. **Raw packet visibility is a real exception to world isolation.** The Mace Roulette source's `PacketCloneRenderer.sendToAll()` loops all online players. [CODE] `src/main/java/dev/maceroulette/game/clone/PacketCloneRenderer.java`. Bukkit world separation does not impose an audience on manually sent fake-player packets.
 
----
+## 2. Open-source minigame framework reference: BedWars1058
 
-## 1. Executive summary — the five findings that actually change our design
+Repository: [andrei1058/BedWars1058](https://github.com/andrei1058/BedWars1058) (GPL-3.0; reference only). The source paths below are pinned to upstream `master` tree commit [`ef1d19c4d5d4e8d01b135b645cb5d58f183b341d`](https://github.com/andrei1058/BedWars1058/commit/ef1d19c4d5d4e8d01b135b645cb5d58f183b341d), inspected for the Phase 0 review.
 
-1. **Large networks do not run many matches inside one Minecraft process.** Hypixel's own
-   developer blog states that each "mini box" (one physical machine) runs **20 instances**, and
-   each "mega box" runs 5 **[DOC]**. "Instance" there means a *separate server process*, not an
-   arena inside one JVM. Hypixel's per-match isolation is therefore **process-level**, and the
-   instances are joined by proxies **[DOC]**.
-2. **BedWars1058 — the most mature open-source minigame plugin — uses one world per arena and a
-   pluggable world-restore adapter**, not block-level undo **[CODE]**. Its `restart()` cancels the
-   arena's tasks, kicks anyone left in the world, delegates to the restore adapter, and destroys
-   the arena data **[CODE]**.
-3. **BedWars1058 allocates players by a status-then-population sort**, not by numeric lobby id, and
-   its `/bw join random` explicitly prefers the **most populated** eligible arena **[CODE]**. This is
-   the exact opposite of our agreed requirement C. We therefore cannot copy its allocator; we need
-   our own (and that is fine — it is a small, testable, deterministic function).
-4. **NPC→game binding in BedWars1058 is `HashMap<Integer, String>`** — Citizens numeric NPC id →
-   arena group **[CODE]**. It does *not* key on the NPC's display name. This validates the
-   requirement "avoid depending solely on the NPC's display name" and gives us a proven pattern.
-5. **Post-elimination "Play Again" and "Back to Lobby" are hotbar *items*, not menus** on the
-   reference networks: a paper in slot 8 and a bed in slot 9, right-click to act **[OBS]**. Our
-   elimination UI should match that muscle memory rather than inventing a chest GUI.
+- **Arena lifecycle:** [`GameState.java`](https://github.com/andrei1058/BedWars1058/blob/ef1d19c4d5d4e8d01b135b645cb5d58f183b341d/bedwars-api/src/main/java/com/andrei1058/bedwars/api/arena/GameState.java) lists waiting, starting, playing and restarting. [`Arena.java`](https://github.com/andrei1058/BedWars1058/blob/ef1d19c4d5d4e8d01b135b645cb5d58f183b341d/bedwars-plugin/src/main/java/com/andrei1058/bedwars/arena/Arena.java) contains arena join/restart behavior; the inspected restart path cancels arena tasks, handles remaining players, delegates reset to a restore adapter and reinitializes arena data. [CODE]
+- **Pooling and allocation:** [`Arena.joinRandomArena` and `getSorted`](https://github.com/andrei1058/BedWars1058/blob/ef1d19c4d5d4e8d01b135b645cb5d58f183b341d/bedwars-plugin/src/main/java/com/andrei1058/bedwars/arena/Arena.java) filter arenas and sort by status/population; eligible starting/waiting arenas are prioritized and more-populated arenas can be preferred. This is a purposeful alternative to our required allocation. [CODE] Mace Roulette must sort eligible IDs ascending and may not prefer population.
+- **World restoration:** the public project contains [`resetadapter_aswm`](https://github.com/andrei1058/BedWars1058/tree/ef1d19c4d5d4e8d01b135b645cb5d58f183b341d/resetadapter_aswm), [`resetadapter_slime`](https://github.com/andrei1058/BedWars1058/tree/ef1d19c4d5d4e8d01b135b645cb5d58f183b341d/resetadapter_slime), and [`resetadapter_slimepaper`](https://github.com/andrei1058/BedWars1058/tree/ef1d19c4d5d4e8d01b135b645cb5d58f183b341d/resetadapter_slimepaper), with public adapter classes for AdvancedSlime/Slime/SlimePaper. This demonstrates a framework boundary for map reset; it does not prove those dependencies are right for our single plugin or valid for Paper 1.21.1. [CODE]
+- **Citizens:** [`JoinNPC.java`](https://github.com/andrei1058/BedWars1058/blob/ef1d19c4d5d4e8d01b135b645cb5d58f183b341d/bedwars-plugin/src/main/java/com/andrei1058/bedwars/support/citizens/JoinNPC.java) keeps a `HashMap<Integer, String>` for NPC IDs and a target group rather than using display text as the key. This supports identity-based binding but does not establish the exact current Citizens API version. [CODE]
+- **Visibility:** [`JoinListenerMultiArena.java`](https://github.com/andrei1058/BedWars1058/blob/ef1d19c4d5d4e8d01b135b645cb5d58f183b341d/bedwars-plugin/src/main/java/com/andrei1058/bedwars/listeners/joinhandler/JoinListenerMultiArena.java) handles player visibility between arena and non-arena audiences. This is relevant context but does not isolate Mace Roulette's manually sent packets.
+- **Post-match and spectators:** [`GameRestartingTask.java`](https://github.com/andrei1058/BedWars1058/blob/ef1d19c4d5d4e8d01b135b645cb5d58f183b341d/bedwars-plugin/src/main/java/com/andrei1058/bedwars/arena/tasks/GameRestartingTask.java) and `Arena`'s spectator collection show timed restarting and separately tracked spectators. Mace Roulette's own source-excluding Play Again and cap-failure spectator rules take precedence.
 
----
+No BedWars1058 code is copied; its GPL-3.0 project remains reference material, not a dependency.
 
-## 2. Hypixel
+## 3. Public network evidence and limits
 
-### 2.1 Fleet topology and per-match isolation
+Hypixel's public developer blog describes fleet/process layout and operational costs; it does **not** disclose its private allocator, packet protocol or all match lifecycle internals. [PUBLIC] [Dev Blog #6](https://hypixel.net/threads/dev-blog-6-keeping-up-with-the-masses.2251554/).
 
-From Hypixel's own developer blog, *Dev Blog #6 — Keeping up with the Masses* (19 Aug 2019)
-<https://hypixel.net/threads/dev-blog-6-keeping-up-with-the-masses.2251554/>:
+Public player-facing threads describe play-again actions and lobby returns, e.g. [Hypixel play-again discussion](https://hypixel.net/threads/do-you-want-to-play-again-click-here.1522012/) and [auto-queue discussion](https://hypixel.net/threads/bedwars-auto-queue.4302998/). They show affordances/observed behavior only, not the internal queue transaction. No primary CubeCraft engineering source or public Hypixel matchmaking implementation is used as evidence here. No private/proprietary implementation claims are made.
 
-> "We have two types of dedicated machines, one of them is meant for mini game servers … and the
-> other one is meant for mega game servers (UHC, Pit, etc). **Each one of our mini boxes runs 20
-> instances, while each mega runs 5 instances**." **[DOC]**
+## 4. Paper 1.21.1 compatibility matrix
 
-> "We run a highly modified version of Spigot … it'll always struggle to run under harsh conditions
-> simply because it was not meant to." **[DOC]**
+| Need | API evidence | Safe design interpretation |
+|---|---|---|
+| Create/load world | `WorldCreator#createWorld()` appears in [Paper API 1.21.1](https://jd.papermc.io/paper/1.21.1/org/bukkit/WorldCreator.html). | Invoke on main thread; do not assume an async world-create API. |
+| Chunk preparation | `World#getChunkAtAsync` overloads appear in [Paper API 1.21.1](https://jd.papermc.io/paper/1.21.1/org/bukkit/World.html). | Request async chunk load/generation only; do not touch returned chunks/blocks off-thread. Marshal continuation to main and revalidate lifecycle. Bounded synchronous preparation remains possible but must be measured. |
+| Teleport after ready | `Entity#teleportAsync(Location)` appears in [Paper API 1.21.1](https://jd.papermc.io/paper/1.21.1/org/bukkit/entity/Entity.html). | Await Boolean success; commit membership only on main thread after success. |
+| World identity/unload | `World#getUID`, `World#getWorldFolder`, and `Server#unloadWorld` are public Bukkit/Paper APIs in the 1.21.1 reference. | Require UUID + owner metadata + canonical path; unload on main and inspect result before deletion. |
+| Scheduling | [Paper scheduler docs](https://docs.papermc.io/paper/dev/scheduler/) distinguish synchronous and asynchronous work. | No Bukkit world/player/state mutation in async work. Never block main thread on Future or file/network I/O. |
 
-> "[In Murder Mystery maps] ArmorStands were not being marked as Invulnerable, thus taking damage
-> every single tick over hundreds of entities which caused our TPS to topple down **and affect other
-> instances within the same box**." **[DOC]**
+**Compatibility conclusion:** API availability for these architectural operations in Paper 1.21.1 is documented. This does not certify the whole existing plugin or future code because `pom.xml` and bundled compile API target 1.21.4. Proper minimum claim requires compiling against 1.21.1 API, then running world creation/chunk preparation/teleport/unload/recovery on actual Paper 1.21.1. Current code comments cite Paper 1.21.1-128; historical live reports were not reproduced in this review.
 
-Reading these three together gives the important structural facts:
+## 5. Topology evidence and implications
 
-* One *process* hosts one match instance. Twenty processes per machine. **[DOC]** + **[INF]**
-* Instances on the same machine **do** share CPU, so a pathology in one can hurt its neighbours —
-  Hypixel treats that as a bug class ("limit the CPU usage per mini to 5%") **[DOC]**. This is
-  directly relevant to us: putting many matches in one JVM means one misbehaving match can degrade
-  all of them, with no process boundary to contain it.
-* Hypixel states plainly that their system was **not** built for the dynamic scaling people assume:
-  "the system we have was **not** designed for the kind of scaling that some people were led to
-  believe we have … this process doesn't fall under automated deployment or a cloud solution"
-  **[DOC]**. So: do not copy "hyperscale" claims from community write-ups.
+### Approved Option B
 
-An encyclopaedic secondary source (Grokipedia) additionally describes BungeeCord proxies handling
-load balancing across thousands of machines and a Chicago data centre
-<https://grokipedia.com/page/Hypixel> **[DOC-secondary]**. Treated as corroboration only — the
-primary blog above is what I rely on.
+The user approved the target: configurable existing Hub or Minigames frontend hosts the Citizens NPC; Velocity routes players to exactly one dedicated Mace Roulette Paper backend; that single backend JVM hosts all concurrent logical instances. Option A is not selected. The specific frontend remains an operator setting. [REQ]
 
-### 2.2 Lobby → game entry, as players experience it
+The plugin-message docs describe directions and server send acceptance; native BungeeCord channel support is configurable. A successful send is not arrival proof. Velocity public API exposes connection requests; their result must not be conflated with backend admission. Pin and validate exact Velocity version and status mapping. [API] [Velocity plugin messaging](https://docs.papermc.io/velocity/dev/plugin-messaging/), [Velocity Player API 3.0.0](https://jd.papermc.io/velocity/3.0.0/com/velocitypowered/api/proxy/Player.html), [ConnectionRequestBuilder 3.0.0](https://jd.papermc.io/velocity/3.0.0/com/velocitypowered/api/proxy/ConnectionRequestBuilder.html).
 
-From the Hypixel Wiki, *Hypixel Network* <https://hypixel.minecraft.wiki/w/Hypixel_Network> **[OBS]**:
+**Protocol implication:** use a small Velocity coordinator for request correlation and source/target validation. A backend app admission/return acknowledgement is separate from message send, connection request and target connection. Frontend never owns matches; active backend matches do not depend on frontend uptime. No exactly-once transfer guarantee under abrupt failure.
 
-> "They can be accessed through the Game Menu, where the player will be warped to the game's lobby,
-> or through play commands. … Each lobby houses **NPCs which players can interact with to start
-> playing the game**."
+## 6. Mace Roulette source evidence to carry into architecture
 
-So there are two entry points into the same matchmaking pool: an **NPC** and a **command**
-(`/play bwsolo`). Our design should mirror this — the NPC is a *source of an intent*, not a special
-case with its own logic. One code path, many entry points.
+- `MaceRoulettePlugin` constructs one `GameManager`, `ArenaManager`, `LobbyManager`, `CloneManager`, `MaceManager`, `MovementFreeze`, `EliminationManager` and `UIManager`; one global periodic task ticks game and freeze services. [CODE]
+- `GameManager` owns queue/tasks/session/state and accesses global plugin getters. `MatchSession` is useful pure per-match data. [CODE]
+- `UIManager.broadcast`/`broadcastRaw` and `hideBossBarAll` loop all online players; `SwapManager` loops online players for effects. `PacketCloneRenderer.sendToAll()` fans fake-profile/entity packets to every online player. [CODE]
+- `BlockJournal` format 1 is name-based/direct-save and has the recovery weaknesses in [CODEBASE_AUDIT.md](CODEBASE_AUDIT.md). It is not ownership-verifying crash recovery.
+- `plugin.yml` soft-depends on SkinsRestorer; Citizens is not wired. `config.yml` has one arena and lobby and no pool limit. Build API is 1.21.4; code comment references Java 21/Paper 1.21.1.
 
-Parties are a network-level mechanic: `/party invite`, `/party warp` **[OBS]**. Not required by our
-Phase 0 scope, but the allocation function must be *shaped* so an atomic multi-player claim can be
-added later without rewriting it (see ARCHITECTURE §7.4).
+## 7. Deployment packaging comparison
 
-### 2.3 Post-elimination flow — the actual player-facing objects
+Current `MaceRoulettePlugin.onEnable()` unconditionally creates gameplay managers, prepares arena/lobby, registers listeners and schedules global game tick. The current jar has no role switch or Citizens integration. Copying today's JAR to a Hub would initialize game/world code there and is unsafe. [CODE]
 
-This is the strongest evidence I found for requirement F, because it is corroborated by several
-independent first-hand accounts.
+Compare (1) one distributable Paper JAR with mutually exclusive early `frontend`/`backend` roles, or (2) minimal frontend bridge plus backend match JAR. Prefer (1) only after role gating and optional Citizens classloading/startup tests pass; otherwise split. Citizens is required only on frontend. Both deployment shapes need a Velocity coordinator for correlated destination/application outcomes. Coordinator owns routing, not matchmaking. [INFERENCE/RECOMMENDATION]
 
-* Bed Wars / SkyWars: on death you receive **a piece of paper in hotbar slot 8 and a bed in slot 9**;
-  right-click the paper to be sent to a new game, right-click the bed to return to the lobby
-  <https://hypixel.net/threads/do-you-want-to-play-again-click-here.1522012/> **[OBS]**
-* The paper was originally granted to *every* death, which caused a real bug: a player who still
-  had a bed (i.e. was not yet eliminated) could right-click it mid-fight. Hypixel staff replied
-  "This is a bug, we are resolving this now."
-  <https://hypixel.net/threads/remove-play-again-paper-at-bed-wars.974396/> **[OBS]**
-* SkyWars additionally offers a clickable chat line "You died! Do you want to play again? Click
-  here!" that sends you straight into another game
-  <https://hypixel.net/threads/do-you-want-to-play-again-click-here.1522012/> **[OBS]**
-* "Auto queue" exists as an opt-in: if a slot is found you are re-queued automatically, otherwise
-  you land in the lobby <https://hypixel.net/threads/bedwars-auto-queue.4302998/> **[OBS]**
+## 8. Evidence that is deliberately not a guarantee
 
-Three lessons for us:
+- Main-thread ownership prevents races only if all Bukkit-facing callbacks are marshalled correctly; it does not itself isolate output or prove task ownership.
+- Async chunk load/teleport capabilities do not prove a newly created world's spawn is ready or that a callback cannot race with reset. Revalidate lifecycle.
+- World UUID/marker/path checks prove ownership only under trusted filesystem and correct marker writing; they cannot overcome malicious replacement/corruption.
+- Atomic rename/flush varies by operating system/filesystem. Preserve recovery evidence and fail closed when validation is uncertain.
+- Packet capture proves captured packet routing, not human-visible correctness for every client, proxy, skin plugin or Minecraft patch.
 
-1. **Grant the Play Again item only on true elimination**, never on a respawn that the player can
-   still recover from. The 2017 Hypixel bug is exactly the failure mode requirement F warns about
-   ("do not create a system that accidentally allows eliminated players to re-enter").
-2. A **hotbar item** is the expected affordance; a chat click line is a good secondary.
-3. If no match is available, the *correct* behaviour is to send the player to the lobby — not to
-   silently drop them. This aligns with our "if no lobby is available, create one" rule, which is
-   strictly better than Hypixel's fallback for our scale.
+## 9. Phase 1 official API checks — 2026-12-08
 
-### 2.4 What is *not* publicly known
+These exact docs were fetched during Phase 1 design. Velocity Javadocs are **3.3.0 API pages**, not a selected deployed Velocity version; Citizens API Javadocs are a moving current snapshot, not a pinned compatible artifact.
 
-Hypixel has not published its matchmaking internals — the packet format between lobby servers and
-game servers, the exact queue data structure, or how it resolves a click race. I will not claim to
-know them. Everything above is either from their blog, their wiki, or player observation.
+- **Connection request:** `ConnectionRequestBuilder#connect()` returns a future result after the user has logged on; the documented statuses include `SUCCESS`, `ALREADY_CONNECTED`, `CONNECTION_IN_PROGRESS`, `CONNECTION_CANCELLED` and `SERVER_DISCONNECTED`. This is transport/server connection status, not Paper admission. [API] [ConnectionRequestBuilder 3.3.0](https://jd.papermc.io/velocity/3.3.0/com/velocitypowered/api/proxy/ConnectionRequestBuilder.html), [Status 3.3.0](https://jd.papermc.io/velocity/3.3.0/com/velocitypowered/api/proxy/ConnectionRequestBuilder.Status.html).
+- **Message source/security:** `PluginMessageEvent` can be sent from client `Player` or backend `ServerConnection`; it provides source, target, identifier, payload and a resulted `ForwardResult`. Velocity's official guide shows marking a private channel handled and explicitly warns that forwarding backend messages may allow a client to send arbitrary data pretending to be proxy-related. Design implication: handle first, reject client source, validate configured `ServerConnection` role/player association, request ID and allowlisted target. [API] [PluginMessageEvent 3.3.0](https://jd.papermc.io/velocity/3.3.0/com/velocitypowered/api/event/connection/PluginMessageEvent.html), [ForwardResult 3.3.0](https://jd.papermc.io/velocity/3.3.0/com/velocitypowered/api/event/connection/PluginMessageEvent.ForwardResult.html), [plugin messaging guide](https://docs.papermc.io/velocity/dev/plugin-messaging/).
+- **Target connection context:** `ServerConnectedEvent` is documented after successful connection to target and de-establishment of previous connection; `ServerConnection` exposes associated player/server and plugin-message sink. A candidate coordinator can correlate a one-use pending request by UUID and send a trusted request context over the new server connection, then wait for Paper application acknowledgement. Exact event ordering, backend join ordering and message delivery must be tested on the selected version; send acceptance still is not app success. [API] [ServerConnectedEvent 3.3.0](https://jd.papermc.io/velocity/3.3.0/com/velocitypowered/api/event/player/ServerConnectedEvent.html), [ServerConnection 3.3.0](https://jd.papermc.io/velocity/3.3.0/com/velocitypowered/api/proxy/ServerConnection.html).
+- **Citizens:** current Javadocs expose `NPC#getId()`, `NPC#getUniqueId()` and right-click events. Official Citizens API guide says wait for `CitizensEnableEvent`/`CitizensLoadEvent` before using CitizensAPI and explains plugin `depend`/`softdepend` setup. Citizens' supported-version page stresses patch-specific, changing support. This does not establish that a specific Citizens JAR supports the chosen Paper build or that backend classloading is lazy-safe. [API] [Citizens API guide](https://wiki.citizensnpcs.co/API), [NPC Javadocs](https://jd.citizensnpcs.co/net/citizensnpcs/api/npc/NPC.html), [NPCRightClickEvent](https://jd.citizensnpcs.co/net/citizensnpcs/api/event/NPCRightClickEvent.html), [Supported Versions](https://wiki.citizensnpcs.co/Supported_Versions), [Paper plugin metadata](https://docs.papermc.io/paper/dev/plugin-yml/).
+- **Paper 1.21.4 cross-check:** the 1.21.4 `WorldCreator` page also documents `createWorld()`; 1.21.4 is the current Maven/bundled API line in this repository. The Phase 1 proposal uses 1.21.1 as a candidate floor because project comments cite it, but no API diff/compile/live test was run. [API] [WorldCreator 1.21.4](https://jd.papermc.io/paper/1.21.4/org/bukkit/WorldCreator.html).
 
----
-
-## 3. CubeCraft and other networks
-
-I was **not** able to obtain primary engineering documentation from CubeCraft during this phase.
-Their public material is player-facing (game pages, store, changelogs) and I found no engineering
-blog describing instance management. I am recording that limitation rather than inventing detail.
-
-What *is* safely generalisable across established networks, and is corroborated by the BedWars1058
-code below:
-
-* Games are entered from a hub via NPCs and/or commands. **[OBS]**
-* A game server runs one match at a time and is reusable after a reset. **[CODE]** via BedWars1058,
-  **[INF]** for the large networks.
-* Elimination offers "play again" / "return to hub". **[OBS]** at Hypixel.
-
-**Limitation recorded:** no CubeCraft-specific architectural evidence. If the user wants it, it
-needs a separate research pass (their developer docs may exist but were not reachable/available to
-a public search from this environment).
-
----
-
-## 4. BedWars1058 — the closest open-source reference
-
-Repository: <https://github.com/andrei1058/BedWars1058> — **GPL-3.0**, 1,644 commits, last push
-2026-12-02, 399 stars, not archived. Files below were read from `master` via the GitHub contents
-API.
-
-### 4.1 Arena state machine — four states
-
-`bedwars-api/.../arena/GameState.java` **[CODE]**:
-
-```java
-public enum GameState {
-    waiting, starting, playing, restarting
-}
-```
-
-Four states, not eight. Note the deliberate absence of an explicit "full" or "resetting" state:
-fullness is derived from `players.size() == maxPlayers`, and `restarting` doubles as the reset
-state. **This is a useful lesson for us**: our design should not multiply states without need. My
-proposed set is `WAITING / COUNTDOWN / RUNNING / ENDING / RESETTING / DESTROYED` — one more than
-theirs because we add an explicit `DESTROYED` (needed for dynamic instance GC) and separate
-`ENDING` (needed for the winner/spectator window).
-
-### 4.2 Player allocation — what they do, and why we must differ
-
-`Arena.joinRandomArena(Player)` and `getSorted(List<IArena>)` **[CODE]**:
-
-```java
-public static boolean joinRandomArena(Player p) {
-    List<IArena> arenas = getSorted(getArenas());
-    ...
-    for (IArena a : arenas) {
-        if (a.getPlayers().size() == a.getMaxPlayers()) continue;
-        if (a.getMaxPlayers() - a.getPlayers().size() >= amount) {
-            if (a.addPlayer(p, false)) break;
-        }
-    }
-    return true;
-}
-```
-
-and the comparator **[CODE]**:
-
-```java
-sorted.sort(new Comparator<>() {
-    public int compare(IArena o1, IArena o2) {
-        if (o1.getStatus() == starting && o2.getStatus() == starting)
-            return Integer.compare(o2.getPlayers().size(), o1.getPlayers().size());  // MOST populated first
-        else if (o1.getStatus() == starting && o2.getStatus() != starting) return -1;
-        ...
-        else if (o1.getStatus() == waiting && o2.getStatus() == waiting)
-            return Integer.compare(o2.getPlayers().size(), o1.getPlayers().size());  // MOST populated first
-        ...
-    }
-});
-```
-
-Findings:
-
-* It is **not** random despite the name — it is "active countdown first, then waiting, then the
-  most populated of those, then the first with room". **[CODE]**
-* It **prefers filling the most populated arena** — deliberately, to concentrate players and start
-  games faster. **[CODE]**
-* Our requirement C forbids both of those: *"Do NOT prefer the most populated lobby. Do NOT use
-  random allocation. Sort by numeric lobby id ascending."*
-* **Therefore BedWars1058's allocator is not reusable.** This is an important negative result: a
-  mature project solved a similar-looking problem differently, and our specification deliberately
-  diverges. The divergence is defensible — for a small install, lowest-id-first gives predictable,
-  explainable behaviour ("you always fill lobby 1 first, then 2"), which is far easier to test and
-  to reason about under load. I recommend keeping requirement C and saying so in the docs.
-
-A genuine flaw worth learning from: `joinRandomArena` **returns `true` unconditionally**, even when
-the loop found no arena and never called `addPlayer` **[CODE]**. The caller in `CmdJoin` therefore
-plays the "join-allowed" sound for a player who joined nothing. Our allocator must return an
-explicit result (`ASSIGNED(instanceId)` / `NO_CAPACITY` / ...) rather than a boolean that can lie.
-
-### 4.3 Arena reset — world-level, via a pluggable adapter
-
-`Arena.restart()` **[CODE]**:
-
-```java
-public void restart() {
-    if (getRestartingTask() != null) getRestartingTask().cancel();
-    if (getStartingTask() != null) getStartingTask().cancel();
-    if (getPlayingTask() != null) getPlayingTask().cancel();
-    ...
-    Bukkit.getPluginManager().callEvent(new ArenaRestartEvent(getArenaName(), getWorldName()));
-    for (Player inWorld : getWorld().getPlayers()) {
-        inWorld.kickPlayer("You're not supposed to be here.");
-    }
-    BedWars.getAPI().getRestoreAdapter().onRestart(this);
-    destroyData();
-}
-```
-
-Observations that directly inform our design:
-
-* **Tasks are cancelled by name, per arena** — `restartingTask`, `startingTask`, `playingTask`.
-  Ownership of tasks is explicit and per-arena. That is the same discipline our multi-match engine
-  needs (requirement E: "no match may cancel another match's tasks").
-* **Anyone still in the world is kicked**, not teleported away politely. Heavy-handed, but it
-  guarantees no stray player is in a world being restored.
-* **Restoration is delegated**: `getAPI().getRestoreAdapter().onRestart(this)`. The core does not
-  know how worlds are restored. **[CODE]**
-* There is a repository module literally named `resetadapter_aswm`, `resetadapter_slime`, and
-  `resetadapter_slimepaper` **[CODE]** — i.e. SlimeWorldManager / AdvancedSlimeWorldManager
-  adapters. Slime-format worlds are an external, high-performance world-storage format.
-
-**Conclusion for us:** the mature answer to "reset an arena" is *not* a giant block journal. It is
-"restore a whole world from a pristine source". Our existing `BlockJournal` is a fine, cheap,
-lower-tech version of the same idea (record and undo only the blocks we actually touched), and it is
-already proven by our own tests. See ARCHITECTURE §9.3 for the recommended hybrid.
-
-### 4.4 NPC → game binding
-
-`support/citizens/JoinNPC.java` **[CODE]**:
-
-```java
-public static HashMap<Integer, String> npcs = new HashMap<>();   // numeric Citizens NPC id -> arena group
-public static HashMap<ArmorStand, List<String>> npcs_holos = new HashMap<>();
-```
-
-* The mapping key is the **Citizens numeric id**, not the display name. **[CODE]**
-* The NPC is created as a Player-type Citizens NPC, `setProtected(true)` so players cannot kill or
-  push it, and its name is set to `""` with holograms above it. **[CODE]**
-* Citizens support is a runtime toggle: `setCitizensSupport(boolean)` — it *registers/unregisters the
-  `/bw npc` subcommand* depending on whether Citizens is present. **[CODE]** Graceful degradation is
-  treated as a first-class concern.
-
-Our `/mrnetwork npc` should follow the same shape: bind by NPC identity, keep the name cosmetic,
-degrade gracefully if Citizens disappears.
-
-### 4.5 Player visibility between concurrent games
-
-`listeners/joinhandler/JoinListenerMultiArena.java` **[CODE]**:
-
-```java
-for (Player online : Bukkit.getOnlinePlayers()){
-    if (Arena.isInArena(online)) {
-        BedWars.nms.spigotHidePlayer(online, p);
-        BedWars.nms.spigotHidePlayer(p, online);
-    } else {
-        BedWars.nms.spigotShowPlayer(online, p);
-        BedWars.nms.spigotShowPlayer(p, online);
-    }
-}
-```
-
-Even though each arena has its own world, they still **hide players from other arenas** at the
-packet level. **[CODE]**
-
-This is directly relevant to our clone system. Our clones are **packet-only fake entities, not real
-entities**. Bukkit's per-player hide/show does not apply to them at all. So "hide other matches'
-players" solves nothing for us — we must make the clone renderer **target-aware** instead. That is a
-concrete, non-obvious difference between our architecture and BedWars1058's, and it is called out as
-a refactor in CODEBASE_AUDIT §5.
-
-### 4.6 Post-game sequence
-
-`arena/tasks/GameRestartingTask.java` **[CODE]** shows the ending is a real, timed phase, not a hard
-cut:
-
-* A countdown initialised to `config.getInt(RESTART) + 5` **[CODE]** — an admin-configured wait plus
-  a 5-second grace, run on a 20-tick timer.
-* Sounds are played to `arena.getPlayers()` **and** `arena.getSpectators()` separately **[CODE]** —
-  spectators are a first-class audience, which supports our requirement that a non-choosing
-  eliminated player stays as a spectator until the match ends.
-* Optional behaviour to teleport spectators to a random living player, and to re-show eliminated
-  players (they were hidden) so they can watch the finale **[CODE]**.
-
-Our `ENDING` phase should be a real state with a configurable duration, not an immediate `RESETTING`.
-
----
-
-## 5. Paper / Folia threading model
-
-This matters because requirement E (match isolation) is fundamentally a *scheduling* property.
-
-### 5.1 Paper is single-threaded per server
-
-Paper is described by PaperMC's own Folia README as **single threaded**, and "can be viewed as one
-giant 'region' that encompasses all chunks in all worlds"; the Bukkit Scheduler "inherently relies on
-a single main thread" **[DOC]** — <https://github.com/PaperMC/Folia>.
-
-Consequences for us, stated plainly:
-
-* All match logic for **all** matches runs on **one thread**. There is no parallelism to exploit
-  between matches, and no data race *inside* match state if we stay on that thread. **[DOC]+[INF]**
-* Therefore our isolation problem is **not** thread-safety. It is **ownership**: every mutable
-  field, every scheduled task, every entity, and every block write must belong to exactly one match,
-  and every broadcast must be filtered to that match's audience. Getting "isolated" here means
-  getting *ownership* right, not adding locks.
-* The existing plugin already declares `folia-supported: false` in `plugin.yml` — correct, and we
-  should keep it until someone genuinely ports it.
-
-### 5.2 Task scheduling and shutdown
-
-* `Bukkit.getScheduler().runTaskTimer(plugin, ...)` returns a `BukkitTask` which must be cancelled
-  explicitly; a leaky task keeps firing after a match ends. Our existing `GameManager` already keeps
-  a `Set<BukkitTask> tasks` and cancels them — good pattern, just needs to become per-instance.
-* On plugin disable, the scheduler cancels tasks, but **cleanup that must happen before shutdown**
-  (restoring arenas, saving journals) does not happen automatically. Our `onDisable` currently calls
-  `game.shutdown()`; with N matches this must become a loop over all instances.
-
-### 5.3 Teleportation
-
-`Entity#teleport` loads chunks **synchronously** and blocks; `teleportAsync` loads them
-asynchronously and completes the future on the main thread
-<https://docs.papermc.io/paper/dev/entity-teleport/> **[DOC]**.
-
-For us: teleporting a player into a freshly created arena world will trigger chunk generation/load.
-If that happens synchronously on the main thread the server freezes for everyone. Therefore
-**arena world preparation and the player teleport into it must be asynchronous-safe**, or the arena
-must be pre-warmed before a player is assigned to it. This is a real design constraint, not a
-footnote — see ARCHITECTURE §9 and OPEN_DECISIONS #3.
-
-### 5.4 Folia
-
-Folia replaces the single main thread with per-region tick loops; the Bukkit Scheduler does not work
-there, `Entity#teleport` is gone in favour of `teleportAsync`, and **all scoreboard API is
-considered broken** **[DOC]** (Folia README; corroborated by
-<https://pluginanalytics.dev/blog/make-plugin-folia-compatible/>). Folia only loads plugins that set
-`folia-supported: true`.
-
-**Recommendation: stay on Paper, keep `folia-supported: false`.** Our whole game model assumes a
-single main thread and a shared scoreboard/boss bar. Folia's broken scoreboard API alone rules it out
-for a UI-heavy minigame, and its parallel regions would turn our "ownership" problem into a genuine
-data-race problem for no benefit at our scale.
-
----
-
-## 6. World isolation on one backend — evidence
-
-This is the crux of the "multiple simultaneous matches on one Paper backend" requirement.
-
-### 6.1 The world-per-arena pattern is the community standard
-
-A widely-referenced StackOverflow answer on minigame map rollback
-<https://stackoverflow.com/questions/76800297/spigot-api-minigame-map-rollback-using-world-unload-method>
-states **[DOC-community]**:
-
-> "The normal way to achieve what you're after is to keep a clean copy of your arena world on disk.
-> Then, when you want to reset the arena, you delete the current world and copy over the clean
-> version to the server."
-
-with the pattern: teleport players out → `Bukkit.unloadWorld(world, false)` (do **not** save) → delete
-the world folder → copy the pristine folder back → `createWorld` again.
-
-The same thread documents the trap people fall into: assuming `world.setAutoSave(false)` is a
-rollback mechanism. It is not.
-
-### 6.2 `setAutoSave(false)` is not "don't persist"
-
-Two PaperMC bug reports are decisive here:
-
-* <https://github.com/PaperMC/Paper/issues/9800> — "World#setAutoSave(false) does not disable
-  incremental save completely". PaperMC member `electronicboy` replies that this **aligns with
-  vanilla behaviour** and there is "generally little inclination to break from this" **[DOC]**.
-* <https://github.com/PaperMC/Paper/issues/13056> — closing a world's autosave on a freshly created
-  world caused **chunk holders to get stuck**, i.e. a memory leak. Resolved as *works as intended*;
-  the reporter was told it was a plugin-system misunderstanding **[DOC]**.
-
-**Conclusion:** never build arena isolation on `setAutoSave(false)`. It neither guarantees the world
-is discarded nor is it free. Copy-from-pristine or undo-the-edits are the honest options.
-
-### 6.3 Memory cost of many loaded worlds
-
-Hypixel's blog warns explicitly: *"a few maps were holding hard references to Worlds, which is one of
-the worst things you can keep loaded in memory due to all the data it has"* **[DOC]**. A loaded
-`World` holds its chunk data, entities, and block-tick queues.
-
-**Inference [INF]:** N simultaneously loaded worlds costs N × (spawn-area chunks + entities), which
-is fine for our scale (a handful of matches) but is the first thing that will hurt at scale. It also
-means *unloading* isn't optional bookkeeping — it's the memory strategy.
-
-### 6.4 What this implies for us
-
-| Option | Evidence | Verdict |
-| --- | --- | --- |
-| One world per match instance, copy-from-pristine reset | Community standard **[DOC-community]**, used by BedWars1058 via world adapters **[CODE]** | **Recommended** — strong isolation, uses vanilla world loading correctly |
-| Spatially separated arenas in one shared world | No public reference found; would need custom block-undo per region | **Viable fallback**, cheapest to start, weakest isolation |
-| One process per match | Hypixel's actual model **[DOC]** | Correct at Hypixel scale; **rejected for Phase 1** by the agreed constraint (no per-match Paper server) |
-
----
-
-## 7. Licensing — a hard constraint that shapes the dependency list
-
-Licences were read from the GitHub API (which reports the repository's declared SPDX id) and, where
-the id was ambiguous, from the licence file itself.
-
-| Project | Licence | Maintained | Relevance | Usable? |
-| --- | --- | --- | --- | --- |
-| **BedWars1058** | **GPL-3.0** | Yes (2026-12) | Reference only | **Copy no code.** Linking/shipping derivative code would force GPL on us. |
-| **Citizens2 / CitizensAPI** | **OSL-3.0** | Yes (2026-12) | NPC binding | **Yes** as a `softdepend`/compile-only API. OSL is not copyleft-viral across process/API boundaries in the way GPL is. |
-| **WorldEdit** | **GPL-3.0** | Yes | Not needed | **Avoid.** We do not need schematic paste and it would drag GPL into the product. |
-| **FastAsyncWorldEdit** | **GPL-3.0** (`LICENSE.txt` = WorldEdit licence) | Yes | Not needed | **Avoid**, same reason. |
-| **Paper API** | GPL-3.0 + MIT-ish API | Yes | Compile target | Compile against it (`provided`), never shade it. Standard practice. |
-| **Velocity** | **GPL-3.0** | Yes (2026-12) | Optional proxy | Ship **no** Velocity plugin; use plugin messaging instead (§8). |
-| **Adventure** | MIT | Yes | Text/UI | Already in use. |
-
-**This table is load-bearing.** It is the reason the recommended architecture uses *plugin messaging*
-(`Connect`) rather than a Velocity plugin: plugin messaging needs no GPL-3.0 proxy-side component and
-no proxy plugin at all.
-
----
-
-## 8. Cross-backend transfer — the two real options
-
-Requirement: eliminated players and finished matches must be able to return to a configurable
-destination ("Hub" or "Minigames"), which may be a different backend behind Velocity.
-
-### 8.1 Option A — BungeeCord plugin messaging
-
-Velocity ships `BungeeCordMessageResponder` in the proxy
-(`proxy/.../connection/backend/BungeeCordMessageResponder.java`) **[CODE]**, which implements these
-subchannels **[CODE]**:
-
-```
-GetPlayerServer, ForwardToPlayer, Forward, Connect, ConnectOther, IP, PlayerCount,
-PlayerList, GetServers, Message, MessageRaw, GetServer, UUID, UUIDOther, IPOther,
-ServerIP, KickPlayer, KickPlayerRaw
-```
-
-`Connect` is exactly what we need: a backend plugin sends one plugin message on the legacy
-`BungeeCord` channel and the proxy moves the player.
-
-* **Needs no proxy plugin.** **[CODE]**
-* **Works on Paper 1.21.1** via `Player#sendPluginMessage` + `Messenger` registration. **[DOC]**
-* Requires `bungee-plugin-message-channel` to be allowed on the backend
-  (`spigot.yml`/`paper-global.yml` `proxies.bungee-cord`), which is a documented server setting.
-* **Failure mode is silent** if the proxy isn't there: the message goes nowhere and the player stays
-  put. Our code must therefore verify the channel is registered *and* have a timeout/fallback.
-
-### 8.2 Option B — a Velocity plugin using `createConnectionRequest`
-
-`Player#createConnectionRequest(RegisteredServer server)` returning a `ConnectionRequestBuilder`,
-plus `getCurrentServer(): Optional<ServerConnection>` — both verified in
-`api/.../velocity/proxy/Player.java` **[CODE]**.
-
-* Strictly more capable (can read backend state, can implement a broker, can enforce server lists).
-* **Requires shipping a plugin inside Velocity** — a GPL-3.0 codebase. Whether merely *running* an
-  unmodified Velocity is fine (yes) versus *linking against and distributing* Velocity classes
-  (GPL obligations apply) is the distinction that matters. We would be creating a second artifact,
-  a second deployment path, and a second thing to keep in sync.
-* Not needed for Phase 1, where the match backend is a single server.
-
-**Recommendation: Option A (plugin messaging) for Phase 1–2, and only add Option B if a broker
-becomes necessary** (e.g. genuinely multiple match backends needing global fairness). Recorded as
-OPEN_DECISIONS #1.
-
----
-
-## 9. Approach comparison for our own dependency choices
-
-The instruction was explicit: do not choose a framework just because it reduces initial coding
-effort, and do not add unnecessary dependencies.
-
-| Candidate | Do we need it? | Why / why not |
-| --- | --- | --- |
-| **BedWars1058** | No | GPL-3.0; designed around its own arena/team/shop model and *random* allocation. Its ideas are valuable (state machine, restore adapter, NPC-by-id) — its code is unusable. |
-| **Citizens** | **Yes** | Already installed, OSL-3.0, has exactly the events we need (`NPCRightClickEvent`, `NPCSelectEvent`), and requirement A mandates it. |
-| **WorldEdit / FAWE** | **No** | GPL-3.0, and we need no schematic editing. Our arena is *generated procedurally from math* (`ArenaPlan`, `CircleGeometry`) — we never paste a schematic. Adding WE would be pure liability. |
-| **SlimeWorldManager / ASWM** | **No (for now)** | Only worth it if world copy cost becomes the bottleneck. It is a heavy dependency for a plugin whose arena is a procedurally generated disc. Reconsider in a later phase, behind an adapter interface mirroring BedWars1058's. |
-| **A minigame framework** | **No** | Found no framework that provides dynamic instance allocation with deterministic id ordering, match isolation, and clone-compatible rendering. Adopting one would mean conforming our proven gameplay engine to its model — high risk to working code. |
-| **Velocity plugin** | **No (Phase 1)** | See §8. |
-| **FAWE/FastAsync** | No | Same as WorldEdit. |
-
-**Inference [INF]:** the smallest safe dependency set is *Citizens (API only) + what we already
-have*. Everything else in this design is plain Paper API.
-
----
-
-## 10. Verification status of this research
-
-### Verified
-* Hypixel instance-per-process model and per-instance CPU contention — their own blog. **[DOC]**
-* Hypixel Play Again / Back to Lobby item behaviour and the historical "paper on every death" bug —
-  multiple independent player reports. **[OBS]**
-* BedWars1058 state machine, allocator, restart procedure, NPC keying, cross-arena player hiding,
-  post-game task — read from source. **[CODE]**
-* Citizens event types and `getId()`/`getUniqueId()`. **[CODE]**
-* Velocity `Connect` subchannel and `createConnectionRequest` signature. **[CODE]**
-* Licences of every project above. **[CODE]**
-* Paper single-threaded model, `teleport` vs `teleportAsync`, Folia differences. **[DOC]**
-* `setAutoSave(false)` is not a rollback mechanism — two PaperMC issues. **[DOC]**
-* World-copy rollback pattern — community answer. **[DOC-community]**
-
-### Inferred (not proven)
-* That Hypixel runs exactly one match per process (the blog says "20 instances per box"; "instance"
-  is not defined in that sentence). **[INF]**
-* That N loaded worlds is affordable at our scale. **[INF]**
-* That our procedural arena can be regenerated deterministically rather than restored from a
-  snapshot. **[INF]** — must be *measured*, see TEST_PLAN §5.
-
-### Unverified / unavailable
-* CubeCraft internal architecture — no public engineering documentation found.
-* Hypixel's matchmaking internals and inter-server protocol — not public, not claimed.
-* Paper docs pages (`docs.papermc.io`) were **not reachable from this sandbox**; Paper facts above
-  come from the Folia README, PaperMC GitHub issues, and search-result excerpts of papermc docs.
-  Where a claim rests only on a search excerpt it is marked **[DOC]** but should be re-checked
-  against the live docs before implementation.
+No code was compiled against these pages, no server/proxy/Citizens build was launched, and no callback ordering or runtime behavior was verified. See [PHASE1_TECHNICAL_DESIGN.md](PHASE1_TECHNICAL_DESIGN.md) for proposed protocol and gates.

@@ -1,776 +1,142 @@
-# Mace Roulette Network — Architecture
+# Mace Roulette Network — Target Architecture
 
-Phase 0, document 3 of 6.
+> **Current decision gate (Phase 2.2, 2026-12-08):** [`PHASE2_2_ARCHITECTURE_DECISION_GATE.md`](PHASE2_2_ARCHITECTURE_DECISION_GATE.md) is the current disposition. Architecture is not cleared for implementation: control-plane, fake-ID/client lifecycle, playerdata authority, compatibility, recovery/cleanup, and operations gates remain open. This is documentation, not implementation authorization.
+>
+> **Phase 1.6 correction notice:** Where historical proposal detail conflicts, use [`PHASE1_CORRECTED_ARCHITECTURE.md`](PHASE1_CORRECTED_ARCHITECTURE.md), especially pre-transfer reservation, durable staged player restore, legacy journal quarantine, packet audience/ID lifecycle, cleanup/`READY`, optional Citizens linkage and saga restart ownership. Fixed Option B requirements are unchanged; historical audit/review documents remain unchanged.
 
-**Status: PROPOSAL. Nothing here is implemented.** This document is for review and approval before
-any code changes.
+**Status:** Option B topology and one-backend-JVM hosting are user-approved constraints. This is a Phase 1 design proposal, not implementation authorization. No runtime code/configuration is changed by this document. Detailed rationale, class mapping, transaction sequences, API evidence, test matrix and risks are in [PHASE1_TECHNICAL_DESIGN.md](PHASE1_TECHNICAL_DESIGN.md).
 
----
+## 1. Fixed outcomes
 
-## 1. Design principles
+- Configurable existing Hub **or** Minigames Paper front end hosts the Citizens NPC and an entry bridge → Velocity → **exactly one dedicated Mace Roulette Paper backend**.
+- Every simultaneous logical match is a separate `MatchInstance` inside that same backend Paper JVM. Never create a server, process, container or Pterodactyl allocation per match.
+- Front end owns NPC binding and transfer intent only. It never owns queues, matchmaking, arenas, active match state, players' match membership, spectators or cleanup. The backend continues active matches if the frontend goes offline.
+- Backend owns all instance lifecycle, admission, worlds, arenas, state, entities, audiences, tasks, player snapshots, restoration and cleanup. Velocity coordinates transfers only; it never owns match state.
+- Bind NPC by Citizens numeric ID plus UUID, not display name. Select the lowest numeric instance ID currently eligible; no random/population preference.
+- Match capacity is 4–8 admitted players. Fourth committed admission starts countdown; late joins do not restart its deadline; dropping below four cancels; ninth is not admitted to a full instance. Every count UI displays actual admitted `n/8`; reservations do not count.
+- One main-thread-owned membership ledger. Reserve capacity before transfer/teleport but commit only after successful backend arrival, safe lobby teleport and current-token/readiness checks. Failure/quit/timeout releases exactly one reservation.
+- Independent instance resources and audiences; no match-scoped output or fake-player packets to `Bukkit.getOnlinePlayers()`.
+- A cleanup, world ownership or restoration failure quarantines the instance. Legacy `BlockJournal` is not trusted for recovery.
 
-1. **Preserve the working game.** The combat, clone, mace, elimination and geometry code is proven by
-   341 headless checks and 17 live packet-level suites. It gets *moved*, not rewritten.
-2. **Ownership over locking.** Paper is single-threaded (RESEARCH §5.1), so isolation is not a
-   concurrency problem — it is a *responsibility* problem. Every mutable thing has exactly one owner.
-3. **Explicit audiences, never "everyone".** A broadcast to `Bukkit.getOnlinePlayers()` is treated as
-   a defect in review. All player-facing output goes through a match's audience.
-4. **Deterministic allocation.** Requirement C, implemented literally, unit-tested.
-5. **Fail visibly, clean up completely.** Every state has an exit; every exit restores what it
-   touched.
-6. **No new heavyweight dependencies.** Citizens API only (RESEARCH §9).
-7. **Migration-ready, not migrated.** Single backend now, but no assumption that would block a second
-   backend later.
+## 1.1 Phase 2.2 decision status
 
----
+The approved Option B topology, single backend JVM, backend authority, lowest-eligible numeric ID, 4–8 admitted-player/countdown rules, `n/8` occupancy, source-excluding Play Again, safe no-capacity spectator, and failure-aware return behavior remain fixed. The gate retains backend reservation-before-transfer as the required design target, but the exact control channel is unresolved; no optimistic-transfer fallback, new service, port, or artifact is silently approved. The current source has no multi-instance/network implementation. No safe fake entity ID allocation/reuse strategy, exact Citizens/Paper/Velocity matrix, crash-safe player restore, journal durability, numeric instance cap, or runtime behavior is certified. See the Phase 2.2 gate and [OPEN_DECISIONS.md](OPEN_DECISIONS.md) for the owner approvals that block implementation.
 
-## 2. The central abstraction: `MatchInstance`
+## 2. Topology and ownership
 
-Everything follows from one idea. Today:
-
-```
-MaceRoulettePlugin
-  └── GameManager (one) → ArenaManager (one), LobbyManager (one), CloneManager (one), ...
-```
-
-Target:
-
-```
-MaceRoulettePlugin  (application root: config, messages, items, skins, stats, NPC binding)
-  ├── MatchRegistry            ← ordered collection of live instances
-  ├── LobbyAllocator           ← deterministic, atomic assignment
-  ├── InstanceFactory          ← creates a MatchInstance + its world/arena
-  ├── MatchMembership          ← Map<UUID, MatchInstance>  (the single source of truth)
-  └── MatchInstance #1..N      ← each owns its own collaborators
-        ├── MatchSession       (existing, unchanged)
-        ├── MatchEngine        (was GameManager)
-        ├── ArenaManager       (instance-scoped, own world + journal)
-        ├── LobbyManager       (instance-scoped, own world + journal)
-        ├── CloneManager       (instance-scoped, own audience)
-        ├── MaceManager        (instance-scoped)
-        ├── UIManager          (instance-scoped boss bar + audience)
-        ├── StateMachine       (existing, one per instance)
-        └── Set<BukkitTask>    (per instance)
-```
-
-**`MatchMembership` is the load-bearing safety property.** If a player can be in at most one
-`MatchInstance` by construction, then requirement E's "no match may affect another match's players"
-becomes structurally enforced rather than a matter of care.
-
----
-
-## 3. Instance identity, state machine, and lifecycle
-
-### 3.1 Identity
-
-* `instanceId`: a **monotonically increasing `int` starting at 1**, assigned at creation, never
-  reused within a server run.
-* Used for: deterministic allocation ordering (requirement C), world naming, journal file naming,
-  logging, admin commands, and diagnostics.
-* **Not** a UUID. The requirement is "sort by numeric ID ascending", which requires a *dense,
-  ordered* namespace. A UUID would make "the lowest available lobby" meaningless.
-* Because it is monotonic and never reused, sorting is a simple `int` comparison and there is no risk
-  of an old instance's stale state being picked up by a new one.
-
-`instanceId` is deliberately **not persisted across restarts**. On restart the network comes up
-clean (see §11). Persisting instance identity would imply resuming a match mid-round, which the
-required flow does not ask for and which would greatly complicate crash recovery.
-
-### 3.2 State machine
-
-```
-                 ┌──────────────────────────────────────────┐
-                 │                                          │
-   (created)     v                                          │
-        └──► WAITING ──(count >= min)──► COUNTDOWN ──────────┤
-                 ^                          │              │
-                 │                    (count < min)        │
-                 └──────────────────────────┘              │
-                                                            │
-                     COUNTDOWN ──(timer 0)──► RUNNING        │
-                                                │           │
-                                    (1 alive)   │           │
-                                                v           │
-                                             ENDING ────────┤
-                                                │           │
-                                                v           │
-                                            RESETTING       │
-                                                │           │
-                                    (verified)  │           │
-                                                v           │
-                                    ┌────► WAITING  (reuse) │
-                                    │                       │
-                                    └── DESTROYED ◄─────────┘  (idle/over cap/shutdown)
-```
-
-| State | Accepting joins? | Counts toward allocation? | Notes |
-| --- | --- | --- | --- |
-| `WAITING` | **Yes** (if `size < max`) | **Yes** | The only state that can be assigned |
-| `COUNTDOWN` | **Yes** (if `size < max`) — requirement D | **Yes** | Late arrival must not restart the timer |
-| `RUNNING` | **No** | No | A joiner is allocated elsewhere; eliminated players are *not* queued back automatically |
-| `ENDING` | No | No | Winner presentation window; spectators still attached |
-| `RESETTING` | **No** | **No** — explicitly required ("a lobby being reset must never be treated as available") | Restoring blocks/world and unloading |
-| `DESTROYED` | No | No | Terminal; removed from the registry; must have zero players, zero tasks, zero entities |
-
-Decision: **`COUNTDOWN` accepts joins.** Requirement D says "players may join during an active
-countdown if capacity remains" and "late arrivals must not unnecessarily restart the countdown".
-This is why `COUNTDOWN` is a separate state from `RUNNING` — the "joinable" predicate is
-`state ∈ {WAITING, COUNTDOWN} && size < max`, which is one clean method.
-
-### 3.3 Why six states rather than BedWars1058's four
-
-BedWars1058 uses `waiting/starting/playing/restarting` (RESEARCH §4.1). We add:
-
-* `ENDING` — because requirement F needs a window where a non-choosing eliminated player watches
-  until the match ends, and requirement G needs a results moment. BedWars1058 folds this into a
-  timed task while still in `playing`; an explicit state makes "is the match over?" unambiguous for
-  the allocator and for spectators.
-* `DESTROYED` — because instances are **dynamic and collectable** here, unlike BedWars1058's fixed
-  configured arenas. Without a terminal state, "is this instance still alive?" is ambiguous.
-
-We deliberately do **not** add `FULL` (derived: `size == max`) or `UNAVAILABLE` (that's
-`RESETTING`/`ENDING`/`RUNNING`).
-
----
-
-## 4. Deterministic allocation (requirement C)
-
-### 4.1 The algorithm, exactly as specified
-
-```java
-synchronized Assignment assign(Player player) {
-    if (membership.contains(player)) return Assignment.ALREADY_ASSIGNED(membership.get(player));
-
-    // Candidates: instances that are accepting players and have room.
-    // Sorted by numeric instance id ASCENDING. No randomness. No population preference.
-    MatchInstance chosen = registry.accepting()
-            .filter(i -> i.size() < i.maxPlayers())
-            .min(Comparator.comparingInt(MatchInstance::instanceId))
-            .orElse(null);
-
-    if (chosen == null) {
-        if (registry.liveCount() >= config.maxInstances()) return Assignment.NO_CAPACITY;
-        chosen = factory.create();          // new instance gets the next id
-    }
-    chosen.queue(player);                   // atomic w.r.t. this method
-    membership.put(player, chosen);
-    return Assignment.ASSIGNED(chosen.instanceId());
-}
-```
-
-Properties this gives us, each of which is a test:
-
-| Property | Guarantee |
-| --- | --- |
-| Fill lowest id first | lobby 1 fills before lobby 2 is created (§4.2 example 1) |
-| Never assign to a playing/resetting/ending instance | the `accepting()` predicate is state-based |
-| Never exceed `maxPlayers` | capacity checked and the player is added inside one atomic step |
-| Never create an instance when a suitable one exists | creation only on `chosen == null` |
-| Caps resource use | `maxInstances` (requirement B's "practical configurable limit") |
-| No random, no "most populated" | single `min(instanceId)` comparator |
-
-### 4.2 The two required examples, traced
-
-**Example 1** — lobby #1 available, lobby #2 playing, new player:
-candidates = {#1} (only #1 is `WAITING`/`COUNTDOWN` with room) → `min` = #1 → assign to **#1**. ✓
-
-**Example 2** — lobby #1 full or in-game, lobby #2 available:
-candidates = {#2} → assign to **#2**. ✓
-
-### 4.3 Atomicity
-
-Requirement C says "assignments must be atomic so two simultaneous requests cannot exceed the
-maximum capacity".
-
-**The mechanism is not a lock — it is the threading model.** Paper ticks on a single thread
-(RESEARCH §5.1), and NPC clicks (Citizens `NPCRightClickEvent`) are delivered on that thread. Two
-clicks are therefore serialised by the server loop *before* our code runs. A `synchronized` block is
-still used as a **defensive assertion** (and to make the invariant explicit to future readers and to
-any async caller), but correctness does not *depend* on it.
-
-Crucially, this is only true if:
-
-* our assignment runs on the main thread (never from an async task), and
-* the player is actually added to the instance inside the same method (no `runTaskLater` in between,
-  which would reopen the race).
-
-Both become explicit rules and a test (TEST_PLAN §3.1: 50 simultaneous clicks, exactly 8 admitted).
-
-### 4.4 Party-readiness (not implemented now)
-
-The signature returns an `Assignment` object and takes a *set* of players internally:
-
-```java
-Assignment assignAll(Collection<Player> players)
-```
-
-`assign(player)` is `assignAll(List.of(player))`. This costs nothing today and means a future
-`/party join` becomes "pass the party" rather than "rewrite the allocator". No party feature is
-built, in line with "no speculative future features" — this is only a method shape.
-
----
-
-## 5. NPC entry (requirement A)
-
-### 5.1 Binding
-
-* Server owner creates the NPC **with Citizens and its own commands**. We create nothing.
-* `/mrnetwork npc` binds **the NPC the admin has selected** (`NPCSelectEvent` /
-  Citizens `getSelectedNPC`).
-* Storage: `network.yml`
-
-  ```yaml
-  npc:
-    id: 27            # Citizens numeric id  — the identity
-    uuid: 3f6a...     # Citizens NPC unique id — survives/re-validates
-    game: mace-roulette
-    bound-at: 2026-10-27T12:00:00Z
-  ```
-
-* The **display name is never the key** (requirement, and RESEARCH §4.4 shows the mature project
-  keys on numeric id too).
-
-### 5.2 Why bind by id *and* uuid
-
-`NPC.getId()` is stable and cheap; `getUniqueId()` is the durable identity if Citizens' registry is
-rebuilt. Storing both lets us re-validate after a Citizens reload: if the id no longer maps to the
-stored uuid, we log a clear error and **refuse to fire** rather than binding to whatever NPC now
-holds that id. This is the "handle Citizens being unavailable or reloaded" requirement.
-
-### 5.3 Interaction
-
-`NPCRightClickEvent` (verified to exist, `RESEARCH §…`, CitizensAPI
-`src/main/java/net/citizensnpcs/api/event/NPCRightClickEvent.java`) **[CODE]**:
-
-```java
-@EventHandler(ignoreCancelled = true)
-public void onNpcRightClick(NPCRightClickEvent event) {
-    NPC npc = event.getNPC();
-    if (!binding.matches(npc)) return;
-    // one handler only: we own the binding, so no duplicate handlers can coexist
-    event.setCancelled(true);
-    player = event.getClicker();
-    assignment = allocator.assign(player);
-    ...
-}
-```
-
-* **Duplicate handler prevention:** exactly one listener object is registered, and it acts only when
-  the NPC's identity matches the stored binding. Two NPCs → both may be bound, each to its own game;
-  the same NPC cannot be bound twice because the config holds one entry per game key.
-* **Name independence:** matching never reads `getName()`.
-* **Citizens absent:** plugin still loads (`softdepend`), `/mrnetwork npc` reports "Citizens is not
-  installed" instead of throwing, and no NPC listener is registered.
-* **Fallback entry:** `/mr join` uses the *same* allocator. NPC and command converge on one path
-  (as on the reference networks, RESEARCH §2.2).
-
-### 5.4 Simultaneous clicks
-
-Handled by §4.3. A double-click by the same player is caught by `membership.contains` → returns
-`ALREADY_ASSIGNED`, and the player is simply teleported to the instance they are already in (not
-queued twice). This is a real bug class worth an explicit test.
-
----
-
-## 6. Lobby, countdown, and match lifecycle
-
-### 6.1 Waiting lobby
-
-Each instance owns a **lobby region** and an **arena region** (§9). Players wait in the lobby region
-of their own instance, so a player in lobby 2 never sees lobby 1's players.
-
-Countdown rules, exactly as required:
-
-* `count >= minPlayers(4)` → `WAITING → COUNTDOWN`, timer = `startCountdownSeconds`.
-* Join during `COUNTDOWN` → admitted if `size < maxPlayers(8)`; **the timer is not reset** (the
-  "late arrivals must not unnecessarily restart the countdown" requirement). Implementation note:
-  the natural buggy implementation resets the timer in `queue()`; the timer is therefore started
-  **only** by the `WAITING → COUNTDOWN` transition and never touched by a join.
-* `count < minPlayers` during `COUNTDOWN` → cancel, back to `WAITING` (requirement D).
-* `count >= minPlayers` again → restart the countdown (requirement D: "it starts again when the
-  minimum is reached").
-* `size == maxPlayers` → no further admissions; the ninth player is allocated elsewhere or gets
-  `NO_CAPACITY` (requirement D: "the ninth player must never enter a full lobby").
-
-### 6.2 All count displays read the capacity
-
-Requirement D: every player-count surface shows `n/8`, never `n/4`.
-
-This is already fixed and verified in 1.2.5 (`queue.waiting` / `bossbar.waiting` migrated to `{max}`
-at value level, 341 headless + 9 live checks). The Network inherits it — **one template set, `{max}`
-everywhere** — and the existing `fix_queue_counts.js` suite is extended per-instance rather than
-replaced.
-
-`minPlayers` stays purely a *start condition*. It is never a denominator.
-
-### 6.3 Match startup
-
-`COUNTDOWN → RUNNING` when the timer hits zero:
-
-1. Teleport participants from lobby region to their arena spawn positions (the existing 2N ring,
-   `CircleGeometry`).
-2. Freeze movement (`MovementFreeze`) during the round-transition.
-3. Start the round loop exactly as today (`GameManager` logic, now `MatchEngine`).
-
-The existing round loop, mace delivery, shrink, and elimination logic are reused unchanged; only
-"who receives the output" changes.
-
----
-
-## 7. Elimination, spectating, and the return flows (requirement F)
-
-### 7.1 The elimination moment
-
-On elimination the player:
-
-1. is moved from `living` to `eliminated` in `MatchSession` (existing behaviour);
-2. becomes a spectator **of this match only**;
-3. receives the post-elimination items.
-
-**Critical correctness rule** (from the 2017 Hypixel bug, RESEARCH §2.3): the Play Again item is
-granted **only on true elimination**, never on a respawn from which the player can recover. In our
-game an elimination is terminal, so this is simple — but the rule is written down because the
-distinction is exactly what broke on a major network.
-
-### 7.2 The three choices
-
-| Choice | Behaviour |
-| --- | --- |
-| **Play Again** | Leave this match permanently (cannot rejoin it). Enter the pool via `allocator.assign(...)`. Assigned to lowest-id eligible instance, or a new one subject to the cap. |
-| **Back to Lobby** | Leave this match. Teleport locally, or `Connect` via plugin messaging if the configured destination is another backend. |
-| **No choice** | Remain a spectator of this match until it ends, then automatically return to the configured main lobby. |
-
-### 7.3 The item model
-
-Matching the reference networks (RESEARCH §2.3) and players' muscle memory:
-
-* slot 8: **paper** — "Play Again"
-* slot 9: **bed** — "Back to Lobby"
-
-Both are `ItemStack`s with `PersistentDataContainer` tags (`mr:postgame=play_again|back_to_lobby`),
-not matched by display name — the same identity principle as NPC binding. A secondary affordance is
-a clickable chat line (Adventure `clickEvent(RunCommand)`), as on SkyWars.
-
-### 7.4 Preventing re-entry into the current match
-
-This is the requirement with the most obvious failure modes, so it is enforced at three levels:
-
-1. **Allocator**: `membership` maps a player to their instance. `Play Again` first removes the
-   membership and marks `MatchSession` as "player has left this match". The allocator can only choose
-   `WAITING`/`COUNTDOWN` instances — and the current match is `RUNNING`/`ENDING`, so it is not a
-   candidate **by state**.
-2. **Join guard**: `MatchInstance.queue(player)` rejects a player whose UUID is in that instance's
-   `eliminated` set, regardless of state. Belt and braces.
-3. **Rejoin protection**: `PlayerJoinEvent` (a player reconnecting) must **never** put them back into
-   the match they were eliminated from. See §8.
-
-A dedicated test asserts that an eliminated player who clicks Play Again cannot land in the same
-instance even when it is the only one and it has free space (TEST_PLAN §2.9).
-
-### 7.5 Spectator constraints
-
-Spectators must not affect the game. Enforced by:
-
-* spectator game mode / flight, no interaction (existing `MatchListener` guards);
-* no damage contribution, no item pickup, no block place/break (existing guards, per-match);
-* their clone is **never** rendered to them (the renderer skips a player's own clone already — this
-  must be enforced per match);
-* their packets/audience exclude living players' private output.
-
----
-
-## 8. Disconnects and exceptional situations
-
-| Situation | Handling |
-| --- | --- |
-| Disconnect while `WAITING`/`COUNTDOWN` | Remove from instance; if `count < min` cancel countdown; if instance becomes empty and idle → eligible for `DESTROYED`. |
-| Disconnect during `RUNNING` | Existing behaviour: marked `disconnected` in `MatchSession`; eliminated after a grace period, or treated as eliminated immediately if they were the assassin. Game must not stall waiting for them. |
-| Reconnect (any state) | Player joins **the hub**, never silently into a match. If their old instance is still `RUNNING` and holds a slot for them, they may be offered a spectator return — but never a living-player return, and never automatically. Simplest correct rule for Phase 1: reconnect = hub. |
-| `NO_CAPACITY` | Clear message ("all matches are full, try again shortly"), no instance created beyond the cap. |
-| Instance empty | Reaped: `RESETTING → DESTROYED`, world unloaded, journal cleared, id retired. |
-
----
-
-## 9. Arena isolation model — the key physical decision
-
-Requirement: each match has an independent lobby and arena. Three candidate models.
-
-### 9.1 Option A — one world per instance (RECOMMENDED)
-
-Each instance gets its own `World` (e.g. `mr_match_1`), holding both that match's lobby region and
-its arena region at the same relative coordinates every time.
-
-**Pros**
-* **Strongest isolation available inside one JVM.** Blocks, entities, chunk ticks, weather and
-  `isInsideArena` checks are all world-scoped by the engine itself.
-* The existing code becomes *more* correct with **no geometry changes**: `centerX/Y/Z` can be (0.5,
-  y, 0.5) in every instance world, so all ten geometry methods stay valid.
-* Per-player entity tracking is automatic — except for our packet clones (§9.4).
-* Matches BedWars1058's model (RESEARCH §4.3: one world per arena, restore via adapter).
-
-**Cons**
-* Each loaded world costs memory (RESEARCH §6.3) and a chunk load on creation.
-* World creation and chunk generation must not block the main thread (RESEARCH §5.3).
-* Unload/reload correctness has sharp edges (`setAutoSave` is not a rollback, RESEARCH §6.2).
-
-**Mitigation:** arena geometry is *procedural* (`ArenaPlan` + `CircleGeometry`), so a world needs no
-pre-generated terrain or schematic — it can be created as an **empty/void world** and the arena
-built by the existing code. This is a genuinely favourable position: we do not need a 10 MB map copy
-per instance.
-
-### 9.2 Option B — spatially separated arenas in one shared world
-
-All arenas are copies of the same disc at different X/Z offsets (say 500 blocks apart) in one world.
-
-**Pros** — no world lifecycle at all; cheapest to implement; build cost is the existing
-`ArenaManager.build()` with an offset.
-
-**Cons**
-* **Weakest isolation**: one physics/chunk-tick space, shared weather and time, and `isInsideArena`
-  becomes ambiguous between matches — a player standing at match A's radius check could be inside
-  match B's arena.
-* Requires threading an offset through every geometry query (CODEBASE_AUDIT §4).
-* Chunk loading cost is paid whether or not the arena is in use.
-* Block restoration must be per-region `BlockJournal` (feasible — the journal already records
-  positions) but a bug in one arena's restore can physically touch a neighbouring arena.
-
-**Verdict:** viable fallback, not the recommendation.
-
-### 9.3 Option C — restore by replaying the plan, not by undoing edits
-
-Because the arena is generated deterministically from `ArenaPlan`, a pristine state can be produced
-by rebuilding from the plan rather than undoing recorded blocks.
-
-* Cheapest *logically* (no journal at all), and immune to journal-corruption bugs.
-* But: the plan only covers blocks **we** generate. Any block a player *placed* during a match, or
-  any block destroyed by an explosion, that the plan doesn't know about would survive. The existing
-  `BlockJournal` exists precisely for that.
-* Also: rebuilding N thousand blocks on the main thread mid-reset is a tick spike.
-
-**Recommendation: A + the existing journal.** World-per-instance for isolation, and the existing
-`BlockJournal` (now per-instance) for the "player-placed block" case. On `RESETTING`:
-restore the journal → verify → (optionally) rebuild from plan if verification fails.
-
-### 9.4 The exception world isolation does *not* solve: clones
-
-Clone packets bypass Bukkit's per-player entity tracking entirely
-(CODEBASE_AUDIT §5.2, `sendToAll`). **World separation does not help** — raw packets render
-regardless of world. This is the one place where we must do manual audience scoping, and it is why
-requirement E says isolation must be "guaranteed by architecture and verified through tests, not
-merely assumed".
-
-Fix: `PacketCloneRenderer` gains an explicit audience:
-
-```java
-void tick(Audience audience) { ... audience.send(packet) ... }
-```
-
-where `Audience` is the match's viewer set. Never `Bukkit.getOnlinePlayers()`.
-
----
-
-## 10. Physical topology — Phase 0E, the three options
-
-### 10.1 Option 1 — NPC and matches on the same Paper server
-
-* Everything local; transfers are teleports. No proxy involvement.
-* **Simplest, and correct for a single-instance community server.**
-* Downside: match load and hub load share a JVM; a match bug can degrade the hub.
-
-### 10.2 Option 2 — NPC on Hub/Minigames, matches on a dedicated Mace Roulette backend via Velocity
-
-* Hub stays responsive regardless of match load; matches scale independently.
-* Requires cross-backend transfer (plugin messaging `Connect`, RESEARCH §8.1).
-* Requires a return destination config and a verified transfer path with a timeout/fallback.
-
-### 10.3 Recommendation
-
-**Design for both; ship Phase 1 as Option 1, with Option 2 as a config switch.**
-
-Rationale:
-
-* The plugin must already know how to send a player "back to the configured main lobby". If that
-  destination is local, it is `teleport`; if it is remote, it is `Connect`. The abstraction is the
-  same — `ReturnService`. Building the abstraction now costs one interface and two implementations;
-  retrofitting it later would touch every return path.
-* Option 1 is the only one that can be fully tested in our existing rig (a single Paper + mineflayer
-  bots) without standing up a proxy.
-* Option 2 introduces no new *architectural* requirement beyond what the abstract `ReturnService` and
-  the "audience" model already impose. It is an orchestration concern.
-* Rejected Option 3 would be per-match servers — explicitly out of scope per requirement B.
-
-**Where does the Velocity integration live?** On the **match backend** (the plugin that owns the
-player's exit from a match), because that is where the decision "this player must go to the hub" is
-made. If the hub also needs to send players *into* a match backend, that is the hub plugin's concern;
-with our design the hub only forwards players who connect by convention (NPC click → travel to the
-match backend → auto-join), so **no proxy-side plugin is needed at all**. If that changes, it is
-OPEN_DECISIONS #1.
-
----
-
-## 11. Lifecycle diagrams
-
-Notation: `P` player, `I` instance, `R` registry, `A` allocator.
-
-### 11.1 NPC click → lobby assignment
-
-```
-P right-clicks NPC
-  → Citizens NPCRightClickEvent (main thread)
-  → NpcBinding.matches(npc)?  ── no ──► ignore (and let other handlers run)
-        │ yes
+```text
+Citizens NPC on selected Hub/Minigames Paper frontend
+        │ trusted server-originated entry intent
         ▼
-  event.setCancelled(true)
-  → A.assign(P)  [synchronized]
-        ├─ P already in an instance → ALREADY_ASSIGNED → teleport P to it, done
-        ├─ candidates = R.accepting().filter(room).min(instanceId)
-        │     ├─ found  → chosen.queue(P)          (ids ascending, no random)
-        │     └─ none   → liveCount < maxInstances ? factory.create() : NO_CAPACITY
-        ├─ membership.put(P, chosen)
-        └─ chosen.queue(P)
-  → teleport P into chosen's lobby region
-  → refreshQueueDisplay(chosen)   ← audience = chosen only
-  → play join sound
+Velocity + small Mace Roulette transfer coordinator
+        │ connection request + correlated result
+        ▼
+One dedicated Mace Roulette Paper backend JVM
+   ├── RecoveryCoordinator / InstanceRegistry / monotonic IDs
+   ├── one MembershipLedger / AdmissionService / LobbyAllocator
+   └── MatchInstance #1 ... #N (all concurrent games remain in this JVM)
 ```
 
-### 11.2 Waiting lobby → countdown
+| Service | Owns | Must not own |
+|---|---|---|
+| Frontend role | Citizens adapter, persisted NPC ID+UUID binding, player-facing entry request, and (if approved) a server-local pre-entry player-state checkpoint for safe restoration; that checkpoint is not match state. | Match state, arena/world, queue, admission ledger, gameplay or reset. |
+| Velocity coordinator | Trusted server role map, request IDs, route intents, connection results, timeouts and target app-ack correlation. | Matchmaking, instance ID, capacity, gameplay, player match ownership. |
+| Backend app root | Role validation, immutable config, recovery barrier, registry and service lifecycle. | Multiple global singleton game managers. |
+| `InstanceRegistry` | Ordered numeric IDs and resource lifecycle/readiness. | Player membership or game phase. |
+| `MembershipLedger` | Sole UUID attachment/reservation/return status. | A second authoritative membership map in each engine. |
+| `MatchInstance` | One `MatchEngine`, MatchSession/state, world/lobby/arena, UI audience, clone/mace/elimination/freeze services, snapshots and all tasks/entities. | Output or mutation belonging to another instance. |
 
-```
-P joins (or leaves) instance I
-  → I.size() >= minPlayers(4) && state == WAITING
-        → state = COUNTDOWN; timer = startCountdownSeconds     (started ONCE, here)
-  → P joins during COUNTDOWN
-        → admit if size < max; timer UNCHANGED                  (requirement D)
-  → P leaves during COUNTDOWN && size < minPlayers
-        → cancel timer; state = WAITING                         (requirement D)
-  → size hits minPlayers again → COUNTDOWN restarts                (requirement D)
-```
+All Bukkit world/player/entity access and lifecycle/ledger transitions are main-thread confined. Async Paper chunk/teleport/file/proxy results are immutable completion data; marshal to main and revalidate current UUID, generation token, readiness and plugin drain state. Do not block a server thread on disk, network or a future. Folia is unsupported.
 
-### 11.3 Countdown → match startup
+## 3. Independent resource and match lifecycle
 
-```
-timer reaches 0 (owned task of I)
-  → all participants teleported to arena spawn ring
-  → MovementFreeze ON (round transition)
-  → state = RUNNING
-  → MatchEngine starts round loop (existing GameManager logic)
-  → boss bar/action bar/chat → audience of I ONLY
+Resource lifecycle and game phase are orthogonal:
+
+```text
+ID_RESERVED → CREATING_OR_LOADING → RECOVERING → PREPARING → READY
+   └─ failure or ambiguity → FAILED_QUARANTINED
+READY → DRAINING → RESETTING → READY                 (warm reuse)
+READY → DRAINING → RESETTING → UNLOADING → DESTROYED (optional cold removal)
 ```
 
-### 11.4 Elimination
+- `READY` requires exact world ownership (generated name, world UUID, canonical folder and owner marker), validated/recovered journal, safe prepared waiting/arena locations, clean baseline and successful readiness checks.
+- Only READY resources with match state `WAITING` or `COUNTDOWN` and available capacity can receive reservations. A world being created/reset/quarantined is never a candidate.
+- IDs are durable, monotonic and never reused after ambiguous allocation. A failed/partial creation burns the ID. Quarantined resources count toward configured resource limits.
+- One world-per-instance is the preferred candidate: instance-owned void world contains its own waiting lobby and arena. Frontend's public lobby is never managed by the backend plugin. Warm reuse is the normal path; cold destroy is optional and requires clean unload and exact ownership/path proof.
+- Resource caps, number of concurrent preparations, idle warm pool and cold-destroy policy require measurement and operator approval; no defaults are evidence-based.
 
-```
-MatchEngine.eliminate(P)
-  → session.living.remove(P); session.eliminated.add(P)
-  → P becomes spectator OF THIS INSTANCE ONLY
-  → grant post-elimination items (paper = Play Again, bed = Back to Lobby)   ← only on true elimination
-  → I.state remains RUNNING
-  → if session.living.size() == 1 → ENDING
-```
+## 4. Match admission and membership
 
-### 11.5 Play Again
+### Eligibility and numeric selection
 
-```
-P clicks paper (mr:postgame=play_again)
-  → membership.remove(P)              ← leaves the match permanently
-  → I.session.markLeft(P)             ← cannot rejoin THIS instance, ever
-  → A.assign(P)                        ← same deterministic allocator
-        ├─ eligible instance found (lowest id, accepting) → ASSIGNED
-        ├─ none and liveCount < maxInstances → create new
-        └─ cap reached → message; P stays spectator / goes to lobby (configurable, default: message + remain)
-  → teleport P to the new instance's lobby
-```
+On backend main thread, validate backend role/readiness, player UUID, permission, no duplicate membership/reservation, and optional transfer context. Candidate is eligible only when resource lifecycle is READY, admission is open, per-instance match state is `WAITING`/`COUNTDOWN`, source exclusion passes and `admitted + unexpired reservations < 8`. Choose the smallest numeric ID. If none qualifies, create the next unused ID only if finite configured caps permit; do not admit into a preparing world. A full instance rejects its ninth player; the allocator can choose another eligible ID.
 
-### 11.6 Back to Lobby
+### Reservation → teleport → commit
 
-```
-P clicks bed (mr:postgame=back_to_lobby)
-  → membership.remove(P); I.session.markLeft(P)
-  → ReturnService.returnToMainLobby(P)
-        ├─ destination.isLocal()      → teleport
-        └─ destination.isRemote()     → plugin message "Connect" on BungeeCord channel
-                                         with timeout; on failure → log + teleport to local fallback
-```
+1. Create one UUID/target/token/expiry reservation on main thread; it consumes one slot but is not an occupant.
+2. Prepare/check destination chunk using supported Paper API and return to main thread. All block/location safety checks occur on main.
+3. Teleport to instance waiting location and inspect actual result; revalidate online player, target READY, admission-open state, token generation and no conflicting membership.
+4. Only after successful teleport commit membership, add to that instance's queue and publish actual `n/8`. The fourth committed waiting player starts countdown.
+5. Late admitted joins do not reset the deadline. If admitted waiting count drops below four, cancel countdown and return to WAITING. A later crossing to four starts a fresh countdown.
+6. Failure, disconnect, timeout or stale callback releases exactly one reservation; it cannot revive membership. Restore/re-stage safely where possible.
 
-### 11.7 Spectator until completion
+A Play Again player stays a source-instance non-playing spectator while holding a distinct target reservation. Exclude source ID for that request, and atomically switch membership only after target teleport success. On failure keep the source spectator. If no different target is available at cap, explain and keep spectator until source match end.
 
-```
-P takes no choice
-  → stays spectator of I
-  → when I reaches ENDING → I stops accepting, announces winner
-  → when I reaches RESETTING → all spectators returned via ReturnService
-  → P never re-enters I (session.markLeft on the transition out)
-```
+## 5. Instance isolation and source refactor boundary
 
-### 11.8 Match completion and arena restoration
+`MaceRoulettePlugin` currently creates one global game/arena/lobby/clone/mace/freeze/elimination/UI/snapshot manager and global tick. `GameManager`, `UIManager`, `SwapManager` and `PacketCloneRenderer` have global queues/state/broadcast/send loops. `ArenaManager`/`LobbyManager` use one configured world and fixed journals. `MatchListener`/`ConnectionListener` dispatch through singleton getters. These are concrete source findings, not multi-instance-ready behavior.
 
-```
-MatchEngine sees 1 alive
-  → state = ENDING (results window, configurable seconds)
-  → winner announced to audience of I only
-  → ENDING ends
-  → state = RESETTING           ← allocator can no longer see it
-  → return every remaining player/spectator via ReturnService
-  → journal.restore()           (per-instance file)
-  → verify restoration (no remaining journal entries; spot-check radius)
-  → world unloaded? (option A) or left warm (config `keepWarmInstances`)
-  → state = WAITING  (reuse, id retained)   or  state = DESTROYED (reap)
-```
+Target mapping: pure `MatchSession`, `StateMachine`, `GameState`, `CircleGeometry`, `ArenaPlan`, `CombatRules`, value records, `RayCast` and `Text` remain reusable; `GameManager` becomes per-instance `MatchEngine`; `ArenaManager`, waiting lobby, clone renderer/manager, UI, mace, elimination, freeze, swap and task/entity tracking become per-instance; one set of listeners dispatches through the UUID ledger/entity ownership; `PlayerStateManager` becomes a single ledger-linked snapshot vault; shared config/messages/item construction remain application-level and immutable. See the full class-by-class table in [PHASE1_TECHNICAL_DESIGN.md](PHASE1_TECHNICAL_DESIGN.md) §5.
 
-### 11.9 Reuse of the lowest-id available lobby
+Isolation includes: player membership/reservations; match phase/timers; world/journal; game entities/hitboxes; clone fake-player/profile packets and prior viewers; bossbar viewers, chat/actionbar/title/sound/particles; tasks; player snapshots; spectator restrictions; restoration and cleanup. World separation alone does not isolate manually sent packets.
 
-```
-I#1 RESETTING → WAITING   (id 1 retained)
-I#2 WAITING
-I#3 WAITING
-Allocator always picks min(instanceId) among accepting → #1 until it is full or leaves WAITING
-No new instance is created while any accepting instance has room          (requirement C)
-```
+## 6. Packaging, Citizens and roles
 
-### 11.10 Server shutdown and recovery
+Preferred deployment candidate is one Paper JAR with mutually exclusive `frontend` and `backend` roles, plus one small Velocity coordinator. Role must be validated before any match/world manager initializes. Frontend role loads only Citizens binding/bridge; backend must start and recover without Citizens. Keep Citizens references isolated in a lazily loaded frontend adapter; wait for Citizens enable/load before invoking CitizensAPI. `softdepend` gives ordering/full functionality but does not prove optional classloading safety. If a no-Citizens backend start/classloading test fails, split a minimal frontend bridge JAR from backend match JAR. Both shapes use the same approved topology and one backend JVM.
 
-```
-onDisable()
-  for each instance in registry (any order, but deterministic log order):
-      state → RESETTING (stop accepting)
-      cancel all instance tasks
-      return players to lobby (best-effort, local only — no proxy call during shutdown)
-      journal.restore()  + save
-      (do NOT unload worlds during shutdown; the server is going down)
-  registry.clear(); membership.clear()
-```
+The server owner creates the Citizens NPC. Authorized admin stores `NPC#getId()` and `NPC#getUniqueId()`; click validates both. Display name is never identity. Exact Citizens build, binding persistence and compatibility with selected Paper patch remain unverified.
 
-Recovery on next start: instances are **not** resumed. The registry starts empty, ids restart at 1,
-and any leftover `mr_match_*.yml` journals are detected and **restored before any instance is
-created** (so a crash mid-match does not leave a corrupted arena). This is the crash-safety
-guarantee and it is a test (TEST_PLAN §4.5).
+## 7. Velocity request/ack boundary
 
----
+A small proxy coordinator is recommended because plugin-message acceptance or BungeeCord `Connect` does not prove destination application admission/return. Use a namespaced, versioned bounded protocol with random request ID, UUID, trusted source role/server, configured target, purpose and expiry. Proxy marks private-channel messages handled before parsing, rejects player-originated spoofing, validates `ServerConnection` role, target and request freshness, and uses public Velocity connection-request APIs. Never trust player-supplied destination IDs.
 
-## 12. Component responsibilities and communication
+Keep three results distinct:
 
-| Component | Owns | Talks to | Never does |
-| --- | --- | --- | --- |
-| `MatchRegistry` | ordered `int → MatchInstance` map | allocator, commands, status | game logic |
-| `LobbyAllocator` | assignment policy | registry, factory, membership | create worlds |
-| `InstanceFactory` | creation/teardown of instances | world provider, registry | allocation policy |
-| `InstanceWorldProvider` | world create/load/unload | Bukkit worlds | game logic |
-| `MatchMembership` | `Map<UUID, MatchInstance>` | everyone (read-only) | mutate without allocator |
-| `MatchInstance` | its state, audience, tasks, collaborators | engine, UI, registry | touch another instance |
-| `MatchEngine` | round/timer/elimination logic | its instance's collaborators | read global player list |
-| `Audience` | set of viewer UUIDs for one match | UI, clone renderer | grow to all players |
-| `ReturnService` | local teleport vs `Connect` | config, proxy channel | decide policy |
-| `PostGameMenu` | items + click handling | instance, allocator, return service | game logic |
-| `NpcBinding` | Citizens NPC → game | allocator | create NPCs |
-| `StatsStore` | persistence | async scheduler | block the main thread |
-| `UIManager` (per instance) | boss bar, action bar, chat to audience | Messages | broadcast globally |
-| `Messages`/`ConfigModel` | shared, immutable, reloadable | everyone | hold per-match state |
+1. plugin-message receipt/send acceptance;
+2. Velocity connection request / target server connection result;
+3. destination Paper application result (backend `ADMITTED` or frontend return-arrival ack).
 
-### 12.1 Communication rules
+Only stage 3 is application success. Duplicate/replayed/wrong-source/wrong-target/stale messages are rejected. Timeout is failure/unknown with configured bounded retry/fallback; never report success on send or connect initiation alone. Play Again is local backend admission and does not route through the proxy.
 
-* **Direct method calls**, all on the main thread. No event bus between components of one match —
-  an event bus would obscure ownership and make "who cancelled what" unclear.
-* **One Bukkit listener set**, registered once. Handlers resolve `membership.get(player)` and return
-  immediately for players in no match. (CODEBASE_AUDIT §5.7)
-* **Cross-backend only** through `ReturnService` (plugin messaging).
+API evidence: Velocity 3.3.0 docs describe `ConnectionRequestBuilder#connect()` and statuses and `PluginMessageEvent` source/target/handled result. This version was inspected, not selected; pin and test deployed release/event ordering before implementation. Abrupt process/proxy/node failure has no exactly-once or arrival guarantee.
 
-### 12.2 Threading rules
+## 8. World creation, reset and recovery
 
-| Work | Where |
-| --- | --- |
-| All game state mutation | main thread, always |
-| Allocation | main thread, `synchronized` as defensive assertion |
-| World create/load | **async-safe**, then switch to main thread (RESEARCH §5.3) |
-| Player teleport into a fresh world | after the world is ready and chunks are loaded, on main thread; `teleportAsync` where chunk load is possible |
-| Journal save/restore | restore on main thread (touches blocks); save may be async but must be atomic (temp file + rename) |
-| Stats persistence | async scheduler, never on the main thread |
-| Proxy plugin message | main thread send is fine (non-blocking); any confirmation wait must be a timeout task, not `Thread.sleep` |
+Paper 1.21.1 Javadocs expose `WorldCreator#createWorld`, async chunk loads and `Entity#teleportAsync`; this is API presence evidence, not live or performance certification. Create/load/unload, block/entity access and player mutation remain main-thread operations. Prepare chunks before admission, marshal completion, check teleport Boolean and revalidate tokens. Do not infer world creation is async.
 
-### 12.3 Cleanup guarantees
+Warm reset: close admission; safely transfer or stage all players; cancel tasks; remove entities and fake profiles from all prior viewers; release freezes; restore permitted player snapshots; clear instance UI/audience; restore journal/tile state; verify zero residual tasks/entities/members/viewers and baseline; only then reopen. Any failure quarantines.
 
-`MatchInstance.destroy()` must leave: zero players (membership cleared), zero tasks (cancelled),
-zero entities (clones removed, mace display removed, hitbox armor stands removed), zero journal
-entries (restored + cleared), zero boss bar viewers, and the world unloaded (if configured).
+Cold removal additionally requires successful unload, no player/entity/viewer/ticket remaining, generated world path under canonical managed root and matching world UUID/owner marker before deletion. Otherwise preserve evidence and quarantine. `setAutoSave(false)` is not rollback.
 
-An assertion helper `assertFullyCleaned(instance)` runs after every destroyed instance **in tests**,
-and a readonly `/mrnetwork status` reports any leak in production.
+Current format-1 `BlockJournal` is not a crash-recovery authority: name-only world lookup, hash key, direct YAML save, no full schema/count/checksum/ownership validation, malformed-entry skip and clear after partial restore. Quarantine legacy journals; never restore by name. Required future journal: per-instance manifest binds schema, ID, generated world, UUID, owner marker, canonical path, count/checksum and all block/tile state; full validation before writes; durable write-ahead preimages; idempotent replay; original evidence retained through verified restore; recovery completes before READY. Filesystem force/atomic rename guarantees are conditional. Current backend player snapshots are memory-only and cannot recover abrupt-crash inventories. Cross-server return additionally needs a separate frontend-local pre-entry checkpoint and a tested playerdata authority/save-order policy; never apply a Bukkit `Location` captured on one Paper server to another.
 
----
+## 9. Version and operational gates
 
-## 13. Configuration shape (proposal)
+| Surface | Evidence / current status | Required acceptance |
+|---|---|---|
+| Paper | Repository Maven/bundled API 1.21.4; project comments cite Java 21 and Paper 1.21.1 live rig. | Pin exact Paper API + server and compile/live-test it; no compatibility inferred from `api-version: '1.21'`. |
+| Velocity | 3.3.0 API pages reviewed; deployed version absent. | Pin coordinator API/server; test request statuses, message source handling, target event and application ack. |
+| Citizens | Current docs/Javadocs expose NPC ID/UUID and right-click event; supported patch is version-specific. | Pin a compatible build and test load order, role classloading, NPC deletion/rebind and event behavior. |
+| NMS renderer | Reflection-based packets with mannequin fallback. | Packet capture and human-client visual check on exact Paper/proxy/client matrix. |
+| Folia | Current metadata states unsupported. | Remains unsupported. |
+| World storage | No target host/filesystem specified. | Validate managed root, backups, permissions, atomic move/flush, restart recovery and retention. |
 
-```yaml
-network:
-  max-instances: 4               # resource cap (requirement B)
-  instance-id-start: 1
-  keep-warm-instances: 0         # 0 = unload worlds when a match is destroyed
-  destination:                   # where "Back to Lobby" / no-choice returns go
-    mode: local                  # local | remote   (requirement F)
-    server: hub                  # used when mode = remote (Velocity/BungeeCord "Connect")
-    world: world
-    x: 0.5
-    y: 120.0
-    z: 40.5
-  npc:
-    id: 27
-    uuid: 3f6a...
-    game: mace-roulette
-instance-template:
-  arena-world-prefix: mr_match_
-  use-void-worlds: true
-  center-in-instance-world: { x: 0.5, z: 0.5 }
-  arena:  { starting-radius: 15.0, shrink-per-round: 1.0, min-radius: 5.0, ... }   # existing keys
-  lobby:  { offset-from-center: { x: 0, z: 40 } }                                  # existing keys, relativised
-match:
-  min-players: 4
-  max-players: 8
-  start-countdown-seconds: 30
-  ending-seconds: 10             # results window
-post-game:
-  play-again-slot: 8
-  back-to-lobby-slot: 9
-  no-choice-action: remain-spectator    # remain-spectator | return-to-lobby
-```
+Operations config must include required runtime role, frontend ID, one backend ID, channel/schema, NPC ID+UUID (frontend), managed-world root/prefix, finite instance/preparation caps, admission/reservation timeout, warm pool, return destination/retry/fallback and recovery policy. Role/server IDs/world root/journal schema/resource limits are restart/drain settings, not casual reload fields. Missing/unsafe safety configuration fails closed.
 
-Existing keys that are absolute world coordinates (`arenaWorld`, `centerX/Y/Z`, `lobbyWorld`,
-`lobbyX/Y/Z`) become the **instance template** (relative inside the instance world). A migration
-step must map an existing single-arena `config.yml` into this shape without touching gameplay
-settings — the same value-level, shape-independent migration approach that fixed the Phase-3 counter
-bug.
+## 10. Test, performance and approval summary
 
----
+Test evidence must be labeled H (headless), P (live Paper), K (packet capture), C (human client), V (Velocity integration) or S (soak). Required gates include lowest-ID allocation, reservation races, 8/9 and countdown boundaries, zero-write corrupt recovery, two simultaneous matches, all packet/UI audiences, spectator fence, Play Again source exclusion, transfer failures and replay rejection, frontend outage, backend drain/crash, exact version compatibility, and 100 warm/cold lifecycle cycles. See [PHASE1_TECHNICAL_DESIGN.md](PHASE1_TECHNICAL_DESIGN.md) §15 and [TEST_PLAN.md](TEST_PLAN.md).
 
-## 14. Statistics and persistence (deferred detail)
+Benchmark on production-like Paper/Java/proxy/hardware; measure p95/p99 MSPT, heap/GC, world/chunk count, preparation/startup/recovery time, disk, tasks/entities/viewers and packet counts at 1/2/4/... concurrent full matches. Set operator budgets before choosing maximum instances. No benchmark or test has run in this phase; no numeric cap is asserted.
 
-Required to exist, deliberately minimal: per-player matches played, wins, eliminations, swaps used.
-Stored asynchronously. **No schema design in Phase 0** — it is not on the critical path and
-designing it now would be speculative. Recorded as a roadmap item (IMPLEMENTATION_ROADMAP Phase 6).
-
----
-
-## 15. What this architecture does NOT do
-
-* No per-match Paper servers (explicitly rejected).
-* No multi-backend broker (deferred, OPEN_DECISIONS #1).
-* No parties (shape is party-ready, feature is not built).
-* No cross-server statistics aggregation.
-* No Folia support.
-* No reimplementation of combat, clones, or mace behaviour.
-
----
-
-## 16. Summary of the recommendation
-
-1. **Reframe**: introduce `MatchInstance` owning the existing collaborators; the plugin becomes an
-   application root. The gameplay engine moves, it is not rewritten.
-2. **Isolate by world**: one void world per instance; existing geometry stays correct because the
-   arena centre becomes relative.
-3. **Isolate by audience**: replace all nine global broadcasts and the clone packet broadcast with
-   explicit per-instance audiences. This is the single most important correctness change.
-4. **Allocate deterministically**: `min(instanceId)` among accepting instances; create only when
-   none has room; cap at `max-instances`.
-5. **Bind the NPC by identity**: Citizens numeric id + uuid, never the display name.
-6. **One return abstraction**: `ReturnService` with local and remote implementations, so Option 1
-   today and Option 2 later is a config change, not a rewrite.
-7. **Prove it with tests**: extend the existing packet-level harness to run two matches
-   simultaneously and assert non-interference.
+Open decisions: selected frontend/fallback; exact Paper+Java, Velocity and Citizens versions; one-JAR classloading proof versus split artifacts; resource budgets/caps/world root/filesystem; return retry/drain policy; legacy `forcestart` exception below four; crash-safe player inventory restoration; tile-state baseline. See [OPEN_DECISIONS.md](OPEN_DECISIONS.md).

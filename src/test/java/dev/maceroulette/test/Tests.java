@@ -57,6 +57,12 @@ public final class Tests {
         cloneSkinLayerTests();
         rayCastTests();
         fullMatchSimulation();
+        group("Phase 3A network domain");
+        NetworkDomainTests.run(Tests::check);
+        group("BlockJournal recovery preflight");
+        BlockJournalTests.run(Tests::check);
+        group("durable player snapshots");
+        DurablePlayerSnapshotTests.run(Tests::check);
 
         System.out.println();
         System.out.println("==============================================");
