@@ -45,6 +45,7 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertNotIn("int x = 1400", probe)
         self.assertIn('return field(entry, "runtime")', probe)
         self.assertIn("MRTEST_ISOLATION .*distinctWorlds=true markerPresent=true blockIsolated=true", runner)
+        self.assertIn("backendState={state_line}", runner)
 
     def test_start_match_uses_one_player_teleport_before_round_intro(self):
         source = (ROOT / "src/main/java/dev/maceroulette/game/GameManager.java").read_text(encoding="utf-8")

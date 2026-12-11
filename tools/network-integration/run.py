@@ -791,10 +791,18 @@ def main() -> int:
             for match in matches:
                 match_id = int(match["id"])
                 generation = int(match["generation"])
-                cleanup_lines[match_id] = backend_server.wait_for(
-                    rf"match-retire id={match_id} generation={generation} "
-                    r"stage=RETIRED cleanup=COMPLETE",
-                    90, f"complete runtime and world cleanup for match {match_id}")
+                try:
+                    cleanup_lines[match_id] = backend_server.wait_for(
+                        rf"match-retire id={match_id} generation={generation} "
+                        r"stage=RETIRED cleanup=COMPLETE",
+                        90, f"complete runtime and world cleanup for match {match_id}")
+                except AcceptanceError as failure:
+                    correlation = str(uuid.uuid4())
+                    backend_server.send(f"mrtest report {correlation}")
+                    state_line = backend_server.wait_for(
+                        rf"MRTEST_REPORT correlation={correlation} data=", 15,
+                        f"capture backend state after match {match_id} cleanup timeout")
+                    raise AcceptanceError(f"{failure}; backendState={state_line}") from failure
             survivors_returned = {}
             for match_id, survivor in sorted(survivors_by_match.items()):
                 player_uuid = survivor["uuid"]
