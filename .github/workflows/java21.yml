@@ -261,10 +261,14 @@ jobs:
                   diagnostics = evidence.get('server_diagnostics', {}).get(service, {})
                   logs = diagnostics.get('relevant', [])[-12:]
                   errors = diagnostics.get('errors', [])[-8:]
+                  error_context = diagnostics.get('error_context', [])[-16:]
                   print(f'::error title={username} {service} diagnostics::'
                         + json.dumps(logs, separators=(',', ':')).replace('\n', ' ')[:2800])
                   print(f'::error title={username} {service} errors::'
                         + json.dumps(errors, separators=(',', ':')).replace('\n', ' ')[:2200])
+                  if service == 'velocity' and error_context:
+                      print(f'::error title={username} velocity exception context::'
+                            + json.dumps(error_context, separators=(',', ':')).replace('\n', ' ')[:5000])
           PY
             fi
             diagnostic="$(tail -c 3500 build/ci/runtime-acceptance.log | tr '\n' ' ')"
