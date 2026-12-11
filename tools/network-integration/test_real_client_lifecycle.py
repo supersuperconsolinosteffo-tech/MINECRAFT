@@ -121,6 +121,12 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("QUEUE_INITIALIZATION_EXCEPTION", game)
         self.assertIn("queue.remove(uuid)", game)
 
+    def test_duplicate_click_acceptance_verifies_effective_dedupe_not_exact_packet_count(self):
+        runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")
+        self.assertIn("duplicate_clicks < 1", runner)
+        self.assertIn("operations_by_player != Counter(expected_operations)", runner)
+        self.assertIn("len(use_entity_packets) != click_count + duplicate_clicks", runner)
+
     def test_acceptance_requires_real_click_before_admission_and_cleans_both_matches(self):
         runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")
         probe = (INTEGRATION / "TestProbePlugin.java").read_text(encoding="utf-8")

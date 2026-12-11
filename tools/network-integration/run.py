@@ -738,7 +738,7 @@ def main() -> int:
             operations_by_player = Counter(player_id for _, player_id in frontend_entries)
             expected_operations = {bot_uuids.get(f"MRTest{index:02d}"): (2 if index == 1 else 1)
                                    for index in range(1, 13)}
-            if (click_count != 13 or duplicate_clicks != 1 or None in expected_operations
+            if (click_count != 13 or duplicate_clicks < 1 or None in expected_operations
                     or operations_by_player != Counter(expected_operations)):
                 raise AcceptanceError(f"duplicate-click dedupe failed: clicks={click_count}, duplicatePackets={duplicate_clicks}, "
                                       f"expectedOperations={expected_operations}, observed={operations_by_player}")
