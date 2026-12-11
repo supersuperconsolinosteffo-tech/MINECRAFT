@@ -107,6 +107,14 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("clientOnGround", client)
         self.assertIn("verify_deadline = time.monotonic() + 20", runner)
 
+    def test_network_disconnect_restores_durable_player_state_before_runtime_retirement(self):
+        listener = (ROOT / "src/main/java/dev/maceroulette/listener/ConnectionListener.java").read_text(
+            encoding="utf-8")
+        self.assertIn("plugin.game().handleQuit(event.getPlayer())", listener)
+        self.assertIn("plugin.isNetworkManaged()", listener)
+        self.assertIn("plugin.playerStates().has(event.getPlayer().getUniqueId())", listener)
+        self.assertIn("plugin.playerStates().restore(event.getPlayer())", listener)
+
     def test_backend_admission_has_branch_specific_diagnostics_and_queue_rollback(self):
         backend = (ROOT / "src/main/java/dev/maceroulette/game/NetworkBackendRegistry.java").read_text(
             encoding="utf-8")

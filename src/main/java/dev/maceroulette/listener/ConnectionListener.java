@@ -28,5 +28,13 @@ public final class ConnectionListener implements Listener {
         if (plugin.isNetworkManaged() && !plugin.game().ownsPlayer(event.getPlayer().getUniqueId())
                 && !plugin.playerStates().has(event.getPlayer().getUniqueId())) return;
         plugin.game().handleQuit(event.getPlayer());
+        if (plugin.isNetworkManaged()
+                && plugin.playerStates().has(event.getPlayer().getUniqueId())) {
+            // A transferred or match participant may disconnect before this runtime can finish.
+            // Restore and retire the durable backend snapshot while the Player is still available;
+            // otherwise the isolated runtime cannot be safely destroyed and the saved backend
+            // player data would retain a location inside a disposable match world.
+            plugin.playerStates().restore(event.getPlayer());
+        }
     }
 }
