@@ -470,6 +470,9 @@ public final class TestProbePlugin extends JavaPlugin implements Listener {
             // Avoid NetworkBackendRegistry.match(): it synchronously enters the allocator while
             // network admission workers may be waiting for Paper's main thread.
             row.put("runtimeActive", runtime != null);
+            Object matchView = ((Optional<?>) backend.getClass().getMethod("match", int.class)
+                    .invoke(backend, id)).orElse(null);
+            row.put("lifecycle", matchView == null ? "missing" : invoke(matchView, "lifecycle"));
             String gameState = invoke(game, "state").toString();
             row.put("gameState", gameState);
             List<String> members = new ArrayList<>();
