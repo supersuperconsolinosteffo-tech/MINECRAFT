@@ -540,7 +540,7 @@ jobs:
 
   publish-release:
     needs: validate
-    if: needs.validate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/arena/c7d1f856-minecraft' && github.event.head_commit.message == 'Allow exact source release revalidation'
+    if: needs.validate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/arena/c7d1f856-minecraft' && startsWith(github.event.head_commit.message, 'Release exact-source package')
     runs-on: ubuntu-latest
     permissions:
       contents: write
