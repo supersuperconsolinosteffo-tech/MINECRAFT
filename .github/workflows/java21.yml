@@ -17,11 +17,26 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    env:
+      # Revalidate the exact already-accepted application source without changing it.
+      EXPECTED_SOURCE_SHA: 8f7a99114b4a780ad5ae40486a31b02b437f0ad5
     steps:
       - name: Check out source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
+          ref: ${{ env.EXPECTED_SOURCE_SHA }}
+
+      - name: Verify exact revalidation source
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [[ "$actual" != "$EXPECTED_SOURCE_SHA" ]]; then
+            echo "checked out $actual instead of pinned source $EXPECTED_SOURCE_SHA" >&2
+            exit 1
+          fi
+          echo "REVALIDATION_SOURCE=$actual"
 
       - name: Set up Java 21
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -278,7 +293,7 @@ jobs:
 
       - name: Build exact-source release evidence manifest
         env:
-          EXPECTED_SOURCE_SHA: ${{ github.sha }}
+          EXPECTED_SOURCE_SHA: ${{ env.EXPECTED_SOURCE_SHA }}
         run: |
           python3 - <<'PY'
           import hashlib, json, os, re
@@ -325,7 +340,7 @@ jobs:
 
       - name: Build and inspect final 1.3.1 Pterodactyl bundle
         env:
-          EXPECTED_SOURCE_SHA: ${{ github.sha }}
+          EXPECTED_SOURCE_SHA: ${{ env.EXPECTED_SOURCE_SHA }}
         run: |
           set -euo pipefail
           bundle='dist/MaceRoulette-Network-1.3.1.zip'
@@ -444,7 +459,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: MaceRoulette-${{ github.sha }}
+          name: MaceRoulette-revalidation-${{ github.run_id }}-${{ env.EXPECTED_SOURCE_SHA }}
           path: |
             dist/MaceRoulette-*.jar
             dist/MaceRoulette-Network-1.3.1.zip
@@ -460,13 +475,13 @@ jobs:
         if: success()
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: MaceRoulette-${{ github.sha }}
+          name: MaceRoulette-revalidation-${{ github.run_id }}-${{ env.EXPECTED_SOURCE_SHA }}
           path: build/ci/artifact-roundtrip
 
       - name: Verify uploaded archive bytes and evidence round-trip
         if: success()
         env:
-          EXPECTED_SOURCE_SHA: ${{ github.sha }}
+          EXPECTED_SOURCE_SHA: ${{ env.EXPECTED_SOURCE_SHA }}
         run: |
           python3 - <<'PY'
           import hashlib, json, os, zipfile
@@ -508,16 +523,231 @@ jobs:
                 f'bundle_bytes={bundle.stat().st_size} bundle_sha256={actual_hash} '
                 f'assertions={len(release["acceptance_assertions"])}')
           PY
-          printf '\n### Uploaded artifact round-trip\n\nThe exact package bytes and PASS evidence round-tripped for `${{ github.sha }}`.\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '\n### Uploaded artifact round-trip\n\nThe exact package bytes and PASS evidence round-tripped for `${{ env.EXPECTED_SOURCE_SHA }}`.\n' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload CI logs and machine-readable evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: MaceRoulette-CI-Evidence-${{ github.sha }}
+          name: MaceRoulette-CI-Evidence-revalidation-${{ github.run_id }}-${{ env.EXPECTED_SOURCE_SHA }}
           path: |
             build/ci/**/*.log
             build/ci/runtime/runtime-lock.json
             build/ci/runtime-evidence/**
           if-no-files-found: warn
           retention-days: 14
+
+
+  publish-release:
+    needs: validate
+    if: needs.validate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/arena/c7d1f856-minecraft' && github.event.head_commit.message == 'Revalidate exact 1.3.1 release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      EXPECTED_SOURCE_SHA: 8f7a99114b4a780ad5ae40486a31b02b437f0ad5
+      CANDIDATE_ARTIFACT: MaceRoulette-revalidation-${{ github.run_id }}-8f7a99114b4a780ad5ae40486a31b02b437f0ad5
+    steps:
+      - name: Download exact-source revalidation artifact into a separate job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ env.CANDIDATE_ARTIFACT }}
+          path: release-artifact
+
+      - name: Independently verify downloaded release package bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, zipfile
+          from pathlib import Path
+          root = Path('release-artifact')
+          bundle = root / 'dist/MaceRoulette-Network-1.3.1.zip'
+          checksums = root / 'dist/SHA256SUMS'
+          manifest_path = root / 'build/ci/runtime-evidence/RELEASE-MANIFEST.json'
+          lock_path = root / 'build/ci/runtime/runtime-lock.json'
+          inventory_path = root / 'build/ci/runtime-evidence/package-inventory.json'
+          for required in (bundle, checksums, manifest_path, lock_path, inventory_path):
+              if not required.is_file():
+                  raise SystemExit(f'cross-job artifact is missing {required}')
+          digest = lambda data: hashlib.sha256(data).hexdigest()
+          declared = {}
+          for line in checksums.read_text(encoding='utf-8').splitlines():
+              value, name = line.split('  ', 1)
+              if name in declared:
+                  raise SystemExit(f'duplicate external checksum for {name}')
+              declared[name] = value
+              path = root / 'dist' / name
+              if not path.is_file() or digest(path.read_bytes()) != value:
+                  raise SystemExit(f'external release checksum mismatch: {name}')
+          bundle_sha = digest(bundle.read_bytes())
+          manifest_bytes = manifest_path.read_bytes()
+          manifest = json.loads(manifest_bytes)
+          lock_bytes = lock_path.read_bytes()
+          inventory = json.loads(inventory_path.read_text(encoding='utf-8'))
+          assertions = manifest.get('acceptance_assertions')
+          if (manifest.get('verdict') != 'PASS'
+                  or manifest.get('source_commit') != os.environ['EXPECTED_SOURCE_SHA']
+                  or manifest.get('runtime_lock_sha256') != digest(lock_bytes)
+                  or not isinstance(assertions, dict) or not assertions
+                  or any(row.get('status') != 'PASS' for row in assertions.values())):
+              raise SystemExit('cross-job release manifest is not PASS for pinned source/runtime')
+          if (inventory.get('bundle') != bundle.name
+                  or inventory.get('bytes') != bundle.stat().st_size
+                  or inventory.get('sha256') != bundle_sha):
+              raise SystemExit('cross-job ZIP differs from CI package inventory')
+          expected = {
+              'Paper/Hub-MaceRoulette-Frontend-1.2.5.jar',
+              'Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar',
+              'Velocity/MaceRoulette-Velocity-1.3.1.jar',
+              'config/paper.yml', 'config/paper-frontend.yml', 'config/paper-backend.yml',
+              'config/velocity.properties', 'INSTALL.md', 'tools/install_network_bundle.py',
+              'runtime-lock.json', 'RELEASE-MANIFEST.json', 'SHA256SUMS'}
+          role_map = {
+              'Paper/Hub-MaceRoulette-Frontend-1.2.5.jar': 'MaceRoulette-Frontend-1.2.5.jar',
+              'Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar': 'MaceRoulette-Backend-1.2.5.jar',
+              'Velocity/MaceRoulette-Velocity-1.3.1.jar': 'MaceRoulette-Velocity-1.3.1.jar'}
+          with zipfile.ZipFile(bundle) as archive:
+              members = archive.namelist()
+              if len(members) != len(set(members)) or set(members) != expected:
+                  raise SystemExit(f'unexpected downloaded ZIP inventory: {sorted(set(members) ^ expected)}')
+              corrupt = archive.testzip()
+              if corrupt:
+                  raise SystemExit(f'downloaded ZIP member is corrupt: {corrupt}')
+              internal = {}
+              for line in archive.read('SHA256SUMS').decode('utf-8').splitlines():
+                  value, name = line.split('  ', 1)
+                  if name in internal:
+                      raise SystemExit(f'duplicate internal checksum for {name}')
+                  internal[name] = value
+              if set(internal) != expected - {'SHA256SUMS'}:
+                  raise SystemExit('internal SHA256SUMS does not exactly cover package members')
+              for name, value in internal.items():
+                  data = archive.read(name)
+                  if digest(data) != value:
+                      raise SystemExit(f'internal ZIP checksum mismatch: {name}')
+                  if name == 'RELEASE-MANIFEST.json' and data != manifest_bytes:
+                      raise SystemExit('bundled and external release manifests differ')
+              for member, artifact_name in role_map.items():
+                  packaged_jar = archive.read(member)
+                  external_jar = root / 'dist' / artifact_name
+                  manifest_jar = manifest.get('artifacts', {}).get(artifact_name, {})
+                  if (not external_jar.is_file()
+                          or packaged_jar != external_jar.read_bytes()
+                          or manifest_jar.get('bytes') != len(packaged_jar)
+                          or manifest_jar.get('sha256') != digest(packaged_jar)):
+                      raise SystemExit(f'role JAR differs from verified artifact/manifest: {artifact_name}')
+              embedded_lock = archive.read('runtime-lock.json')
+              if digest(embedded_lock) != digest(lock_bytes):
+                  raise SystemExit('bundled runtime lock differs from uploaded CI evidence')
+          inventory_members = {row['path']: row for row in inventory.get('members', [])}
+          if set(inventory_members) != expected - {'SHA256SUMS'}:
+              raise SystemExit('package inventory does not cover exact ZIP member set')
+          for name in expected - {'SHA256SUMS'}:
+              data = zipfile.ZipFile(bundle).read(name)
+              row = inventory_members[name]
+              if row.get('bytes') != len(data) or row.get('sha256') != digest(data):
+                  raise SystemExit(f'package inventory mismatch: {name}')
+          print(f'REVALIDATION_PACKAGE_VERIFIED source={manifest["source_commit"]} '
+                f'bytes={bundle.stat().st_size} sha256={bundle_sha}')
+          PY
+
+      - name: Publish permanent v1.3.1 GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repository="$GITHUB_REPOSITORY"
+          tag='v1.3.1'
+          for endpoint in "repos/$repository/git/ref/tags/$tag" "repos/$repository/releases/tags/$tag"; do
+            set +e
+            response="$(gh api "$endpoint" 2>&1)"
+            status=$?
+            set -e
+            if [[ "$status" -eq 0 ]]; then
+              echo "refusing to overwrite existing tag or release: $tag ($endpoint)" >&2
+              exit 1
+            fi
+            if [[ "$response" != *'HTTP 404'* ]]; then
+              echo "could not establish that $endpoint is unused; refusing publication" >&2
+              exit 1
+            fi
+          done
+          notes="$RUNNER_TEMP/maceroulette-1.3.1-release-notes.md"
+          cat > "$notes" <<'NOTES'
+          # Mace Roulette Network 1.3.1
+
+          **Validated source:** `8f7a99114b4a780ad5ae40486a31b02b437f0ad5`<br>
+          **Exact-source live acceptance:** passed in [this CI run](__CI_RUN_URL__).
+
+          ## Components and tested runtime
+
+          - **Frontend:** Mace Roulette Paper frontend `1.2.5` on the existing Hub or Minigames Paper server. Players can use `/mr join` or `/maceroulette join` with `maceroulette.play`, or enter through the Citizens NPC. Citizens `2.0.37` build `3714` was used for acceptance and is an owner-supplied frontend dependency.
+          - **Backend:** Mace Roulette Paper backend `1.2.5`, one dedicated Paper `1.21.4` build `232` JVM, Java `21`. This JVM owns matchmaking and multiple isolated simultaneous match instances.
+          - **Proxy:** Mace Roulette Velocity bridge `1.3.1`, Velocity `4.3.1` build `45`, Java `25` process runtime (Java `21` bytecode target).
+          - **Acceptance client:** Mineflayer `4.39.0` on Node.js `22`.
+
+          ## Validated behavior
+
+          Command admission and duplicate suppression, Citizens NPC admission, their shared authenticated admission path, backend-authoritative matchmaking, concurrent isolated matches in one backend JVM, elimination and completion, player returns, managed-world cleanup, and re-entry passed disposable live acceptance for the exact source commit above.
+
+          ## Installation and owner responsibilities
+
+          Read the [network installation guide](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/blob/8f7a99114b4a780ad5ae40486a31b02b437f0ad5/docs/network/INSTALL_NETWORK.md), [Pterodactyl setup](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/blob/8f7a99114b4a780ad5ae40486a31b02b437f0ad5/docs/deployment/PTERODACTYL_SETUP.md), and [owner readiness requirements](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/blob/8f7a99114b4a780ad5/docs/deployment/PRODUCTION_READINESS.md). The package does not install Paper, Velocity, or Citizens and is not a Pterodactyl installer. The server owner/provider remains responsible for configuration, networking, secrets, backups, maintenance, and production acceptance. **No production deployment is claimed.**
+          NOTES
+          sed -i "s|__CI_RUN_URL__|${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}|" "$notes"
+          gh release create "$tag" \\
+            release-artifact/dist/MaceRoulette-Network-1.3.1.zip \\
+            release-artifact/dist/SHA256SUMS \\
+            release-artifact/build/ci/runtime-evidence/RELEASE-MANIFEST.json \\
+            --repo "$repository" \\
+            --target "$EXPECTED_SOURCE_SHA" \\
+            --title 'Mace Roulette Network 1.3.1' \\
+            --notes-file "$notes" \\
+            --draft
+          release_id="$(gh release view "$tag" --repo "$repository" --json id --jq .id)"
+          ref_json="$(gh api "repos/$repository/git/ref/tags/$tag")"
+          ref_type="$(jq -r '.object.type' <<< "$ref_json")"
+          target_sha="$(jq -r '.object.sha' <<< "$ref_json")"
+          if [[ "$ref_type" == 'tag' ]]; then
+            target_sha="$(gh api "repos/$repository/git/tags/$target_sha" --jq .object.sha)"
+          fi
+          if [[ "$target_sha" != "$EXPECTED_SOURCE_SHA" ]]; then
+            echo "release tag points to $target_sha, expected $EXPECTED_SOURCE_SHA" >&2
+            exit 1
+          fi
+          release_data="$(gh api "repos/$repository/releases/$release_id")"
+          RELEASE_JSON="$release_data" python3 - release-artifact <<'PY'
+          import hashlib, json, os, sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          release = json.loads(os.environ['RELEASE_JSON'])
+          expected = {
+              'MaceRoulette-Network-1.3.1.zip': root / 'dist/MaceRoulette-Network-1.3.1.zip',
+              'SHA256SUMS': root / 'dist/SHA256SUMS',
+              'RELEASE-MANIFEST.json': root / 'build/ci/runtime-evidence/RELEASE-MANIFEST.json'}
+          assets = {asset['name']: asset for asset in release.get('assets', [])}
+          for name, path in expected.items():
+              asset = assets.get(name)
+              if not asset or asset.get('state') != 'uploaded' or not path.is_file():
+                  raise SystemExit(f'release draft is missing uploaded asset: {name}')
+              data = path.read_bytes()
+              sha = hashlib.sha256(data).hexdigest()
+              if asset.get('size') != len(data) or asset.get('digest') != f'sha256:{sha}':
+                  raise SystemExit(f'GitHub release asset digest/size mismatch for {name}')
+              print(f'RELEASE_ASSET_VERIFIED {name} bytes={len(data)} sha256={sha}')
+          if not release.get('draft'):
+              raise SystemExit('release unexpectedly became public before asset verification')
+          PY
+          gh api --method PATCH "repos/$repository/releases/$release_id" -F draft=false >/dev/null
+          release_url="$(gh release view "$tag" --repo "$repository" --json url --jq .url)"
+          assets="$(gh release view "$tag" --repo "$repository" --json assets --jq '[.assets[].name] | sort | join(",")')"
+          for required in MaceRoulette-Network-1.3.1.zip SHA256SUMS RELEASE-MANIFEST.json; do
+            if [[ ",$assets," != *",$required,"* ]]; then
+              echo "published release is missing required asset $required: $assets" >&2
+              exit 1
+            fi
+          done
+          printf 'Permanent Release: %s (%s)\n' "$tag" "$release_url"
