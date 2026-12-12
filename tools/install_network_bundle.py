@@ -24,7 +24,7 @@ PAPER_FILES = {
     "frontend": ("Paper/Hub-MaceRoulette-Frontend-1.2.5.jar", "MaceRoulette-Frontend-"),
     "backend": ("Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar", "MaceRoulette-Backend-"),
 }
-VELOCITY_FILE = ("Velocity/MaceRoulette-Velocity-1.3.0.jar", "MaceRoulette-Velocity-")
+VELOCITY_FILE = ("Velocity/MaceRoulette-Velocity-1.3.1.jar", "MaceRoulette-Velocity-")
 CONFIG_FILES = {
     "frontend": ("config/paper-frontend.yml", "MaceRoulette/config.yml"),
     "backend": ("config/paper-backend.yml", "MaceRoulette/config.yml"),
@@ -79,10 +79,27 @@ def read_bundle(bundle: Path, expected: str) -> dict[str, bytes]:
         if sha256(contents[name]) != digest:
             raise InstallError(f"bundle member checksum mismatch: {name}")
     required = {PAPER_FILES["frontend"][0], PAPER_FILES["backend"][0], VELOCITY_FILE[0],
-                *(item[0] for item in CONFIG_FILES.values()), "INSTALL.md", "tools/install_network_bundle.py"}
+                "config/paper.yml", *(item[0] for item in CONFIG_FILES.values()),
+                "INSTALL.md", "tools/install_network_bundle.py",
+                "runtime-lock.json", "RELEASE-MANIFEST.json"}
     missing = required - set(contents)
     if missing:
         raise InstallError("required package files are missing: " + ", ".join(sorted(missing)))
+    try:
+        runtime_lock = json.loads(contents["runtime-lock.json"])
+        release_manifest = json.loads(contents["RELEASE-MANIFEST.json"])
+    except (json.JSONDecodeError, UnicodeDecodeError) as failure:
+        raise InstallError(f"release metadata is not valid JSON: {failure}") from failure
+    assertions = release_manifest.get("acceptance_assertions")
+    if (runtime_lock.get("schema") != 1
+            or set(runtime_lock.get("artifacts", {})) != {"paper", "velocity", "citizens"}
+            or release_manifest.get("schema") != 1
+            or release_manifest.get("verdict") != "PASS"
+            or not re.fullmatch(r"[0-9a-f]{40}", str(release_manifest.get("source_commit", "")))
+            or release_manifest.get("runtime_lock_sha256") != sha256(contents["runtime-lock.json"])
+            or not isinstance(assertions, dict) or not assertions
+            or any(not isinstance(row, dict) or row.get("status") != "PASS" for row in assertions.values())):
+        raise InstallError("release manifest does not match a PASS acceptance and pinned runtime lock")
     return contents
 
 def java_major(command: str) -> int:
@@ -231,7 +248,7 @@ def install(args: argparse.Namespace) -> int:
     installs = {
         "hub": (PAPER_FILES["frontend"][0], "MaceRoulette-Frontend-1.2.5.jar"),
         "backend": (PAPER_FILES["backend"][0], "MaceRoulette-Backend-1.2.5.jar"),
-        "velocity": (VELOCITY_FILE[0], "MaceRoulette-Velocity-1.3.0.jar"),
+        "velocity": (VELOCITY_FILE[0], "MaceRoulette-Velocity-1.3.1.jar"),
     }
     installed: list[Path] = []
     try:

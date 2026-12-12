@@ -1,25 +1,18 @@
-# Network join fallback — validated-release status
+# Network entry and release acceptance status
 
-## `/mr join` is absent from the validated 1.3.0 frontend role
+## Earlier `/mr join` failure and correction
 
-The exact validated runtime baseline is `9ef636266a96348fc7fc6b7051fb6dbee2df5bec`. In that commit, Paper `plugin.yml` declares `maceroulette` (alias `mr`), but `MaceRoulettePlugin.onEnable()` attaches the `MaceRouletteCommand` executor only after the standalone-role branch. In `network.role: frontend`, the plugin attaches `/mrnetwork` and returns. Consequently the released 1.3.0 frontend has no `/mr join` behavior. The exact-baseline staging acceptance validated Citizens NPC admission, not the command.
+The validated 1.3.0 baseline commit `9ef636266a96348fc7fc6b7051fb6dbee2df5bec` declared the `maceroulette` command and `mr` alias but only attached its gameplay executor in standalone mode. The frontend role therefore had NPC admission only.
 
-## Candidate fix in this worktree — not accepted yet
+The first command candidate (commit `6c17da31546c01712595ee984486e6b35e27c322`, CI run [48900118839](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/48900118839)) exposed a real Velocity-side defect: after the proxy transferred a player, a rejected or unconfirmed backend arrival was cancelled and returned to the lobby without an explanatory player message. Its timeout prompt also said to click the NPC, despite the command path. The 1.3.1 correction places the rejection/unconfirmed message in Velocity's backend-arrival failure path, retains reservation cancellation and lobby return, and uses a frontend-neutral timeout prompt. The regression test checks that the message precedes cancellation/return and that timeout cleanup remains present; it does not add a source marker or remove the assertion.
 
-The current working tree adds `NetworkJoinCommand` on the frontend role only. `/mr join` delegates to `NetworkFrontend.requestEntry`, the same authenticated `RESERVE_REQUEST` path used by Citizens. The backend remains the only allocator and membership authority. Both entry methods share `maceroulette.play`, a per-player in-flight guard, and a rate limit; the standalone executor remains on its existing branch. Player-safe response mapping and a real-client acceptance path were added.
+## `/mr join` contract in 1.3.1
 
-Candidate source commit `6c17da31546c01712595ee984486e6b35e27c322` was compiled in CI with the configured Java 21 Paper toolchain and Java 25 Velocity annotation-processor runtime. Both reproducible builds passed, and all 446 server-independent assertions passed. The full CI job nevertheless **failed** in `Validate isolated Minecraft integration harness`: `test_network_join_command_reuses_frontend_admission_and_preserves_role_separation` expects the Velocity source to contain the admission-confirmation failure message `Mace Roulette could not confirm your admission`, but that message is absent. The job stopped before runtime acquisition and real disposable Paper/Citizens/Velocity acceptance. Therefore `/mr join` is **not live-accepted**. Run: [48900118839](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/48900118839).
+- Command: `/mr join` or `/maceroulette join`, on a Paper server with `network.role: frontend`.
+- Permission: `maceroulette.play`, descriptor default `true`.
+- The Citizens NPC and command use the same `NetworkFrontend.requestEntry` path, authenticated control request, per-player cooldown and in-flight guard.
+- The frontend does not allocate matches or declare membership. Velocity validates the source/destination and manages transfer; the backend remains the sole allocator and membership authority. Velocity confirms successful membership only after backend arrival verification.
+- Proxy/backend unavailable, full/no-match, already admitted, duplicate/in-progress, rejection, transfer failure, and timeout outcomes return player-safe feedback. A transfer is not reported as joined until the backend confirms it.
+- Standalone command handling remains on its existing gameplay executor; the network command executor is registered only for frontend role.
 
-CI built a candidate ZIP during its pre-test build stage, but it is not a release: the live acceptance and artifact round-trip gates did not run. Its Actions artifact is `MaceRoulette-6c17da31546c01712595ee984486e6b35e27c322` (artifact ID `16582013995`), with outer archive metadata digest `sha256:a5c058dd869bf523b4e9148a9b0c6d279c806456a429d947a12454239ded13cf`. CI reported the inner 1.3.0 ZIP as 731,188 bytes with SHA-256 `85ef8deb5763bfa3238a08c7d40f60206595a7d14a60aef3bd0df2a20c30fa48`; these are distinct from the outer archive digest and are not independent local verification. The old validated 1.3.0 artifact remains unchanged. Do not install the candidate artifact or advertise `/mr join` until the harness issue is resolved and a new exact source commit passes full CI including real live acceptance and artifact round-trip.
-
-### Candidate command contract
-
-- Syntax: `/mr join` or `/maceroulette join`, on a Paper server configured with `network.role: frontend`.
-- Permission: `maceroulette.play` (Paper descriptor default `true`); Citizens admission uses the same permission in the candidate.
-- The frontend only submits a normal authenticated admission request to Velocity. It does not create matches or memberships. Backend reservation and verified arrival remain mandatory.
-- Pending transfers receive “Connecting…” feedback. Backend unavailable/timeout, full capacity, in-progress duplicate, already-attached player, and provisioning rejection each receive non-authoritative player feedback; success is not announced as joined until Velocity confirms backend admission.
-- Repeated command/NPC requests from the same frontend are subject to the shared in-flight/rate-limit guard. Backend allocator idempotency and Velocity per-player transfer serialization remain authoritative for duplicate membership protection.
-
-## Release and owner action
-
-Until a new build passes the full acceptance suite, retain the 1.3.0 deployment documentation's limitation: use the tested Citizens NPC path only, or stop if command fallback is a hard requirement. There is no production installation or acceptance claim in this repository handoff.
+A bundle is eligible for installation only if the workflow run for its exact source SHA is successful, `RELEASE-MANIFEST.json` says `PASS`, the included package inventory/checksums are verified, and the Actions artifact round-trip gate succeeds. See [release contents](RELEASE_CONTENTS.md). This document does not claim production deployment or owner-side acceptance.

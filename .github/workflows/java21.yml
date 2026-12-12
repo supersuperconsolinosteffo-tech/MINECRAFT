@@ -100,7 +100,7 @@ jobs:
             echo "::error title=First Velocity 4.3.1 build failed::$diagnostics"
             exit "$velocity_status"
           fi
-          first_velocity_hash="$(sha256sum velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar | awk '{print $1}')"
+          first_velocity_hash="$(sha256sum velocity-plugin/target/MaceRoulette-Velocity-1.3.1.jar | awk '{print $1}')"
           set +e
           mvn -B -ntp -f velocity-plugin/pom.xml clean package 2>&1 | tee build/ci/velocity-build-second.log
           velocity_status=${PIPESTATUS[0]}
@@ -110,55 +110,14 @@ jobs:
             echo "::error title=Second Velocity 4.3.1 build failed::$diagnostics"
             exit "$velocity_status"
           fi
-          second_velocity_hash="$(sha256sum velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar | awk '{print $1}')"
-          printf 'First Velocity SHA-256: %s\\nSecond Velocity SHA-256: %s\\n' "$first_velocity_hash" "$second_velocity_hash"
+          second_velocity_hash="$(sha256sum velocity-plugin/target/MaceRoulette-Velocity-1.3.1.jar | awk '{print $1}')"
+          printf 'First Velocity SHA-256: %s\nSecond Velocity SHA-256: %s\n' "$first_velocity_hash" "$second_velocity_hash"
           if [[ "$first_velocity_hash" != "$second_velocity_hash" ]]; then
             echo 'Two clean builds produced different Velocity plugin JAR bytes.' >&2
             exit 1
           fi
-          cp velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar dist/
-          python3 tools/package_network_bundle.py dist velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar 1.3.0
-          bundle="dist/MaceRoulette-Network-1.3.0.zip"
-          first_bundle_hash="$(sha256sum "$bundle" | awk '{print $1}')"
-          cp "$bundle" build/ci/network-bundle-first.zip
-          python3 tools/package_network_bundle.py dist velocity-plugin/target/MaceRoulette-Velocity-1.3.0.jar 1.3.0
-          second_bundle_hash="$(sha256sum "$bundle" | awk '{print $1}')"
-          if [[ "$first_bundle_hash" != "$second_bundle_hash" ]]; then
-            echo 'Deterministic package rebuild produced different ZIP bytes.' >&2
-            exit 1
-          fi
-          python3 - <<'PY'
-          import hashlib, zipfile
-          from pathlib import Path
-          bundle = Path('dist/MaceRoulette-Network-1.3.0.zip')
-          files = {'Paper/Hub-MaceRoulette-Frontend-1.2.5.jar': Path('dist/MaceRoulette-Frontend-1.2.5.jar'),
-                   'Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar': Path('dist/MaceRoulette-Backend-1.2.5.jar'),
-                   'Velocity/MaceRoulette-Velocity-1.3.0.jar': Path('dist/MaceRoulette-Velocity-1.3.0.jar')}
-          with zipfile.ZipFile(bundle) as archive:
-              names = set(archive.namelist())
-              declared = {}
-              for line in archive.read('SHA256SUMS').decode().splitlines():
-                  digest, name = line.split('  ', 1)
-                  declared[name] = digest
-              if names != set(declared) | {'SHA256SUMS'}:
-                  raise SystemExit('bundle checksum manifest does not exactly cover ZIP members')
-              for name, digest in declared.items():
-                  data = archive.read(name)
-                  if hashlib.sha256(data).hexdigest() != digest:
-                      raise SystemExit(f'internal checksum mismatch: {name}')
-              for member, built in files.items():
-                  if archive.read(member) != built.read_bytes():
-                      raise SystemExit(f'packaged role JAR differs from tested build output: {member}')
-          print(f'package verified: bytes={bundle.stat().st_size} sha256={hashlib.sha256(bundle.read_bytes()).hexdigest()}')
-          PY
-          (cd dist && sha256sum MaceRoulette-*.jar MaceRoulette-Network-*.zip > SHA256SUMS)
-          cat dist/SHA256SUMS
-          printf '\n### Artifact file sizes\n\n| Artifact | Bytes | SHA-256 |\n|---|---:|---|\n' >> "$GITHUB_STEP_SUMMARY"
-          while read -r checksum artifact; do
-            size="$(stat -c '%s' "dist/$artifact")"
-            echo "::notice title=Network artifact SHA-256::$artifact $checksum bytes=$size"
-            printf '| `%s` | %s | `%s` |\n' "$artifact" "$size" "$checksum" >> "$GITHUB_STEP_SUMMARY"
-          done < dist/SHA256SUMS
+          cp velocity-plugin/target/MaceRoulette-Velocity-1.3.1.jar dist/
+          echo "Velocity JAR SHA-256: $second_velocity_hash"
 
       - name: Restore Java 21 for Paper tests
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -170,7 +129,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          test_log="$(mktemp)"
+          test_log="build/ci/server-independent-tests.log"
           set +e
           tools/run-tests.sh 2>&1 | tee "$test_log"
           test_status=${PIPESTATUS[0]}
@@ -205,26 +164,25 @@ jobs:
             tools/network-integration/TestPacketReceiveHandler.java
 
       - name: Validate isolated Minecraft integration harness
+        shell: bash
         run: |
-          python3 -m py_compile tools/network-integration/run.py tools/network-integration/acquire_runtime.py \
-            tools/network-integration/test_real_client_lifecycle.py
-          python3 tools/network-integration/test_acquire_runtime.py
-          python3 tools/network-integration/test_probe_packaging.py
-          python3 tools/network-integration/test_config_editing.py
-          python3 tools/network-integration/test_real_client_lifecycle.py
-          node --check tools/network-integration/click_npc.js
-          mkdir -p "$RUNNER_TEMP/mr-network-client"
-          cp tools/network-integration/package.json tools/network-integration/package-lock.json \
-            "$RUNNER_TEMP/mr-network-client/"
-          npm ci --prefix "$RUNNER_TEMP/mr-network-client" --ignore-scripts --no-audit --no-fund
-          NODE_PATH="$RUNNER_TEMP/mr-network-client/node_modules" node -e \
-            'if (require("mineflayer/package.json").version !== "4.39.0") process.exit(1)'
-          NODE_PATH="$RUNNER_TEMP/mr-network-client/node_modules" node tools/network-integration/test_mineflayer_velocity.js
-
-      - name: Test offline install, upgrade, checksum rejection, and package rollback
-        env:
-          MACE_NETWORK_BUNDLE: dist/MaceRoulette-Network-1.3.0.zip
-        run: python3 tools/test_install_network_bundle.py
+          set -euo pipefail
+          {
+            python3 -m py_compile tools/network-integration/run.py tools/network-integration/acquire_runtime.py \
+              tools/network-integration/test_real_client_lifecycle.py
+            python3 tools/network-integration/test_acquire_runtime.py
+            python3 tools/network-integration/test_probe_packaging.py
+            python3 tools/network-integration/test_config_editing.py
+            python3 tools/network-integration/test_real_client_lifecycle.py
+            node --check tools/network-integration/click_npc.js
+            mkdir -p "$RUNNER_TEMP/mr-network-client"
+            cp tools/network-integration/package.json tools/network-integration/package-lock.json \
+              "$RUNNER_TEMP/mr-network-client/"
+            npm ci --prefix "$RUNNER_TEMP/mr-network-client" --ignore-scripts --no-audit --no-fund
+            NODE_PATH="$RUNNER_TEMP/mr-network-client/node_modules" node -e \
+              'if (require("mineflayer/package.json").version !== "4.39.0") process.exit(1)'
+            NODE_PATH="$RUNNER_TEMP/mr-network-client/node_modules" node tools/network-integration/test_mineflayer_velocity.js
+          } 2>&1 | tee build/ci/integration-harness-tests.log
 
       - name: Acquire immutable official Paper, Velocity, and Citizens runtimes
         shell: bash
@@ -255,7 +213,7 @@ jobs:
             --citizens build/ci/runtime/Citizens-2.0.37-b3714.jar \
             --frontend-plugin dist/MaceRoulette-Frontend-1.2.5.jar \
             --backend-plugin dist/MaceRoulette-Backend-1.2.5.jar \
-            --velocity-plugin dist/MaceRoulette-Velocity-1.3.0.jar \
+            --velocity-plugin dist/MaceRoulette-Velocity-1.3.1.jar \
             --runtime-lock build/ci/runtime/runtime-lock.json \
             --java21 "$JAVA21" --java25 "$JAVA25" \
             --artifact-dir build/ci/runtime-evidence \
@@ -323,47 +281,173 @@ jobs:
           EXPECTED_SOURCE_SHA: ${{ github.sha }}
         run: |
           python3 - <<'PY'
-          import hashlib, json, os
+          import hashlib, json, os, re
           from datetime import datetime, timezone
           from pathlib import Path
           evidence_path = Path('build/ci/runtime-evidence/evidence.json')
           lock_path = Path('build/ci/runtime/runtime-lock.json')
           evidence = json.loads(evidence_path.read_text())
+          lock_data = lock_path.read_bytes()
+          lock = json.loads(lock_data)
           if evidence.get('verdict') != 'PASS' or evidence.get('source_commit') != os.environ['EXPECTED_SOURCE_SHA']:
-              raise SystemExit('refusing to publish a package manifest without PASS evidence for this exact SHA')
+              raise SystemExit('refusing to package without PASS live evidence for this exact SHA')
           failures = {key: value for key, value in evidence.get('assertions', {}).items()
                       if value.get('status') != 'PASS'}
           if failures:
               raise SystemExit(f'acceptance assertions are not all PASS: {failures}')
-          files = {}
-          for path in sorted(Path('dist').glob('MaceRoulette-*.jar')) + [Path('dist/MaceRoulette-Network-1.3.0.zip')]:
+          if lock.get('schema') != 1 or set(lock.get('artifacts', {})) != {'paper', 'velocity', 'citizens'}:
+              raise SystemExit('runtime lock does not identify all three pinned acceptance dependencies')
+          artifacts = {}
+          for path in sorted(Path('dist').glob('MaceRoulette-*.jar')):
               data = path.read_bytes()
-              files[path.name] = {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
-          release = {'schema': 1, 'source_commit': os.environ['EXPECTED_SOURCE_SHA'],
+              artifacts[path.name] = {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+          required_roles = {'MaceRoulette-Frontend-1.2.5.jar',
+                            'MaceRoulette-Backend-1.2.5.jar',
+                            'MaceRoulette-Velocity-1.3.1.jar'}
+          if not required_roles.issubset(artifacts):
+              raise SystemExit(f'role artifacts missing before packaging: {required_roles - set(artifacts)}')
+          release = {'schema': 1, 'verdict': 'PASS', 'source_commit': os.environ['EXPECTED_SOURCE_SHA'],
                      'generated_utc': datetime.now(timezone.utc).isoformat(),
-                     'runtime_lock_sha256': hashlib.sha256(lock_path.read_bytes()).hexdigest(),
-                     'runtimes': json.loads(lock_path.read_text())['artifacts'],
+                     'toolchains': {'paper_build_and_tests': 'Java 21',
+                                    'velocity_build_runtime': 'Java 25',
+                                    'velocity_bytecode_release': '21',
+                                    'velocity_process_runtime': 'Java 25',
+                                    'mineflayer_client': 'Node.js 22 / Mineflayer 4.39.0'},
+                     'runtime_lock_sha256': hashlib.sha256(lock_data).hexdigest(),
+                     'runtime_dependencies': lock['artifacts'],
                      'acceptance_evidence_sha256': hashlib.sha256(evidence_path.read_bytes()).hexdigest(),
-                     'acceptance_assertions': evidence['assertions'], 'artifacts': files}
-          manifest = Path('build/ci/runtime-evidence/release-manifest.json')
+                     'acceptance_assertions': evidence['assertions'], 'artifacts': artifacts}
+          manifest = Path('build/ci/runtime-evidence/RELEASE-MANIFEST.json')
           manifest.write_text(json.dumps(release, indent=2, sort_keys=True) + '\n')
           print(json.dumps(release, indent=2))
           PY
-          cat build/ci/runtime-evidence/release-manifest.json >> "$GITHUB_STEP_SUMMARY"
+          cat build/ci/runtime-evidence/RELEASE-MANIFEST.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build and inspect final 1.3.1 Pterodactyl bundle
+        env:
+          EXPECTED_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          bundle='dist/MaceRoulette-Network-1.3.1.zip'
+          manifest='build/ci/runtime-evidence/RELEASE-MANIFEST.json'
+          runtime_lock='build/ci/runtime/runtime-lock.json'
+          python3 tools/package_network_bundle.py dist dist/MaceRoulette-Velocity-1.3.1.jar 1.3.1 "$runtime_lock" "$manifest"
+          first_hash="$(sha256sum "$bundle" | awk '{print $1}')"
+          cp "$bundle" build/ci/network-bundle-first.zip
+          python3 tools/package_network_bundle.py dist dist/MaceRoulette-Velocity-1.3.1.jar 1.3.1 "$runtime_lock" "$manifest"
+          second_hash="$(sha256sum "$bundle" | awk '{print $1}')"
+          if [[ "$first_hash" != "$second_hash" ]]; then
+            echo 'Deterministic package rebuild produced different ZIP bytes.' >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import hashlib, json, os, re, zipfile
+          from pathlib import Path
+          bundle = Path('dist/MaceRoulette-Network-1.3.1.zip')
+          expected = {
+              'Paper/Hub-MaceRoulette-Frontend-1.2.5.jar',
+              'Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar',
+              'Velocity/MaceRoulette-Velocity-1.3.1.jar',
+              'config/paper.yml', 'config/paper-frontend.yml', 'config/paper-backend.yml',
+              'config/velocity.properties', 'INSTALL.md', 'tools/install_network_bundle.py',
+              'runtime-lock.json', 'RELEASE-MANIFEST.json', 'SHA256SUMS'}
+          built_roles = {
+              'Paper/Hub-MaceRoulette-Frontend-1.2.5.jar': Path('dist/MaceRoulette-Frontend-1.2.5.jar'),
+              'Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar': Path('dist/MaceRoulette-Backend-1.2.5.jar'),
+              'Velocity/MaceRoulette-Velocity-1.3.1.jar': Path('dist/MaceRoulette-Velocity-1.3.1.jar')}
+          with zipfile.ZipFile(bundle) as archive:
+              names = archive.namelist()
+              if len(names) != len(set(names)) or set(names) != expected:
+                  raise SystemExit(f'wrong bundle member inventory: {sorted(set(names) ^ expected)}')
+              bad = archive.testzip()
+              if bad:
+                  raise SystemExit(f'corrupt ZIP member: {bad}')
+              declared = {}
+              for line in archive.read('SHA256SUMS').decode().splitlines():
+                  digest, name = line.split('  ', 1)
+                  if name in declared:
+                      raise SystemExit(f'duplicate internal checksum for {name}')
+                  declared[name] = digest
+              if set(declared) != expected - {'SHA256SUMS'}:
+                  raise SystemExit('internal checksums do not exactly cover all other package members')
+              manifest_bytes = archive.read('RELEASE-MANIFEST.json')
+              manifest = json.loads(manifest_bytes)
+              lock_bytes = archive.read('runtime-lock.json')
+              if (manifest.get('verdict') != 'PASS'
+                      or manifest.get('source_commit') != os.environ['EXPECTED_SOURCE_SHA']
+                      or manifest.get('runtime_lock_sha256') != hashlib.sha256(lock_bytes).hexdigest()
+                      or any(row.get('status') != 'PASS' for row in manifest.get('acceptance_assertions', {}).values())):
+                  raise SystemExit('embedded release manifest is not PASS for this source/runtime lock')
+              inventory = []
+              secret_patterns = [re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----'),
+                                 re.compile(r'\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b'),
+                                 re.compile(r'\bAKIA[0-9A-Z]{16}\b'),
+                                 re.compile(r'\bMRTest(?:0[1-9]|1[0-6])\b|MRTEST_MATCH_')]
+              for name in sorted(expected - {'SHA256SUMS'}):
+                  data = archive.read(name)
+                  if hashlib.sha256(data).hexdigest() != declared[name]:
+                      raise SystemExit(f'internal checksum mismatch: {name}')
+                  inventory.append({'path': name, 'bytes': len(data),
+                                    'sha256': hashlib.sha256(data).hexdigest()})
+                  if name in built_roles and data != built_roles[name].read_bytes():
+                      raise SystemExit(f'packaged JAR differs from exact tested build output: {name}')
+                  try:
+                      text = data.decode('utf-8')
+                  except UnicodeDecodeError:
+                      continue
+                  if any(pattern.search(text) for pattern in secret_patterns):
+                      raise SystemExit(f'test credential/private key/test endpoint marker found in {name}')
+              for member, source in built_roles.items():
+                  row = manifest.get('artifacts', {}).get(source.name, {})
+                  data = source.read_bytes()
+                  if row.get('bytes') != len(data) or row.get('sha256') != hashlib.sha256(data).hexdigest():
+                      raise SystemExit(f'release manifest role-JAR hash mismatch: {source.name}')
+          inventory_path = Path('build/ci/runtime-evidence/package-inventory.json')
+          inventory_path.write_text(json.dumps({'bundle': bundle.name, 'bytes': bundle.stat().st_size,
+                                                'sha256': hashlib.sha256(bundle.read_bytes()).hexdigest(),
+                                                'members': inventory}, indent=2, sort_keys=True) + '\n')
+          print(f'FINAL_PACKAGE_PASS bytes={bundle.stat().st_size} sha256={hashlib.sha256(bundle.read_bytes()).hexdigest()}')
+          for row in inventory:
+              print(f'PACKAGE_MEMBER {row["path"]} bytes={row["bytes"]} sha256={row["sha256"]}')
+          PY
+          (cd dist && sha256sum MaceRoulette-*.jar MaceRoulette-Network-1.3.1.zip > SHA256SUMS)
+          cat dist/SHA256SUMS
+          {
+            printf '\n### Final 1.3.1 package inspection\n\n| Member | Bytes | SHA-256 |\n|---|---:|---|\n'
+            python3 - <<'PY'
+          import json
+          from pathlib import Path
+          rows = json.loads(Path('build/ci/runtime-evidence/package-inventory.json').read_text())['members']
+          for row in rows:
+              print(f'| `{row["path"]}` | {row["bytes"]} | `{row["sha256"]}` |')
+          PY
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf '\n### Downloadable artifact checksums\n\n```text\n' >> "$GITHUB_STEP_SUMMARY"
+          cat dist/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+          printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Test offline installer against final release bundle
+        shell: bash
+        env:
+          MACE_NETWORK_BUNDLE: dist/MaceRoulette-Network-1.3.1.zip
+        run: |
+          set -euo pipefail
+          python3 tools/test_install_network_bundle.py 2>&1 | tee build/ci/package-installer-tests.log
 
       - name: Check committed patch formatting
         run: |
           git show --format= --check HEAD
           git diff --check
 
-      - name: Upload install bundle, runtime lock, and acceptance evidence
-        if: always()
+      - name: Upload final install bundle and acceptance evidence
+        if: success()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: MaceRoulette-${{ github.sha }}
           path: |
             dist/MaceRoulette-*.jar
-            dist/MaceRoulette-Network-*.zip
+            dist/MaceRoulette-Network-1.3.1.zip
             dist/SHA256SUMS
             build/ci/runtime/runtime-lock.json
             build/ci/runtime-acquisition.log
@@ -372,60 +456,68 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Download and verify the uploaded package and live evidence
+      - name: Download and verify uploaded release artifact
         if: success()
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: MaceRoulette-${{ github.sha }}
           path: build/ci/artifact-roundtrip
 
-      - name: Verify artifact round-trip and assertion report
+      - name: Verify uploaded archive bytes and evidence round-trip
         if: success()
         env:
           EXPECTED_SOURCE_SHA: ${{ github.sha }}
         run: |
           python3 - <<'PY'
-          import hashlib, json
+          import hashlib, json, os, zipfile
           from pathlib import Path
-          import zipfile
           root = Path('build/ci/artifact-roundtrip')
-          bundle = root / 'dist/MaceRoulette-Network-1.3.0.zip'
+          bundle = root / 'dist/MaceRoulette-Network-1.3.1.zip'
           sha_file = root / 'dist/SHA256SUMS'
+          manifest = root / 'build/ci/runtime-evidence/RELEASE-MANIFEST.json'
           evidence_path = root / 'build/ci/runtime-evidence/evidence.json'
-          acceptance_log = root / 'build/ci/runtime-acceptance.log'
-          local_bundle = Path('dist/MaceRoulette-Network-1.3.0.zip')
+          local_bundle = Path('dist/MaceRoulette-Network-1.3.1.zip')
+          local_manifest = Path('build/ci/runtime-evidence/RELEASE-MANIFEST.json')
           local_evidence = Path('build/ci/runtime-evidence/evidence.json')
-          for required in (bundle, sha_file, evidence_path, acceptance_log,
-                           root / 'build/ci/runtime/runtime-lock.json',
-                           root / 'build/ci/runtime-acquisition.log'):
-              if not required.is_file():
-                  raise SystemExit(f'artifact round-trip missing required file: {required}')
+          required = (bundle, sha_file, manifest, evidence_path,
+                      root / 'build/ci/runtime/runtime-lock.json',
+                      root / 'build/ci/runtime-acquisition.log', root / 'build/ci/runtime-acceptance.log')
+          for path in required:
+              if not path.is_file():
+                  raise SystemExit(f'round-trip artifact missing required file: {path}')
           hashes = dict(line.split('  ', 1)[::-1] for line in sha_file.read_text().splitlines())
           actual_hash = hashlib.sha256(bundle.read_bytes()).hexdigest()
           if actual_hash != hashlib.sha256(local_bundle.read_bytes()).hexdigest():
-              raise SystemExit('downloaded package differs from the locally validated release ZIP')
-          if hashes.get('MaceRoulette-Network-1.3.0.zip') != actual_hash:
-              raise SystemExit('downloaded package outer SHA-256 does not match uploaded checksum manifest')
+              raise SystemExit('downloaded package differs byte-for-byte from inspected release ZIP')
+          if hashes.get('MaceRoulette-Network-1.3.1.zip') != actual_hash:
+              raise SystemExit('downloaded package SHA-256 does not match external checksum file')
+          if manifest.read_bytes() != local_manifest.read_bytes():
+              raise SystemExit('downloaded release manifest differs from CI-generated manifest')
           if hashlib.sha256(evidence_path.read_bytes()).hexdigest() != hashlib.sha256(local_evidence.read_bytes()).hexdigest():
-              raise SystemExit('downloaded acceptance evidence differs from the source run output')
-          evidence = json.loads(evidence_path.read_text())
-          if evidence.get('verdict') != 'PASS' or evidence.get('source_commit') != __import__('os').environ['EXPECTED_SOURCE_SHA']:
-              raise SystemExit('downloaded live evidence is not PASS for the exact workflow source SHA')
-          failed = {name: row for name, row in evidence.get('assertions', {}).items()
-                    if row.get('status') != 'PASS'}
-          if failed:
-              raise SystemExit(f'downloaded evidence contains non-PASS assertions: {failed}')
+              raise SystemExit('downloaded live evidence differs from exact-run source evidence')
+          release = json.loads(manifest.read_text())
+          if release.get('verdict') != 'PASS' or release.get('source_commit') != os.environ['EXPECTED_SOURCE_SHA']:
+              raise SystemExit('round-trip release manifest is not PASS for exact source SHA')
           with zipfile.ZipFile(bundle) as archive:
-              bad_member = archive.testzip()
-              if bad_member:
-                  raise SystemExit(f'downloaded package has a corrupt ZIP member: {bad_member}')
-              for name in ('Paper/Hub-MaceRoulette-Frontend-1.2.5.jar',
-                           'Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar',
-                           'Velocity/MaceRoulette-Velocity-1.3.0.jar', 'SHA256SUMS'):
-                  if name not in archive.namelist():
-                      raise SystemExit(f'downloaded package is missing {name}')
-          print(f'ARTIFACT_ROUNDTRIP_PASS source={evidence["source_commit"]} '
+              bad = archive.testzip()
+              if bad:
+                  raise SystemExit(f'downloaded bundle is corrupt: {bad}')
+              if hashlib.sha256(archive.read('RELEASE-MANIFEST.json')).hexdigest() != hashlib.sha256(manifest.read_bytes()).hexdigest():
+                  raise SystemExit('bundled release manifest differs from uploaded evidence manifest')
+          print(f'ARTIFACT_ROUNDTRIP_PASS source={release["source_commit"]} '
                 f'bundle_bytes={bundle.stat().st_size} bundle_sha256={actual_hash} '
-                f'assertions={len(evidence["assertions"])}')
+                f'assertions={len(release["acceptance_assertions"])}')
           PY
-          printf '\n### Uploaded-artifact round-trip\n\nDownloaded and verified package and PASS evidence for `${{ github.sha }}`.\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '\n### Uploaded artifact round-trip\n\nThe exact package bytes and PASS evidence round-tripped for `${{ github.sha }}`.\n' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload CI logs and machine-readable evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: MaceRoulette-CI-Evidence-${{ github.sha }}
+          path: |
+            build/ci/**/*.log
+            build/ci/runtime/runtime-lock.json
+            build/ci/runtime-evidence/**
+          if-no-files-found: warn
+          retention-days: 14

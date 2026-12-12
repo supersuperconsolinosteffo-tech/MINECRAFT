@@ -7,18 +7,18 @@ Use the phases in order. Do not start with live players. Stop immediately on a f
 - [ ] Owner has approved a change window, rollback window, server owner, and provider/network contact.
 - [ ] Completed the private [configuration worksheet](OWNER_CONFIGURATION_WORKSHEET.md); no credentials were added to the worksheet or Git.
 - [ ] Read [release contents and evidence limits](RELEASE_CONTENTS.md), [known release issue](KNOWN_RELEASE_ISSUES.md), and [production-readiness limits](PRODUCTION_READINESS.md).
-- [ ] Decision recorded: the `/mr join` frontend fallback is unavailable in the validated release. If it is mandatory, **stop** and obtain a separately validated release before deployment.
+- [ ] Review the exact-source release manifest and successful workflow run. `/mr join` is supported only by the 1.3.1 package whose embedded manifest is `PASS` for that exact commit.
 - [ ] Pterodactyl backups cover Velocity files/config, frontend Paper files/config/plugin data, backend Paper files/config/plugin data, Paper world-container data, and provider-managed allocations/network rules. Confirm restore procedure and owner access before proceeding.
 - [ ] Provider confirms private reachability and ACL for control ports. Control channel is not encrypted; never expose it publicly.
 - [ ] Verify staging-tested versions and runtimes: Paper 1.21.4 build 232 + Java 21, Velocity 4.3.1 build 45 + Java 25, Citizens 2.0.37 build 3714 on frontend.
 
 ## Gate 1 — download and independently check package
 
-- [ ] Download the Actions artifact for successful run `48889570420` at the exact baseline SHA in `RELEASE_CONTENTS.md`.
+- [ ] Download the Actions artifact for the exact source SHA in the included `RELEASE-MANIFEST.json`; confirm the workflow run is successful and the manifest verdict is `PASS`.
 - [ ] Inspect the outer artifact ZIP and extract its nested network ZIP into a clean local staging directory.
-- [ ] Verify the nested ZIP SHA-256 against the CI-reported digest; use `sha256sum MaceRoulette-Network-1.3.0.zip` on Linux or `Get-FileHash -Algorithm SHA256` on Windows PowerShell.
-- [ ] Run `unzip -t MaceRoulette-Network-1.3.0.zip` and list/extract to a clean directory. Compare files/role-JAR checksums against [release contents](RELEASE_CONTENTS.md). Do not proceed if archive verification disagrees.
-- [ ] This handoff workspace could not independently retrieve the ZIP; the exact file-level inventory remains an owner verification gate, even though CI reports archive round-trip validation.
+- [ ] Verify the nested ZIP SHA-256 against the CI-reported digest; use `sha256sum MaceRoulette-Network-1.3.1.zip` on Linux or `Get-FileHash -Algorithm SHA256` on Windows PowerShell.
+- [ ] Run `unzip -t MaceRoulette-Network-1.3.1.zip` and list/extract to a clean directory. Compare files/role-JAR checksums against [release contents](RELEASE_CONTENTS.md). Do not proceed if archive verification disagrees.
+- [ ] CI inspects the actual ZIP bytes and performs an uploaded-artifact byte-for-byte round-trip before publishing. If the owner independently downloads the artifact, compare it with the exact-run manifest/checksums and keep the outer Actions archive digest distinct from the nested ZIP digest.
 
 ## Gate 2 — capture current state and stop services
 
@@ -41,7 +41,7 @@ Use the phases in order. Do not start with live players. Stop immediately on a f
 
 ## Gate 4 — deploy Velocity
 
-- [ ] Install verified `Velocity/MaceRoulette-Velocity-1.3.0.jar` under Velocity `plugins/`.
+- [ ] Install verified `Velocity/MaceRoulette-Velocity-1.3.1.jar` under Velocity `plugins/`.
 - [ ] Start once to create `plugins/maceroulette-velocity/config.properties`; stop before editing.
 - [ ] Preserve the existing `velocity.toml` authentication/forwarding/server setup. Configure the frontend, backend, and lobby **server keys** with the owner's existing route names.
 - [ ] Set Velocity plugin `identity`, private `bind`/`port`, `control-peers`, backend host/port/identity/server key, frontend server keys, lobby key, `secret-env`, and timeout.
@@ -68,7 +68,7 @@ Use the phases in order. Do not start with live players. Stop immediately on a f
 - [ ] Use the Citizens NPC interaction to request admission. The backend and frontend roles must be live and agree on shared secret, control identities, route keys, and private endpoints.
 - [ ] Verify the player reaches the backend and a match allocates. Confirm backend `/mrnetwork status` and `/mrnetwork matches` reflect the expected state. Do not infer that each match is a separate process/server.
 - [ ] Let the staging-supported match finish; confirm return to configured lobby and that the temporary managed world is unloaded/removed.
-- [ ] Verify `/mr join` is **not** a working frontend fallback in this release; do not test or advertise it as one. Player-facing entry for this release is the tested NPC click path.
+- [ ] From a test account with `maceroulette.play`, run `/mr join` on the frontend and verify admission through the backend. Repeat the command immediately and confirm no duplicate admission. Verify the Citizens NPC still uses the same admission flow and remains usable.
 - [ ] Treat `/mrnetwork playagain` as not production-qualified; verify its current behavior only if separately approved and do not make it an acceptance gate.
 - [ ] Check server health, logs, player state, backend match registry, world cleanup, and backups. Document evidence without copying secret values.
 

@@ -80,6 +80,6 @@ These are plugin TCP endpoints, separate from the game ports above. Each endpoin
 | Citizens numeric NPC ID | Numeric ID from the installed Citizens registry | Run `/mrnetwork npc bind <id>` on frontend | Yes | No | `REPLACE_WITH_NUMERIC_NPC_ID` |
 | Citizens UUID | UUID output by `/mrnetwork npc status` after binding | Record for operator inventory; plugin persists it with the numeric ID | Yes | No | `REPLACE_WITH_STATUS_UUID` |
 | Admin permission grant | `maceroulette.network.admin`, default operator-only | Existing permissions system/operator configuration | Yes for setup/diagnostics | No | `REPLACE_WITH_AUTHORIZED_ADMIN_GROUP` |
-| Player command fallback | Validated 1.3.0 lacks `/mr join`; a candidate handler in the current worktree is not release-verified | Candidate syntax `/mr join`; candidate uses `maceroulette.play` (default `true`) | Do not rely on it until new CI/live acceptance and artifact verification | No | `REPLACE_WITH_OWNER_ACCEPTED_ENTRY_METHOD` |
+| Player command entry | Use the 1.3.1 bundle only when its embedded manifest is `PASS` for the selected exact source SHA | Frontend syntax `/mr join` or `/maceroulette join`; requires `maceroulette.play` (default `true`); Citizens NPC shares the path | Yes for player command access; ensure successful exact-source CI artifact | No | `REPLACE_WITH_OWNER_ACCEPTED_ENTRY_METHOD` |
 
 Do not commit a filled copy of this worksheet. Keep infrastructure details and secret-manager pointers in the owner's private operational records.

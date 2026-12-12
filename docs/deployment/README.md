@@ -1,50 +1,41 @@
-# Mace Roulette Network 1.3.0 — deployment handoff
+# Mace Roulette Network 1.3.1 — deployment handoff
 
-**Scope:** owner-operated deployment preparation for the validated network build. This is not a production installation, a hosting-panel integration, or authorization to change infrastructure.
+This is an owner-operated Pterodactyl deployment guide, not panel automation, production installation, or authorization to change infrastructure. The package is eligible for owner-side installation only when downloaded from an all-green workflow run for the exact source SHA recorded in its embedded `RELEASE-MANIFEST.json`.
 
-## Read this first
+## Read first
 
-The release was validated in disposable CI staging on Paper 1.21.4 build 232, Velocity 4.3.1 build 45, Citizens 2.0.37 build 3714, and the source commit shown below. The owner still has to configure Pterodactyl, private networking, Java, Citizens, and the NPC. No production Pterodactyl access or secret was used.
+- [Release contents and archive verification](RELEASE_CONTENTS.md)
+- [Pterodactyl setup by server](PTERODACTYL_SETUP.md)
+- [Owner configuration worksheet](OWNER_CONFIGURATION_WORKSHEET.md)
+- [Ordered installation checklist](INSTALLATION_CHECKLIST.md)
+- [Rollback and troubleshooting](ROLLBACK_AND_TROUBLESHOOTING.md)
+- [Production readiness and owner/provider requirements](PRODUCTION_READINESS.md)
+- [Command and release acceptance status](KNOWN_RELEASE_ISSUES.md)
 
-**Two gates remain visible:**
+The workflow acceptance uses Paper 1.21.4 build 232 on Java 21, Velocity 4.3.1 build 45 with Java 25 runtime (Java 21 bytecode), Citizens 2.0.37 build 3714, and pinned Mineflayer 4.39.0 / Node.js 22. Different runtimes and provider configuration are not implied to be verified. No production Pterodactyl panel, credentials, owner network, or live-player service was accessed.
 
-1. The CI artifact exists and the workflow reports that it inspected and round-tripped the bundle, but this sandbox could not retrieve the artifact bytes from GitHub's redirected artifact-storage host. The package inventory below distinguishes CI/source-manifest evidence from a local archive inspection. Re-download the successful CI artifact and verify it yourself before installation.
-2. Validated baseline `9ef636266a96348fc7fc6b7051fb6dbee2df5bec` does not attach a `/mr join` handler in frontend role. This worktree now contains a candidate frontend command executor that forwards to the same network admission request as the NPC; it has not been compiled, run, or CI-validated here and is not part of the 1.3.0 artifact. Do not rely on or install the candidate until a new CI build and live acceptance pass.
-
-## Navigation
-
-1. [Pterodactyl server-by-server setup](PTERODACTYL_SETUP.md)
-2. [Owner configuration worksheet](OWNER_CONFIGURATION_WORKSHEET.md)
-3. [Ordered installation and verification checklist](INSTALLATION_CHECKLIST.md)
-4. [Rollback and troubleshooting](ROLLBACK_AND_TROUBLESHOOTING.md)
-5. [Release contents and checksums](RELEASE_CONTENTS.md)
-6. [Production readiness and limitations](PRODUCTION_READINESS.md)
-7. [Known release issue: `/mr join`](KNOWN_RELEASE_ISSUES.md)
-
-## Fixed architecture
+## Architecture
 
 ```text
 Players --game connection--> Velocity proxy
                               |-- game route --> existing Hub OR Minigames Paper frontend
-                              |                   Citizens NPC + Mace Roulette frontend role
+                              |                   Citizens NPC and /mr join
                               |-- game route --> one dedicated Mace Roulette Paper backend JVM
 
-Frontend plugin --authenticated private control request--> Velocity plugin
-Velocity plugin --authenticated private control request--> backend plugin
+Frontend --authenticated private control request--> Velocity
+Velocity --authenticated private control request--> backend
 
-Backend JVM owns allocations, match state, independent match runtimes/worlds,
-player snapshots/restores, cleanup, and retirement. Each match is logical state,
-not a Pterodactyl server, process, container, or allocation.
+Backend owns allocations, membership, match runtimes/worlds, snapshots,
+cleanup and retirement. Matches are logical state, not separate servers/processes.
 ```
 
-The frontend role accepts the NPC interaction and requests a transfer; it is not authoritative for queues, match state, world lifecycle, or cleanup. Either the existing Hub **or** Minigames server may host the frontend role; the registered Velocity server key and the role identities must be configured to match.
+The Citizens NPC and frontend `/mr join` command share the authenticated admission path and player permission `maceroulette.play` (default `true`). The frontend does not allocate matches; Velocity validates/coordinates transfers, and the backend remains the only matchmaking and membership authority. Backend, Velocity, and frontend are separate roles; do not install both Paper roles on one server.
 
-## Release identity
+## Release identity and installation decision
 
-- Repository: `https://github.com/supersuperconsolinosteffo-tech/MINECRAFT`
-- Validated baseline: `9ef636266a96348fc7fc6b7051fb6dbee2df5bec`
-- CI: [successful exact-commit run](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/48889570420)
-- CI artifact name: `MaceRoulette-9ef636266a96348fc7fc6b7051fb6dbee2df5bec`
-- Expected network ZIP SHA-256, as reported by that CI run: `f931e32596b95a22eff284b5f1e58216bbfca59a92f86772b0ded238ef9a0a89`
+- Release bundle: `MaceRoulette-Network-1.3.1.zip`
+- Release artifact: `MaceRoulette-<accepted-source-sha>` in the successful workflow run for that exact source SHA.
+- Inner ZIP integrity, complete member list, per-member sizes/hashes, role-JAR identity, runtime lock, release manifest, and secret/test-marker scan are enforced in CI before upload. The artifact is then downloaded on the runner and compared byte-for-byte with the inspected ZIP.
+- Use the package's `dist/SHA256SUMS` for the nested ZIP and role JARs; use GitHub artifact metadata for the distinct outer Actions archive digest. The embedded `RELEASE-MANIFEST.json` binds the package to the accepted source/runtime evidence.
 
-The detailed evidence status and operational limits are in [Release contents](RELEASE_CONTENTS.md) and [Production readiness](PRODUCTION_READINESS.md). Do not treat a CI staging pass as proof that Pterodactyl production configuration or deployment has occurred.
+Do not install any run whose workflow conclusion or embedded manifest is not `PASS`. A CI pass is staging evidence only. The owner/provider must still verify the downloaded artifact and perform the manual requirements in [production readiness](PRODUCTION_READINESS.md). No production deployment or owner acceptance is claimed here.

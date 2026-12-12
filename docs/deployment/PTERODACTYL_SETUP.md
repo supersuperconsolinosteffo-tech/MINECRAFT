@@ -6,7 +6,7 @@ This guide uses only keys and commands found in the checked-in source/configurat
 
 | Pterodactyl server | Product/runtime required by the validated staging run | Mace Roulette component | Java process |
 |---|---|---|---|
-| Proxy | Velocity 4.3.1 build 45 | `MaceRoulette-Velocity-1.3.0.jar` | Java 25 |
+| Proxy | Velocity 4.3.1 build 45 | `MaceRoulette-Velocity-1.3.1.jar` | Java 25 |
 | Existing Hub **or** Minigames | Paper 1.21.4 build 232 | `MaceRoulette-Frontend-1.2.5.jar` | Java 21 |
 | Dedicated match backend | Paper 1.21.4 build 232 | `MaceRoulette-Backend-1.2.5.jar` | Java 21 |
 | Frontend dependency | Citizens 2.0.37 build 3714 was used in staging | Install Citizens separately on the frontend only | Compatible Paper/Java 21 deployment required; broader compatibility is not certified |
@@ -15,7 +15,7 @@ The plugin package is not a Minecraft server distribution. The owner must provid
 
 ## Before using the panel
 
-1. Download the successful CI artifact linked from [the release contents page](RELEASE_CONTENTS.md); extract the artifact archive, then locate its nested `dist/MaceRoulette-Network-1.3.0.zip`.
+1. Download the successful CI artifact linked from [the release contents page](RELEASE_CONTENTS.md); extract the artifact archive, then locate its nested `dist/MaceRoulette-Network-1.3.1.zip`.
 2. Verify the outer network ZIP against the trusted SHA-256 in [RELEASE_CONTENTS.md](RELEASE_CONTENTS.md). Run `unzip -t` and inspect its file list. The contents of the archive could not be downloaded into this handoff workspace; CI reports its own package and artifact round-trip verification. The owner should still perform the local check before uploading.
 3. Use the Pterodactyl panel's own server backups before changing any server. Stop all three services before replacing plugin JARs.
 4. Confirm the panel can launch Java 21 for Paper and Java 25 for Velocity. The Velocity bridge JAR is compiled for Java 21 bytecode, but the Velocity 4.3.1 proxy runtime/build requires Java 25 in the validated toolchain.
@@ -25,7 +25,7 @@ The plugin package is not a Minecraft server distribution. The owner must provid
 
 ### Install
 
-1. Upload `Velocity/MaceRoulette-Velocity-1.3.0.jar` to the Velocity server's `plugins/` directory.
+1. Upload `Velocity/MaceRoulette-Velocity-1.3.1.jar` to the Velocity server's `plugins/` directory.
 2. Keep the existing Velocity server distribution and its `velocity.toml`; the network plugin does not replace them.
 3. Start Velocity once with the required secret environment variable present. The plugin creates `plugins/maceroulette-velocity/config.properties` if absent. Stop Velocity before editing that file.
 4. Keep the Velocity plugin `bind` address and control `port` private. The validator accepts loopback or site-local/private addresses and rejects wildcard/public endpoints.
@@ -93,11 +93,11 @@ The `backend-server` game route is configured separately in `velocity.toml` and 
 
 `maceroulette.network.admin` defaults to operator-only in the Paper `plugin.yml`. Frontend implements `/mrnetwork status`, `/mrnetwork npc status`, `/mrnetwork npc bind <id>`, and `/mrnetwork npc unbind`. On frontend, `/mrnetwork status` reports binding state; it is not a backend connectivity probe. Verify the end-to-end control path with service logs and the approved NPC admission test.
 
-**Validated 1.3.0 limitation:** the Paper descriptor declares `maceroulette`/`mr`, but baseline `9ef636266a96348fc7fc6b7051fb6dbee2df5bec` does not attach a network frontend gameplay executor. `/mr join` is unavailable in that released build. The current worktree contains a candidate handler, but it has not been compiled or accepted and is not in the 1.3.0 package; do not advertise it as available until a newly validated artifact is produced.
+**Earlier 1.3.0 limitation:** the Paper descriptor declared `maceroulette`/`mr`, but baseline `9ef636266a96348fc7fc6b7051fb6dbee2df5bec` did not attach a frontend network join executor. Use the 1.3.1 bundle from a successful exact-source CI run for `/mr join`; do not assume the old 1.3.0 package contains it.
 
-### Candidate `/mr join` behavior (source change; not release-verified)
+### `/mr join` and shared frontend admission
 
-The candidate syntax is `/mr join`, also available as `/maceroulette join`, only on the Paper `frontend` role. It requires `maceroulette.play` (declared default: true). The command delegates to the same frontend admission method as the Citizens click path; it does not allocate matches itself and still requires Velocity and the backend reservation/arrival checks. A per-player in-flight guard and 1.5-second rate limit are shared with NPC requests. The candidate sends pending/connection feedback, maps unavailable/full/already-admitted/backend-rejection statuses to player messages, and reports proxy timeout/unreachability without claiming admission. Velocity only confirms membership after backend verifies the actual arrival. These behaviors are implementation intent until compilation and live acceptance pass; see [known release issues](KNOWN_RELEASE_ISSUES.md).
+On `network.role: frontend`, players may run `/mr join` or `/maceroulette join`; it requires `maceroulette.play` (descriptor default `true`). The Citizens NPC calls the same frontend admission method. Both paths share a per-player in-flight guard and 1.5-second rate limit, then submit the existing authenticated admission request. They do not allocate matches locally: Velocity validates/transfers and the backend remains the membership authority. A joined message is sent only after backend arrival confirmation. Unavailable/full/already-admitted/rejected/timeout cases receive player-safe feedback. Verify the downloaded bundle's `RELEASE-MANIFEST.json` is `PASS` for the exact source SHA before using this command.
 
 ## C. Dedicated Mace Roulette backend
 

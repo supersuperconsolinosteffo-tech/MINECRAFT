@@ -20,13 +20,22 @@ def make_bundle(path: Path, release: str) -> str:
     files = {
         "Paper/Hub-MaceRoulette-Frontend-1.2.5.jar": f"hub frontend {release}".encode(),
         "Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar": f"paper backend {release}".encode(),
-        "Velocity/MaceRoulette-Velocity-1.3.0.jar": f"velocity {release}".encode(),
+        "Velocity/MaceRoulette-Velocity-1.3.1.jar": f"velocity {release}".encode(),
+        "config/paper.yml": b"network:\n  role: standalone\n",
         "config/paper-frontend.yml": b"network:\n  role: frontend\n",
         "config/paper-backend.yml": b"network:\n  role: backend\n",
         "config/velocity.properties": b"identity=velocity-main\n",
         "INSTALL.md": b"fixture instructions\n",
         "tools/install_network_bundle.py": TOOL.read_bytes(),
+        "runtime-lock.json": json.dumps({"schema": 1, "artifacts": {
+            role: {"version": f"fixture-{role}", "sha256": "a" * 64}
+            for role in ("paper", "velocity", "citizens")}}, sort_keys=True).encode(),
     }
+    runtime_lock = files["runtime-lock.json"]
+    manifest = {"schema": 1, "verdict": "PASS", "source_commit": "1" * 40,
+                "runtime_lock_sha256": digest(runtime_lock),
+                "acceptance_assertions": {"fixture": {"status": "PASS"}}}
+    files["RELEASE-MANIFEST.json"] = json.dumps(manifest, sort_keys=True).encode()
     sums = "".join(f"{digest(data)}  {name}\n" for name, data in sorted(files.items()))
     files["SHA256SUMS"] = sums.encode()
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -182,8 +191,8 @@ class InstallerTests(unittest.TestCase):
                        archive.read("Paper/Hub-MaceRoulette-Frontend-1.2.5.jar")),
                 "backend": ("Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar",
                             archive.read("Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar")),
-                "velocity": ("Velocity/MaceRoulette-Velocity-1.3.0.jar",
-                             archive.read("Velocity/MaceRoulette-Velocity-1.3.0.jar")),
+                "velocity": ("Velocity/MaceRoulette-Velocity-1.3.1.jar",
+                             archive.read("Velocity/MaceRoulette-Velocity-1.3.1.jar")),
             }
             for role, (member, data) in members.items():
                 self.assertEqual(sums.get(member), digest(data), f"packaged {role} checksum differs")
@@ -193,7 +202,7 @@ class InstallerTests(unittest.TestCase):
         installed = {
             "hub": self.roots["hub"] / "plugins" / "MaceRoulette-Frontend-1.2.5.jar",
             "backend": self.roots["backend"] / "plugins" / "MaceRoulette-Backend-1.2.5.jar",
-            "velocity": self.roots["velocity"] / "plugins" / "MaceRoulette-Velocity-1.3.0.jar",
+            "velocity": self.roots["velocity"] / "plugins" / "MaceRoulette-Velocity-1.3.1.jar",
         }
         for role, target in installed.items():
             self.assertTrue(target.is_file(), f"installer omitted {target}")

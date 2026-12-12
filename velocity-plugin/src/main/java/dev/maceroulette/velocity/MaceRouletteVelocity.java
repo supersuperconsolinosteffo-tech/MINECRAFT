@@ -31,7 +31,7 @@ import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 
 /** Actual Velocity bridge for frontend admission, backend reservation, transfer, and verified arrival. */
-@Plugin(id = "maceroulette-velocity", name = "Mace Roulette Network", version = "1.3.0",
+@Plugin(id = "maceroulette-velocity", name = "Mace Roulette Network", version = "1.3.1",
         description = "Admission and transfer bridge for Mace Roulette", authors = {"Mace Roulette Team"})
 public final class MaceRouletteVelocity {
     private static final long TRANSFER_TIMEOUT_MILLIS = 25_000L;
@@ -253,6 +253,7 @@ public final class MaceRouletteVelocity {
             logger.warning("Backend arrival acknowledgement failed for player " + transfer.playerId
                     + " (" + failure.getClass().getSimpleName() + ")");
         }
+        player.sendMessage(Component.text("Mace Roulette could not confirm your admission. You have been returned to the lobby."));
         pending.remove(transfer.playerId, transfer);
         sendCancel(transfer);
         player.createConnectionRequest(proxy.getServer(settings.lobbyServer()).orElseThrow()).connect();
@@ -272,7 +273,7 @@ public final class MaceRouletteVelocity {
                 if (pending.remove(item.getKey(), transfer)) {
                     sendCancel(transfer);
                     proxy.getPlayer(item.getKey()).ifPresent(player -> {
-                        player.sendMessage(Component.text("Mace Roulette connection timed out. Please click the NPC again."));
+                        player.sendMessage(Component.text("Mace Roulette connection timed out. Please try again from the frontend."));
                         if (settings.backendServer().equals(currentServerName(player))) {
                             proxy.getServer(settings.lobbyServer()).ifPresent(server -> player.createConnectionRequest(server).connect());
                         }

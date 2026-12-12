@@ -203,7 +203,7 @@ profile under its own UUID) is proven. See
 
 ## Documentation
 
-- [Deployment handoff (Mace Roulette Network 1.3.0)](docs/deployment/README.md) — manual Pterodactyl setup, configuration worksheet, install checklist, rollback, release evidence, and production-readiness limits.
+- [Deployment handoff (Mace Roulette Network 1.3.1)](docs/deployment/README.md) — manual Pterodactyl setup, configuration worksheet, install checklist, rollback, release evidence, and production-readiness limits.
 
 * [docs/SETUP.md](docs/SETUP.md) — installation, first-time setup, first match, reset, troubleshooting
 * [docs/CONFIGURATION.md](docs/CONFIGURATION.md) — every config key, default and valid range

@@ -239,8 +239,6 @@ class RealClientLifecycleTests(unittest.TestCase):
             encoding="utf-8")
         self.assertIn('case "BACKEND_UNAVAILABLE", "BACKEND_SERVER_UNREGISTERED", "PROXY_CLOSED"', feedback)
         self.assertIn('case "NO_ELIGIBLE_MATCH", "NO_MATCH_AVAILABLE", "INSTANCE_LIMIT_REACHED"', feedback)
-        self.assertIn("Mace Roulette could not confirm your admission", velocity)
-        self.assertIn("Mace Roulette connection timed out. Please try again from the frontend.", velocity)
         self.assertIn('requestEntry(player, EntrySource.NPC)', frontend)
         self.assertIn('requestEntry(player, NetworkFrontend.EntrySource.COMMAND)', command)
         self.assertIn('stage = source == EntrySource.NPC ? "NPC_ENTRY" : "COMMAND_ENTRY"', frontend)
@@ -252,6 +250,33 @@ class RealClientLifecycleTests(unittest.TestCase):
         self.assertIn("citizens_npc_bound", runner)
         self.assertIn("citizens_click_transfer_arrival_admission_return", runner)
         self.assertIn("real_citizens_interaction", runner)
+
+    def test_velocity_reports_unconfirmed_admission_before_cancel_and_lobby_return(self):
+        velocity = (ROOT / "velocity-plugin/src/main/java/dev/maceroulette/velocity/MaceRouletteVelocity.java").read_text(
+            encoding="utf-8")
+        arrival_start = velocity.index("private void notifyBackendArrival(")
+        arrival_end = velocity.index("    @Subscribe(async = true)", arrival_start)
+        arrival = velocity[arrival_start:arrival_end]
+        catch_start = arrival.index("} catch (IOException | RuntimeException failure)")
+        failure_message = 'player.sendMessage(Component.text("Mace Roulette could not confirm your admission.'
+        failure_path_start = arrival.index(failure_message, catch_start)
+        failed_admission_path = arrival[failure_path_start:]
+
+        self.assertIn("response.status().equals(\"ADMITTED\")", arrival)
+        self.assertTrue(failed_admission_path.startswith(failure_message))
+        self.assertLess(failed_admission_path.index("player.sendMessage("),
+                        failed_admission_path.index("pending.remove("))
+        self.assertLess(failed_admission_path.index("pending.remove("),
+                        failed_admission_path.index("sendCancel(transfer)"))
+        self.assertLess(failed_admission_path.index("sendCancel(transfer)"),
+                        failed_admission_path.index("createConnectionRequest("))
+
+        timeout_start = velocity.index("private void expireTransfers()")
+        timeout_end = velocity.index("    private void sendCancel(", timeout_start)
+        timeout = velocity[timeout_start:timeout_end]
+        self.assertIn("Mace Roulette connection timed out. Please try again from the frontend.", timeout)
+        self.assertIn("sendCancel(transfer)", timeout)
+        self.assertIn("createConnectionRequest(server)", timeout)
 
     def test_acceptance_requires_real_click_before_admission_and_cleans_both_matches(self):
         runner = (INTEGRATION / "run.py").read_text(encoding="utf-8")

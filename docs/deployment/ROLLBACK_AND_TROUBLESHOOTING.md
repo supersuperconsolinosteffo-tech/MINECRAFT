@@ -28,7 +28,7 @@ If the backend has active players or unresolved snapshots/markers, do not discar
 | Invalid/missing shared secret | Environment-variable **name** in config and presence of same owner secret in all three Pterodactyl process environments | Correct the secure environment entry and `secret-env` name; restart. Do not put the value into configuration or diagnostic commands. Secret must decode to at least 32 bytes. |
 | Endpoint rejected | Configured bind/host is wildcard/public or invalid; port is out of range | Select provider-approved loopback/private address and allowed port. Do not bypass validation or use a public listener. |
 | Velocity reports wrong backend/lobby/front route | Existing `velocity.toml` server keys and plugin `backend-server`, `frontend-servers`, `lobby-server`; Paper destination/lobby values | Align exact registered route keys. A key is not an address. Preserve existing secure forwarding settings. |
-| `/mr join` does not work in the installed 1.3.0 frontend | The exact validated 1.3.0 baseline has no frontend handler; this worktree's candidate is not in that package | Use the tested Citizens NPC interaction only if owner-approved. If command fallback is mandatory, stop and wait for a separately CI/live-validated artifact; do not patch the installed JAR. |
+| `/mr join` does not work in the installed frontend | Confirm the installed JAR is the 1.2.5 Paper frontend from the exact 1.3.1 bundle and that `network.role: frontend` is active; 1.3.0 had no frontend handler | Verify `maceroulette.play`, the embedded PASS manifest, and frontend startup. Preserve logs and use the Citizens NPC only if approved; do not patch the installed JAR. |
 | Backend will not start because an ownership marker is unresolved | `plugins/MaceRoulette/network-backend/world-owners/`, matching world path and logs | Preserve marker and world folder. Do not delete marker/world or restart repeatedly. Capture state and escalate for explicit reconciliation. Existing markers are never treated as a warm pool. |
 | Match cleanup reports uncertain/failed | Backend log, active players, Paper loaded worlds, matching ownership marker and directory | Do not delete folder or marker manually; prevent new testing and escalate. Cleanup failure is not success. |
 | Player snapshot/restore is unresolved | `network-pending-player-snapshots/`, logs, affected player and backend state | Preserve all state. Do not reset/delete snapshots or claim player restoration. Escalate with private logs/state. |
@@ -43,7 +43,7 @@ The Paper `plugin.yml` defines `maceroulette.network.admin` with default `op`. T
 - Frontend Paper: `/mrnetwork status`, `/mrnetwork npc status`, `/mrnetwork npc bind <citizens-id>`, `/mrnetwork npc unbind`.
 - Velocity: `/mrnetwork` diagnostic command.
 
-Use only commands appropriate to the role. There is no documented `/mrnetwork recover`, force-cleanup, world-delete, queue-reset, or secret-print command. Do not invent one. The validated 1.3.0 JAR declares `/mr` but has no network frontend join handler; the current worktree's `/mr join` candidate remains unaccepted and is not in that JAR.
+Use only commands appropriate to the role. There is no documented `/mrnetwork recover`, force-cleanup, world-delete, queue-reset, or secret-print command. Do not invent one. The old 1.3.0 JAR declares `/mr` but has no network frontend join handler; `/mr join` is part of the 1.3.1 frontend only when installed from a successful exact-source PASS artifact.
 
 ## What to retain for escalation
 

@@ -1,6 +1,6 @@
 # Mace Roulette Network installation bundle
 
-This bundle contains three plugin files: the Paper frontend JAR for Hub/Minigames, the Velocity proxy bridge, and the Paper backend JAR for one dedicated multi-match JVM. Do not install both Paper role JARs on the same server. The frontend is a Citizens soft-dependency role; the backend does not load Citizens classes.
+The 1.3.1 bundle contains the Paper frontend JAR for Hub/Minigames, the Velocity proxy bridge, the Paper backend JAR for one dedicated multi-match JVM, three Paper/Velocity configuration templates, the local installer, this guide, `runtime-lock.json`, `RELEASE-MANIFEST.json`, and `SHA256SUMS`. The runtime lock records pinned acceptance dependencies; no server runtime or Citizens binary is bundled. The release manifest identifies the exact accepted source SHA and records CI acceptance assertions and role-JAR hashes. Do not treat a candidate bundle as releasable unless its manifest verdict is `PASS`. Do not install both Paper role JARs on the same server. The frontend is a Citizens soft-dependency role; the backend does not load Citizens classes.
 
 ## Pinned build targets
 
@@ -8,12 +8,16 @@ This bundle contains three plugin files: the Paper frontend JAR for Hub/Minigame
 - Java 25 for the Velocity 4.3.1 proxy process and Velocity bridge build; Velocity 4.3.1's annotation processor/API is class-file version 69 and cannot run on Java 21. The bridge is compiled with Java 21 bytecode (`--release 21`), but the proxy itself needs Java 25.
 - Paper API 1.21.4 for the two Paper role artifacts.
 - Velocity API 4.3.1 for the proxy artifact.
-- Citizens is accessed through its public runtime API using a soft dependency; this build does not pin or certify a Citizens server release. Verify the Citizens release against the exact Paper deployment before installing.
+- Citizens is accessed through its public runtime API using a soft dependency. The 1.3.1 CI acceptance runtime lock records the tested Citizens 2.0.37 build 3714 and checksum; the package does not include the Citizens binary. Verify compatibility with the owner-selected Paper deployment before installing.
+
+## Player entry commands
+
+On the Paper `frontend` role, players may use `/mr join` (alias `/maceroulette join`). It requires `maceroulette.play`, which defaults to true in the plugin descriptor. Citizens NPC admission remains supported and calls the same authenticated frontend admission method. Backend allocation and membership confirmation remain authoritative; frontend messages do not claim a match is joined until Velocity confirms backend admission. The legacy standalone role keeps its existing `/mr` command behavior.
 
 ## Install locations
 
 1. **Dedicated backend Paper server (one JVM for all matches):** install `Paper/Dedicated-MaceRoulette-Backend-1.2.5.jar` in `<backend>/plugins/`. Set `network.role: backend` in `plugins/MaceRoulette/config.yml`. Set a unique backend identity, one Velocity peer identity, a private control bind address, the Velocity control endpoint, the Hub server key, and match/resource limits. Make sure the environment variable named by `network.backend.secret-env` is available to the Paper process.
-2. **Velocity:** install `Velocity/MaceRoulette-Velocity-1.3.0.jar` in `<proxy>/plugins/`. On first boot it writes `plugins/maceroulette-velocity/config.properties`; edit server keys, private endpoints, identities, allowed frontend Paper server names, and peer identities. The key itself comes from the configured process environment variable, not this file.
+2. **Velocity:** install `Velocity/MaceRoulette-Velocity-1.3.1.jar` in `<proxy>/plugins/`. On first boot it writes `plugins/maceroulette-velocity/config.properties`; edit server keys, private endpoints, identities, allowed frontend Paper server names, and peer identities. The key itself comes from the configured process environment variable, not this file.
 3. **Hub or Minigames Paper server:** install `Paper/Hub-MaceRoulette-Frontend-1.2.5.jar` in `<frontend>/plugins/`, install Citizens separately, set `network.role: frontend`, and configure the Velocity endpoint, frontend identity, backend destination server key, and the same process-environment secret. Create the NPC normally with Citizens, then run `/mrnetwork npc bind <citizens-id>` with `maceroulette.network.admin`. Verify with `/mrnetwork npc status`.
 4. **Standalone legacy server:** use `Paper/MaceRoulette-1.2.5.jar` with `network.role: standalone` (the backward-compatible default).
 
@@ -29,11 +33,11 @@ The Paper backend starts admission only after validating role/configuration, loa
 
 ## Local install, upgrade, and rollback tool
 
-The bundle includes `tools/install_network_bundle.py`. It modifies only explicitly supplied local server directories and never contacts a panel or remote host. Stop the Hub, backend, and proxy first. Obtain the expected bundle SHA-256 from trusted CI output (`MaceRoulette-Network-1.3.0.zip` line in `SHA256SUMS` or the successful workflow annotation), then run:
+The bundle includes `tools/install_network_bundle.py`. It modifies only explicitly supplied local server directories and never contacts a panel or remote host. Stop the Hub, backend, and proxy first. Obtain the expected bundle SHA-256 from trusted CI output (`MaceRoulette-Network-1.3.1.zip` line in `SHA256SUMS` or the successful workflow annotation), then run:
 
 ```sh
 python3 tools/install_network_bundle.py install \\
-  --bundle MaceRoulette-Network-1.3.0.zip \\
+  --bundle MaceRoulette-Network-1.3.1.zip \\
   --bundle-sha256 <trusted-64-hex-digest> \\
   --hub-dir /absolute/path/to/hub \\
   --backend-dir /absolute/path/to/backend \\
@@ -46,7 +50,7 @@ python3 tools/install_network_bundle.py install \\
 
 All three server directories must already exist and contain their role marker (`server.properties` for Paper; `velocity.toml` for Velocity). Hub must already contain `plugins/Citizens*.jar`. The tool validates the supplied Java executables, bundle digest and every bundled member checksum, existing role configs, and path/permission constraints. `--dry-run` performs preflight without creating backups or changing targets. Secrets are not accepted as arguments, generated, logged, or placed in the bundle; provide them through each server process environment as described above.
 
-The installer stores a permission-restricted, checksummed backup of prior Mace Roulette JARs and current role configs under the explicit backup directory. It atomically installs the correct role JARs and copies a role config template only when that config does not exist; existing config files and secrets are left untouched. The installed JARs are named `MaceRoulette-Frontend-1.2.5.jar`, `MaceRoulette-Backend-1.2.5.jar`, and `MaceRoulette-Velocity-1.3.0.jar`. Keep the backup directory until startup has been verified. To roll back a transaction, use the printed backup ID with the same roots:
+The installer stores a permission-restricted, checksummed backup of prior Mace Roulette JARs and current role configs under the explicit backup directory. It atomically installs the correct role JARs and copies a role config template only when that config does not exist; existing config files and secrets are left untouched. The installed JARs are named `MaceRoulette-Frontend-1.2.5.jar`, `MaceRoulette-Backend-1.2.5.jar`, and `MaceRoulette-Velocity-1.3.1.jar`. Keep the backup directory until startup has been verified. To roll back a transaction, use the printed backup ID with the same roots:
 
 ```sh
 python3 tools/install_network_bundle.py rollback \\
