@@ -1,0 +1,48 @@
+{
+  "artifacts": {
+    "citizens": {
+      "build": 3714,
+      "checksum_note": "No publisher SHA-256 was exposed by the pinned Jenkins build page; computed SHA-256 over the downloaded immutable artifact.",
+      "license": "OSL-3.0; temporary CI test use only, not redistributed in the install bundle",
+      "process_java": 21,
+      "sha256": "2707884d443a678e17927c546ee6bd4dec8b2eb2c3f963577130e6f62af1a6ca",
+      "source": "https://ci.citizensnpcs.co/view/Citizens/job/Citizens2/3714/artifact/dist/target/Citizens-2.0.37-b3714.jar",
+      "upstream_sha256_verified": false,
+      "upstream_source_commit": "0349b1ecb10aa8fe91fa502e9e5ba110eb85ad08",
+      "version": "Citizens 2.0.37 build 3714 (Paper 1.21.4 / v1_21_R3)"
+    },
+    "paper": {
+      "api_metadata": {
+        "channel": "STABLE",
+        "time": "2025-06-09T10:18:55.778Z"
+      },
+      "build": 232,
+      "download_url": "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar",
+      "process_java": 21,
+      "sha256": "5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc",
+      "source": "https://fill.papermc.io/v3/projects/paper/versions/1.21.4/builds/232",
+      "upstream_sha256_verified": true,
+      "version": "Paper 1.21.4 build 232"
+    },
+    "velocity": {
+      "api_metadata": {
+        "channel": "STABLE",
+        "time": "2026-10-27T20:55:56.418Z"
+      },
+      "build": 45,
+      "download_url": "https://fill-data.papermc.io/v1/objects/0844bcabdcdb4f5b875906fd4c3365bc1bb76918e42bc595ed88ad195258dd75/velocity-4.3.1-45.jar",
+      "process_java": 25,
+      "sha256": "0844bcabdcdb4f5b875906fd4c3365bc1bb76918e42bc595ed88ad195258dd75",
+      "source": "https://fill.papermc.io/v3/projects/velocity/versions/4.3.1/builds/45",
+      "upstream_sha256_verified": true,
+      "version": "Velocity 4.3.1 build 45"
+    }
+  },
+  "created_by": "tools/network-integration/acquire_runtime.py",
+  "java_matrix": {
+    "citizens_host": 21,
+    "paper": 21,
+    "velocity": 25
+  },
+  "schema": 1
+}
