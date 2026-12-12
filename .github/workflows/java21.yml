@@ -699,19 +699,19 @@ jobs:
           NOTES
           sed -i "s|__CI_RUN_URL__|${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}|" "$notes"
           set +e
-          release_output="$(gh release create "$tag" \\
-            release-artifact/dist/MaceRoulette-Network-1.3.1.zip \\
-            release-artifact/dist/SHA256SUMS \\
-            release-artifact/build/ci/runtime-evidence/RELEASE-MANIFEST.json \\
-            --repo "$repository" \\
-            --target "$EXPECTED_SOURCE_SHA" \\
-            --title 'Mace Roulette Network 1.3.1' \\
-            --notes-file "$notes" \\
+          release_output="$(gh release create "$tag" \
+            release-artifact/dist/MaceRoulette-Network-1.3.1.zip \
+            release-artifact/dist/SHA256SUMS \
+            release-artifact/build/ci/runtime-evidence/RELEASE-MANIFEST.json \
+            --repo "$repository" \
+            --target "$EXPECTED_SOURCE_SHA" \
+            --title 'Mace Roulette Network 1.3.1' \
+            --notes-file "$notes" \
             --draft 2>&1)"
           release_status=$?
           set -e
           if [[ "$release_status" -ne 0 ]]; then
-            diagnostic="$(printf '%s' "$release_output" | sed -E 's#https?://[^ ]+#<URL redacted>#g' | tr '\\n' ' ' | cut -c1-3000)"
+            diagnostic="$(printf '%s' "$release_output" | sed -E 's#https?://[^ ]+#<URL redacted>#g' | tr '\n' ' ' | cut -c1-3000)"
             echo "::error title=GitHub release creation failed::$diagnostic"
             exit "$release_status"
           fi
