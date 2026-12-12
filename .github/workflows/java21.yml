@@ -698,7 +698,8 @@ jobs:
           Read the [network installation guide](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/blob/8f7a99114b4a780ad5ae40486a31b02b437f0ad5/docs/network/INSTALL_NETWORK.md), [Pterodactyl setup](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/blob/8f7a99114b4a780ad5ae40486a31b02b437f0ad5/docs/deployment/PTERODACTYL_SETUP.md), and [owner readiness requirements](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/blob/8f7a99114b4a780ad5/docs/deployment/PRODUCTION_READINESS.md). The package does not install Paper, Velocity, or Citizens and is not a Pterodactyl installer. The server owner/provider remains responsible for configuration, networking, secrets, backups, maintenance, and production acceptance. **No production deployment is claimed.**
           NOTES
           sed -i "s|__CI_RUN_URL__|${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}|" "$notes"
-          gh release create "$tag" \\
+          set +e
+          release_output="$(gh release create "$tag" \\
             release-artifact/dist/MaceRoulette-Network-1.3.1.zip \\
             release-artifact/dist/SHA256SUMS \\
             release-artifact/build/ci/runtime-evidence/RELEASE-MANIFEST.json \\
@@ -706,8 +707,16 @@ jobs:
             --target "$EXPECTED_SOURCE_SHA" \\
             --title 'Mace Roulette Network 1.3.1' \\
             --notes-file "$notes" \\
-            --draft
-          release_id="$(gh release view "$tag" --repo "$repository" --json id --jq .id)"
+            --draft 2>&1)"
+          release_status=$?
+          set -e
+          if [[ "$release_status" -ne 0 ]]; then
+            diagnostic="$(printf '%s' "$release_output" | sed -E 's#https?://[^ ]+#<URL redacted>#g' | tr '\\n' ' ' | cut -c1-3000)"
+            echo "::error title=GitHub release creation failed::$diagnostic"
+            exit "$release_status"
+          fi
+          release_data="$(gh api "repos/$repository/releases/tags/$tag")"
+          release_id="$(jq -r '.id' <<< "$release_data")"
           ref_json="$(gh api "repos/$repository/git/ref/tags/$tag")"
           ref_type="$(jq -r '.object.type' <<< "$ref_json")"
           target_sha="$(jq -r '.object.sha' <<< "$ref_json")"
