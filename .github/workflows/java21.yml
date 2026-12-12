@@ -549,6 +549,12 @@ jobs:
       EXPECTED_SOURCE_SHA: 8f7a99114b4a780ad5ae40486a31b02b437f0ad5
       CANDIDATE_ARTIFACT: MaceRoulette-revalidation-${{ github.run_id }}-8f7a99114b4a780ad5ae40486a31b02b437f0ad5
     steps:
+      - name: Check out current branch for exact-byte transport
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
       - name: Download exact-source revalidation artifact into a separate job
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -653,110 +659,35 @@ jobs:
                 f'bytes={bundle.stat().st_size} sha256={bundle_sha}')
           PY
 
-      - name: Publish permanent v1.3.1 GitHub Release
+      - name: Transfer verified release files on the current branch
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          repository="$GITHUB_REPOSITORY"
-          tag='v1.3.1'
-          for endpoint in "repos/$repository/git/ref/tags/$tag" "repos/$repository/releases/tags/$tag"; do
-            set +e
-            response="$(gh api "$endpoint" 2>&1)"
-            status=$?
-            set -e
-            if [[ "$status" -eq 0 ]]; then
-              echo "refusing to overwrite existing tag or release: $tag ($endpoint)" >&2
-              exit 1
-            fi
-            if [[ "$response" != *'HTTP 404'* ]]; then
-              echo "could not establish that $endpoint is unused; refusing publication" >&2
-              exit 1
-            fi
-          done
-          notes="$RUNNER_TEMP/maceroulette-1.3.1-release-notes.md"
-          cat > "$notes" <<'NOTES'
-          # Mace Roulette Network 1.3.1
-
-          **Validated source:** `8f7a99114b4a780ad5ae40486a31b02b437f0ad5`<br>
-          **Exact-source live acceptance:** passed in [this CI run](__CI_RUN_URL__).
-
-          ## Components and tested runtime
-
-          - **Frontend:** Mace Roulette Paper frontend `1.2.5` on the existing Hub or Minigames Paper server. Players can use `/mr join` or `/maceroulette join` with `maceroulette.play`, or enter through the Citizens NPC. Citizens `2.0.37` build `3714` was used for acceptance and is an owner-supplied frontend dependency.
-          - **Backend:** Mace Roulette Paper backend `1.2.5`, one dedicated Paper `1.21.4` build `232` JVM, Java `21`. This JVM owns matchmaking and multiple isolated simultaneous match instances.
-          - **Proxy:** Mace Roulette Velocity bridge `1.3.1`, Velocity `4.3.1` build `45`, Java `25` process runtime (Java `21` bytecode target).
-          - **Acceptance client:** Mineflayer `4.39.0` on Node.js `22`.
-
-          ## Validated behavior
-
-          Command admission and duplicate suppression, Citizens NPC admission, their shared authenticated admission path, backend-authoritative matchmaking, concurrent isolated matches in one backend JVM, elimination and completion, player returns, managed-world cleanup, and re-entry passed disposable live acceptance for the exact source commit above.
-
-          ## Installation and owner responsibilities
-
-          Read the [network installation guide](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/blob/8f7a99114b4a780ad5ae40486a31b02b437f0ad5/docs/network/INSTALL_NETWORK.md), [Pterodactyl setup](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/blob/8f7a99114b4a780ad5ae40486a31b02b437f0ad5/docs/deployment/PTERODACTYL_SETUP.md), and [owner readiness requirements](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/blob/8f7a99114b4a780ad5/docs/deployment/PRODUCTION_READINESS.md). The package does not install Paper, Velocity, or Citizens and is not a Pterodactyl installer. The server owner/provider remains responsible for configuration, networking, secrets, backups, maintenance, and production acceptance. **No production deployment is claimed.**
-          NOTES
-          sed -i "s|__CI_RUN_URL__|${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}|" "$notes"
-          set +e
-          release_output="$(gh release create "$tag" \
-            release-artifact/dist/MaceRoulette-Network-1.3.1.zip \
-            release-artifact/dist/SHA256SUMS \
-            release-artifact/build/ci/runtime-evidence/RELEASE-MANIFEST.json \
-            --repo "$repository" \
-            --target "$EXPECTED_SOURCE_SHA" \
-            --title 'Mace Roulette Network 1.3.1' \
-            --notes-file "$notes" \
-            --draft 2>&1)"
-          release_status=$?
-          set -e
-          if [[ "$release_status" -ne 0 ]]; then
-            diagnostic="$(printf '%s' "$release_output" | sed -E 's#https?://[^ ]+#<URL redacted>#g' | tr '\n' ' ' | cut -c1-3000)"
-            echo "::error title=GitHub release creation failed::$diagnostic"
-            exit "$release_status"
-          fi
-          release_data="$(gh api "repos/$repository/releases/tags/$tag")"
-          release_id="$(jq -r '.id' <<< "$release_data")"
-          ref_json="$(gh api "repos/$repository/git/ref/tags/$tag")"
-          ref_type="$(jq -r '.object.type' <<< "$ref_json")"
-          target_sha="$(jq -r '.object.sha' <<< "$ref_json")"
-          if [[ "$ref_type" == 'tag' ]]; then
-            target_sha="$(gh api "repos/$repository/git/tags/$target_sha" --jq .object.sha)"
-          fi
-          if [[ "$target_sha" != "$EXPECTED_SOURCE_SHA" ]]; then
-            echo "release tag points to $target_sha, expected $EXPECTED_SOURCE_SHA" >&2
+          transport='release-transfer'
+          mkdir -p "$transport/dist" "$transport/evidence"
+          cp release-artifact/dist/MaceRoulette-*.jar "$transport/dist/"
+          cp release-artifact/dist/MaceRoulette-Network-1.3.1.zip "$transport/dist/"
+          cp release-artifact/dist/SHA256SUMS "$transport/dist/"
+          cp release-artifact/build/ci/runtime-evidence/RELEASE-MANIFEST.json "$transport/evidence/"
+          cp release-artifact/build/ci/runtime-evidence/package-inventory.json "$transport/evidence/"
+          cp release-artifact/build/ci/runtime/runtime-lock.json "$transport/evidence/"
+          printf 'source=%s\nworkflow_run=%s\nartifact=%s\n' \
+            "$EXPECTED_SOURCE_SHA" "$GITHUB_RUN_ID" "$CANDIDATE_ARTIFACT" > "$transport/TRANSPORT-RECEIPT.txt"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f "$transport"
+          if git diff --cached --quiet; then
+            echo 'release transport files already exist on the current branch; refusing duplicate transfer' >&2
             exit 1
           fi
-          release_data="$(gh api "repos/$repository/releases/$release_id")"
-          RELEASE_JSON="$release_data" python3 - release-artifact <<'PY'
-          import hashlib, json, os, sys
-          from pathlib import Path
-          root = Path(sys.argv[1])
-          release = json.loads(os.environ['RELEASE_JSON'])
-          expected = {
-              'MaceRoulette-Network-1.3.1.zip': root / 'dist/MaceRoulette-Network-1.3.1.zip',
-              'SHA256SUMS': root / 'dist/SHA256SUMS',
-              'RELEASE-MANIFEST.json': root / 'build/ci/runtime-evidence/RELEASE-MANIFEST.json'}
-          assets = {asset['name']: asset for asset in release.get('assets', [])}
-          for name, path in expected.items():
-              asset = assets.get(name)
-              if not asset or asset.get('state') != 'uploaded' or not path.is_file():
-                  raise SystemExit(f'release draft is missing uploaded asset: {name}')
-              data = path.read_bytes()
-              sha = hashlib.sha256(data).hexdigest()
-              if asset.get('size') != len(data) or asset.get('digest') != f'sha256:{sha}':
-                  raise SystemExit(f'GitHub release asset digest/size mismatch for {name}')
-              print(f'RELEASE_ASSET_VERIFIED {name} bytes={len(data)} sha256={sha}')
-          if not release.get('draft'):
-              raise SystemExit('release unexpectedly became public before asset verification')
-          PY
-          gh api --method PATCH "repos/$repository/releases/$release_id" -F draft=false >/dev/null
-          release_url="$(gh release view "$tag" --repo "$repository" --json url --jq .url)"
-          assets="$(gh release view "$tag" --repo "$repository" --json assets --jq '[.assets[].name] | sort | join(",")')"
-          for required in MaceRoulette-Network-1.3.1.zip SHA256SUMS RELEASE-MANIFEST.json; do
-            if [[ ",$assets," != *",$required,"* ]]; then
-              echo "published release is missing required asset $required: $assets" >&2
-              exit 1
-            fi
-          done
-          printf 'Permanent Release: %s (%s)\n' "$tag" "$release_url"
+          git commit -m "Transport verified 1.3.1 release artifact"
+          set +e
+          push_output="$(git push origin "HEAD:$GITHUB_REF_NAME" 2>&1)"
+          push_status=$?
+          set -e
+          if [[ "$push_status" -ne 0 ]]; then
+            diagnostic="$(printf '%s' "$push_output" | sed -E 's#https?://[^ ]+#<URL redacted>#g' | tr '\n' ' ' | cut -c1-3000)"
+            echo "::error title=Exact artifact transport push failed::$diagnostic"
+            exit "$push_status"
+          fi
+          printf 'EXACT_ARTIFACT_TRANSPORT_COMMIT=%s\n' "$(git rev-parse HEAD)"
