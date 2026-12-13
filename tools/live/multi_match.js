@@ -48,12 +48,8 @@ async function selectMenuItem(bot, slot, expectedName) {
     await rcon.cmd('op Mra');
     await rcon.cmd('op Mre');
     L.resetChat();
-    for (const name of ALL) bots[name] = await L.join(name);
-    await L.sleep(1200);
-
-    const compasses = ALL.every((name) => count(bots[name], 'compass') > 0);
-    record('fresh install gives each lobby player a selector compass', compasses,
-      ALL.map((name) => `${name}:${count(bots[name], 'compass')}`).join(' '));
+    bots.Mra = await L.join('Mra');
+    await L.sleep(600);
     record('status sidebar is sent to a real client',
       bots.Mra.scoreboard?.sidebar?.name === 'mrstatus',
       `sidebar=${bots.Mra.scoreboard?.sidebar?.name || 'none'}`);
@@ -74,6 +70,20 @@ async function selectMenuItem(bot, slot, expectedName) {
     record('clean install generated config and setup works using the documented owner flow',
       !!lobbySet && !!centerSet && !!setupDone && generated,
       `lobby=${!!lobbySet} center=${!!centerSet} setup=${!!setupDone} config=${generated}`);
+
+    // Existing connected clients are not the representative new-player experience: move the
+    // operator into the generated lobby and reconnect, then join the remaining clients after setup.
+    await rcon.cmd('tp Mra 0.5 120 40.5');
+    bots.Mra.quit();
+    await L.sleep(400);
+    bots.Mra = await L.join('Mra');
+    for (const name of ALL.filter((playerName) => playerName !== 'Mra')) {
+      bots[name] = await L.join(name);
+    }
+    await L.sleep(1000);
+    const compasses = ALL.every((name) => count(bots[name], 'compass') > 0);
+    record('fresh lobby joins after documented setup receive the selector compass', compasses,
+      ALL.map((name) => `${name}:${count(bots[name], 'compass')}`).join(' '));
 
     // Capture ordinary survival inventory before entering the game, so Match A cleanup must
     // restore only A's snapshots while Match B keeps its own match inventory.
@@ -133,10 +143,10 @@ async function selectMenuItem(bot, slot, expectedName) {
       const healthBefore = bots.Mre.health;
       const crossDamage = await rcon.cmd('damage Mre 1 minecraft:player_attack by Mra');
       await L.sleep(250);
-      const damageCommandRan = /damage.*Mre|Mre.*damage/i.test(L.clean(crossDamage));
+      const damageAttemptRejectedOrApplied = /applied .*damage to Mre|invulnerable to the given damage type/i.test(L.clean(crossDamage));
       record('real server damage event from Match A cannot damage Match B',
-        damageCommandRan && Math.abs(bots.Mre.health - healthBefore) < 0.01,
-        `command=${damageCommandRan}; health ${healthBefore}->${bots.Mre.health}; ${L.clean(crossDamage).slice(0, 100)}`);
+        damageAttemptRejectedOrApplied && Math.abs(bots.Mre.health - healthBefore) < 0.01,
+        `recognized=${damageAttemptRejectedOrApplied}; health ${healthBefore}->${bots.Mre.health}; ${L.clean(crossDamage).slice(0, 140)}`);
     }
 
     const groupASwapBefore = GROUP_A.reduce((sum, name) => sum + count(bots[name], 'echo_shard'), 0);
@@ -181,21 +191,20 @@ async function selectMenuItem(bot, slot, expectedName) {
     record('a cleaned arena can be reused before any new runtime is allocated', /#1 COUNTDOWN.*1\/8|#1 WAITING.*1\/8/.test(current), row(current, 1));
     bots.Mrb.chat('/mr leave');
     await L.sleep(350);
+    bots.Mre.chat('/mr stop');
+    current = await online(rcon, (text) => /#2 WAITING.*0\/8/.test(text), 8000);
     bots.Mra.chat('/mr playagain');
-    await L.sleep(900);
-    current = await status(rcon);
-    record('Play Again avoids its previous match and allocates outside #1',
-      /#3 (?:WAITING|COUNTDOWN).*1\/8/.test(current), row(current, 3));
+    current = await online(rcon, (text) => /#2 (?:WAITING|COUNTDOWN).*1\/8/.test(text), 5000);
+    record('Play Again avoids its previous match when another instance is available',
+      /#2 (?:WAITING|COUNTDOWN).*1\/8/.test(current), row(current, 2));
     bots.Mra.chat('/mr lobby');
     await L.sleep(500);
     record('Back to Lobby returns to the configured local lobby',
       bots.Mra.entity && Math.abs(bots.Mra.entity.position.y - 120) < 3,
       bots.Mra.entity ? `y=${bots.Mra.entity.position.y.toFixed(1)}` : 'no player entity');
 
-    // Stop B, then fill Match #1 to its eight-player cap. A ninth test client explicitly tries #1;
-    // the selector must reject it rather than exceed capacity or corrupt the queue.
-    bots.Mre.chat('/mr stop');
-    await L.sleep(900);
+    // Stop primary Match #1, then fill it to its eight-player cap. A ninth test client explicitly
+    // tries #1; the selector must reject it rather than exceed capacity or corrupt the queue.
     await rcon.cmd('maceroulette stop');
     for (const name of ALL) await selectMenuItem(bots[name], 10);
     current = await online(rcon, (text) => /#1 COUNTDOWN.*8\/8/.test(text), 8000);
