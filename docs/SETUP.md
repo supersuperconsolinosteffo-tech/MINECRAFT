@@ -1,176 +1,43 @@
-# Setup guide
+# Owner setup guide — Mace Roulette 1.3.2
 
-This guide takes a fresh Paper server to a playable Mace Roulette match. Everything the game shows
-in the world (lobby, arena, centre mace, signs) is generated and removed by the plugin; you never
-have to build anything by hand.
+This guide assumes one ordinary Paper server. **No proxy, second backend, companion plugin, database, extra port, Docker network, or source changes are needed.** The plugin creates its config and message files itself. Use a disposable test server before installing on a busy production world.
 
-## 1. Requirements
+## Requirements
 
-* **Paper 1.21.1 or newer** (the plugin declares `api-version: '1.21'` and uses the 1.21
-  `Material.MACE`, `Material.WIND_CHARGE` and display entities; it was verified live on
-  Paper 1.21.1-128).
-* **Java 21** (required by Paper 1.21).
-* At least **4 players** for a match; **8** maximum.
-* No other plugins are required. Any permissions plugin (LuckPerms, …) is optional.
+- Paper **1.21.1 or newer**, Java **21**. Folia is not supported.
+- Four to eight players per match. The plugin can host several independent match areas in the same Paper world/JVM.
+- No required dependencies. Citizens and SkinsRestorer are optional.
+- Enough free space in the configured world for offset match regions. Keep the configured center and lobby away from existing builds and protected land.
 
-Folia is **not** supported: the game relies on the global scheduler (`folia-supported: false`).
+## Install from the release ZIP
 
-### Optional: SkinsRestorer
+1. Download and extract `MaceRoulette-1.3.2.zip`.
+2. Upload **only** `MaceRoulette-1.3.2.jar` to `<server-root>/plugins/`.
+3. Start Paper normally. On first startup, let it finish and stop normally once if you want to edit the generated defaults before enabling play.
+4. Inspect `plugins/MaceRoulette/config.yml`. The server has not been made online-safe by this guide; back up the world before arena setup.
+5. Start the server again. Check the plugin startup lines and `/mr info`.
 
-Clone skins work **without** SkinsRestorer: the plugin reads the signed `textures` property from the
-player's live `GameProfile` (online-mode) or from their `PlayerProfile`. SkinsRestorer is only needed
-for the cases where that is not enough — typically an **offline-mode** server, where Mojang supplies
-no textures at all, and skins come from SkinsRestorer's storage.
+The ZIP keeps `defaults/config.yml` and `defaults/messages.yml` for reference. The plugin's data-folder files are authoritative after install; don't upload the `defaults/` folder as another plugin.
 
-* It is declared as `softdepend: [SkinsRestorer]`, never a hard dependency. Mace Roulette starts and
-  plays normally with it absent, disabled, too old, or broken; every failure path falls back to the
-  native profiles.
-* **Install:** drop `SkinsRestorer.jar` (15.x, tested against the 15 API) into `plugins/` and restart.
-  Not reachable from this sandbox, so the live suites use a stand-in (see `tools/live/README.md`);
-  the production path is the real plugin.
-* **Correct API version:** the plugin checks `VersionProvider.isCompatibleWith("15")` and logs
-  `SkinsRestorer integration: active (API 15.x)` when it can use it, otherwise
-  `installed but API … is not compatible with API 15 (native profile fallback)`.
-* **No blocking work on the main thread:** only `PlayerStorage#getSkinOfPlayer(UUID)` is called,
-  which reads a value the plugin has already resolved and stored. `getSkinForPlayer(...)` — the call
-  that may contact Mojang — is deliberately **not** used.
-* **What it reads:** the signed `textures` property, value **and** signature together, so the client
-  accepts it. A value without its signature is rejected (the client would show the default skin).
-* **Priority:** skin plugin API → live `GameProfile` → `PlayerProfile` → default. Because the plugin
-  API wins, a skin set through SkinsRestorer overrides the profile — which is what its users expect.
+### Pterodactyl
 
-The startup line tells you exactly what happened:
+Use an existing Paper 1.21+ egg/container with Java 21. Upload the JAR using the panel's **Files** page to `plugins/MaceRoulette-1.3.2.jar` (create the `plugins` folder if necessary), then restart. Do not create or expose extra allocations/ports for Mace Roulette. Keep the normal server port and any RCON allocation private; RCON is only used by the optional disposable test suite, not by the plugin. Follow the same in-game setup below. If you cannot edit files through the panel, use SFTP and the same destination path.
 
-```text
-[MaceRoulette] [clones] SkinsRestorer integration: active (API 15.12.6) - clone skins come from its player skins.
-[MaceRoulette] Clone skins: source order = skin plugin API (SkinsRestorer) > live GameProfile > player profile | integration: active (API 15.12.6) [hits=…, misses=…, errors=…]
-```
+## First-time in-game setup
 
-## 2. Install
+1. Join as an operator (or grant `maceroulette.admin.setup`). Choose a protected-free local waiting-area point, face the direction players should look, then run `/mr setlobby`. Optionally stand at the exact central return destination and run `/mr sethub`; its world, XYZ, yaw and pitch are saved exactly.
+2. Stand on the **arena floor block** where the primary arena center belongs and run `/mr setcenter`. The command sets the center's floor Y to the block under your feet. The configured world must be loaded.
+3. Run `/mr setup`. It generates waiting areas (if `lobby.build` is enabled) and the primary arena preview. Set `lobby.build-central: false` to skip the full central plaza while keeping per-instance waiting areas (the primary keeps a compact queue pad). It never deletes existing world content. Review locations first.
+4. Check `/mr info`, `/mr matches`, and `/mr arenas`. Make sure the primary arena/lobby are where you expect and that the world has sufficient space for scaled-out matches.
+5. Invite four players and have them use `/mr join` or the lobby compass. The fourth player triggers the configured countdown (default 30 seconds); players can still join during COUNTDOWN, up to eight. Admin `/mr start` skips the timer but still requires the configured four-player minimum; `/mr forcestart` skips the timer/minimum but never starts with fewer than four.
 
-1. Copy `dist/MaceRoulette-1.2.5.jar` into `plugins/`.
-2. Start the server. On first start the plugin writes:
-   * `plugins/MaceRoulette/config.yml`
-   * `plugins/MaceRoulette/messages.yml`
-3. Watch the console. You should see:
+The settings `network.max-instances` (default 8) and `arena.starting-radius` determine region spacing. The plugin uses offset regions in the configured world. Reserve a quiet area with adequate clearance for all configured instances; don't assume that an existing protected-region plugin will automatically understand this plugin's offset regions.
 
-   ```text
-   [MaceRoulette] Starting Mace Roulette 1.2.4 (Paper 1.21.1+ / Java 21)
-   [MaceRoulette] Arena center: world 0.5/100.0/0.5 radius 15.0 (min 5.0)
-   [MaceRoulette] Lobby: world 0.5/120.0/40.5 [not generated]
-   [MaceRoulette] Clones: packets (fake players) [ready (...)]   <- or "mannequin (...)"
-   [MaceRoulette] Players: 4-8, swaps enabled
-   ```
+## Commands and permissions
 
-   The `Clones:` line tells you which renderer is active. `packets (fake players)` uses
-   `Clientbound*` packets and the player's real skin; `mannequin (...)` is the public-API fallback
-   (player-head mannequin). Both are fully playable — see
-   [Known limitations](FINAL_REPORT.md#10-known-limitations).
+Use `/mr help` in game or see [`COMMANDS_PERMISSIONS.md`](COMMANDS_PERMISSIONS.md). Essentials include `/mr join`, `/mr menu`, `/mr leave`, `/mr lobby`, `/mr playagain`, `/mr matches`, `/mr setup`, `/mr stop`, and `/mr repair <match-id>`.
 
-## 3. Choose where the lobby and arena go
-
-The defaults are safe for a **void/skyblock test world**: lobby at `world 0.5 / 120 / 40.5`,
-arena centre at `world 0.5 / 100 / 0.5`, radius 15. The arena is a floating platform, so it does
-not need terrain underneath, but the world must be loaded.
-
-> **Do not** place the arena inside a protected region you care about. The plugin journals and
-> restores every block it changes, but during a match the arena volume (a cylinder of the arena
-> radius + 14 blocks above the floor) is cleared of blocks.
-
-### Point-and-click placement (recommended)
-
-1. Teleport to where players should appear in the lobby, look in the direction they should face:
-
-   ```text
-   /maceroulette setlobby
-   ```
-
-2. Teleport to where the **centre of the arena floor** should be — stand on the block that will be
-   the floor, not in the air — and run:
-
-   ```text
-   /maceroulette setcenter
-   ```
-
-   The command uses the block you are standing on as the floor (`center.y = your feet Y − 1`) and
-   your X/Z block centre.
-
-### Or edit `config.yml`
-
-```yaml
-arena:
-  world: world
-  center:
-    x: 0.5
-    y: 100.0     # Y of the walkable floor block
-    z: 0.5
-
-lobby:
-  world: world
-  x: 0.5
-  y: 120.0       # feet position of the lobby spawn
-  z: 40.5
-  yaw: 180.0
-```
-
-Then `/maceroulette reload`.
-
-## 4. Generate the world
-
-```text
-/maceroulette setup
-```
-
-This single command:
-
-* builds the **lobby plaza** — an 11-block-radius quartz platform with a lantern centre, four
-  quartz pillars with lanterns and four glowing instruction signs (join, rules, swap, clones),
-* builds an **arena preview** at the configured radius (so you can check placement before a match),
-* moves the **world spawn** into the lobby.
-
-You can also run the parts separately:
-
-| Command | Effect |
-|---|---|
-| `/maceroulette buildlobby` | generate the lobby plaza only (honours `lobby.build`) |
-| `/maceroulette buildarena` | generate/refresh the arena preview |
-| `/maceroulette forcestart` (`fs`) | start now even below `match.min-players` (minimum 2) |
-| `/maceroulette resetarena` | restore every block the arena changed |
-| `/maceroulette removelobby` | restore every block the lobby changed |
-
-The lobby is generated once. On later restarts the plugin detects the existing lobby via
-`plugins/MaceRoulette/lobby-built.flag` (world + coordinates + 0.5-block tolerance) and does not
-rebuild it; if you move the lobby coordinates it is treated as missing and can be regenerated.
-
-## 5. Verify the setup
-
-```text
-/maceroulette info
-```
-
-Example output (green = OK):
-
-```text
------ MACE ROULETTE -----
-State: WAITING
-Queue: 0/8
-Alive: 0
-Round: 0
-Arena radius: 15
-Clones: 0 (packets (fake players) [...])
-Center: 0.5, 100, 0.5 (world)
-Lobby: 0.5, 120, 40.5 (world)
--------------------------
-arena built: true, lobby generated: true, swap used: false
-```
-
-If `arena built` is `false`, run `/maceroulette buildarena`. The arena is also (re)built
-automatically at the start of every match, so a preview is optional.
-
-## 6. Permissions
-
-Defaults: `maceroulette.play` and `maceroulette.swap` are granted to everyone, all admin nodes are
-op-only. With LuckPerms:
+For LuckPerms, example grants:
 
 ```text
 /lp group default permission set maceroulette.play true
@@ -178,56 +45,34 @@ op-only. With LuckPerms:
 /lp group admin permission set maceroulette.admin true
 ```
 
-A node list is in the [README](../README.md#permissions).
+Never grant setup/repair or stop permissions to untrusted players.
 
-### Starting with fewer players
+## Backups, updates, and rollback
 
-`/maceroulette forcestart` (alias `/mr fs`, permission `maceroulette.admin.forcestart`, implied by
-`maceroulette.admin`) starts the match immediately with whatever is queued, ignoring
-`match.min-players` and skipping a running countdown. It refuses fewer than 2 players and more than
-`match.max-players`, and a refusal leaves the queue untouched so you can add players and retry.
-Players see `Forced start: N player(s) (the usual minimum is M).` before the match banner.
+- Before first `/mr setup`, back up the configured world and `plugins/MaceRoulette/`.
+- Let a running match finish before replacing the plugin. For planned maintenance, use `/mr stop`, wait for `/mr matches` to show the primary instance as `WAITING`, then stop Paper normally. A reset barrier may take time if the world cannot accept restoration writes; do not delete its journal.
+- To update, stop Paper, preserve the whole plugin data folder, replace the JAR, start, and inspect console warnings. Do not use `/reload` or hot-swap the JAR in a live match.
+- To rollback, stop Paper, restore the previous JAR **and** matching plugin data backup, start and verify. Keep the release ZIP and SHA-256 file.
+- If you uninstall, stop the server cleanly first. The plugin attempts to restore managed block journals on shutdown; retain the data folder and world backup until you have confirmed the area.
 
-## 7. First match
+## Troubleshooting
 
-1. Four players each run `/maceroulette join` (or right-click the compass in the lobby).
-2. A 30-second countdown starts automatically (`match.auto-start: true`,
-   `match.start-countdown-seconds: 30`). An admin can skip the wait with
-   `/maceroulette start` (still needs `match.min-players` players), or start a smaller match with
-   `/maceroulette forcestart` — the floor is always 2 players, because a single player has nobody
-   to eliminate.
-3. The arena is built, players are teleported to the spawn ring, one clone appears per player and
-   the round banner shows the current radius.
-4. The mace chooses an assassin, flies to them and hands over one Mace + one Wind Charge.
-5. The assassin strikes once. A mirrored player is eliminated; a clone hit or a timeout wastes the
-   round.
-6. The arena shrinks by one block per round. Last player standing wins, sees the victory screen and
-   everyone returns to the lobby with their pre-match inventory, XP, effects and game mode restored.
-
-Every player receives one **`CLONE SWAP`** item (hotbar slot 8) when the ability becomes
-available and can right-click it **once per match** to trade places with their own mirror image; it
-is taken away when used, on elimination, on disconnect and at match end. `/swap` does the same thing
-and obeys the same one-use rule. Clones also mirror crouching.
-
-## 8. Stop, reset and uninstall
-
-* `/maceroulette stop` — aborts the running match, removes the arena/clones/mace, restores players
-  and the world, and returns everyone to the lobby.
-* If the server is stopped mid-match, the block journal (`plugins/MaceRoulette/arena-journal.yml`)
-  is read on the next start and the arena is restored automatically.
-* To remove the plugin completely: run `/maceroulette removelobby` and `/maceroulette resetarena`,
-  stop the server, delete the jar and (optionally) the `plugins/MaceRoulette` folder (it only
-  contains config, messages, the two journals and the lobby flag).
-
-## 9. Troubleshooting
-
-| Symptom | Cause / fix |
+| Symptom | Checks / recovery |
 |---|---|
-| `World 'xxx' is not loaded!` in the console | `arena.world` / `lobby.world` must name a loaded world (case-sensitive). |
-| Players fall into the void | The arena platform is at `arena.center.y`; make sure the whole area is inside the world border and not inside another plugin's region that blocks block changes. |
-| Nothing is generated | Look for `[arena]`/`[lobby]` warnings in the console; usually a region protection plugin is cancelling the block changes or the world is read-only. |
-| `Clones: mannequin (...)` instead of packets | The server does not expose the expected `net.minecraft.*` classes (a very new/old or heavily remapped build). The game still works; the fallback renders the player's skin on a mannequin. |
-| Sign text is empty | The server's sign API differs (1.20+ Adventure-only signs). Signs are cosmetic; the game does not depend on them. |
-| `/swap` says "You cannot swap right now" | Swaps are only allowed while the round is live (intro, announcement, mace travel, attack). |
-| The swap item is missing from the hotbar | It is granted only while the swap is allowed and only to living players who have not used it; it is removed on use, elimination, disconnect and at match end. |
-| Match does not start | At least `match.min-players` players must be queued; if `match.auto-start` is `false`, use `/maceroulette start`, or `/maceroulette forcestart` to run with 2–3 players. |
+| Plugin is not enabled | Confirm Paper (not CraftBukkit/Spigot) and Java 21; read the first exception in `logs/latest.log`; verify the JAR was uploaded intact with SHA-256. |
+| `world` / location error | Set `arena.world` and `lobby.world` to exact loaded world names, run `/mr reload`, then `/mr setcenter`, `/mr setlobby`, `/mr setup`. |
+| Players cannot join | Check `maceroulette.play`, `/mr matches`, match capacity, and whether the instance is `RESETTING`/behind a recovery barrier. Wait for recovery; an operator may use `/mr repair <id>` to request another cleanup pass. |
+| Arena/lobby location is wrong | Stop play, correct point with `/mr setcenter` or `/mr setlobby`, then rebuild. Back up the world before running block restore commands. |
+| A lobby compass is missing | Check `lobby.give-join-compass`, `lobby.join-item-material`, `lobby.join-item-slot`; players can still use `/mr menu`. |
+| Citizens NPC does nothing | Citizens is optional; confirm it loaded before Mace Roulette and use `/mr npc bind` while selecting the intended NPC. Without Citizens, use `/mr menu`. |
+| Clone skins are defaults | Check online-mode/profile behavior. SkinsRestorer is optional for offline/custom skins; inspect the plugin startup integration line. |
+| Proxy lobby transfer does nothing | Leave `network.lobby-server: ""` for local standalone operation, or set the exact registered proxy server name and enable the proxy's normal BungeeCord plugin-message channel. This is best-effort outbound Connect only. |
+| Recovery journal remains | Don't delete `arena-journal-match-*.yml` or `lobby-journal-match-*.yml`; confirm the world is loaded/writable, inspect console errors, then use `/mr repair <id>`. Preserve a world backup. |
+
+## Optional integrations
+
+Core play works with no optional plugins. Refer to [`OPTIONAL_INTEGRATIONS.md`](OPTIONAL_INTEGRATIONS.md). Citizens, SkinsRestorer, and a proxy are never a prerequisite to boot or play standalone.
+
+## Testing caveat
+
+This repository includes headless tests and a disposable Paper integration workflow that provisions its own server and clients. Mace Roulette 1.3.2 passed the build, release packaging, real-client compass/multi-match/smash, and shutdown/restart restoration suites on disposable Paper 1.21.1 build 128 (GitHub Actions run [49110346122](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/49110346122)). Optional Citizens runtime validation was skipped, so no Citizens compatibility is claimed. See [`TESTING.md`](TESTING.md) for exact results. Never use a live production world just to test the plugin.

@@ -97,7 +97,7 @@ public final class EliminationManager {
         plugin.getLogger().warning("[game] " + player.getName()
                 + " died during a match - reviving instead of eliminating"
                 + " (only a verified mace smash eliminates a player).");
-        plugin.getServer().getScheduler().runTask(plugin, () -> revive(player));
+        plugin.getServer().getScheduler().runTask(plugin, plugin.bindTask(() -> revive(player)));
     }
 
     /** Puts a living participant back into the arena after an unexpected death. */

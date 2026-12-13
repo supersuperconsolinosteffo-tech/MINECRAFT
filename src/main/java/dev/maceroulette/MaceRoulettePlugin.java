@@ -5,6 +5,9 @@ import dev.maceroulette.command.SwapCommand;
 import dev.maceroulette.config.ConfigManager;
 import dev.maceroulette.config.Messages;
 import dev.maceroulette.core.ConfigModel;
+import dev.maceroulette.core.HubDestination;
+import dev.maceroulette.core.HubReturnPolicy;
+import dev.maceroulette.config.BukkitConfigSource;
 import dev.maceroulette.game.ArenaManager;
 import dev.maceroulette.game.CloneManager;
 import dev.maceroulette.game.EliminationManager;
@@ -12,80 +15,102 @@ import dev.maceroulette.game.GameManager;
 import dev.maceroulette.game.ItemFactory;
 import dev.maceroulette.game.LobbyManager;
 import dev.maceroulette.game.MaceManager;
+import dev.maceroulette.game.MatchInstance;
+import dev.maceroulette.game.MatchRegistry;
 import dev.maceroulette.game.MovementFreeze;
 import dev.maceroulette.game.PlayerStateManager;
 import dev.maceroulette.game.SwapManager;
 import dev.maceroulette.listener.ConnectionListener;
 import dev.maceroulette.listener.MatchListener;
+import dev.maceroulette.integration.CitizensIntegration;
+import dev.maceroulette.network.ProxyTransfer;
+import dev.maceroulette.ui.MatchSelectorMenu;
 import dev.maceroulette.ui.UIManager;
+import dev.maceroulette.ui.StatusBoardManager;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.command.PluginCommand;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
-/**
- * Mace Roulette - a mirrored-clone mace elimination minigame.
- *
- * <p>Target: Paper 1.21.1+ / Java 21 (verified live on Paper 1.21.1-128). No client mods, no
- * required dependencies.</p>
- */
+/** Mace Roulette's application root and owner of its independent match runtimes. */
 public final class MaceRoulettePlugin extends JavaPlugin {
-
     private ConfigManager configManager;
     private Messages messages;
-    private UIManager ui;
-    private PlayerStateManager playerStates;
-    private ItemFactory items;
-    private ArenaManager arena;
-    private LobbyManager lobby;
-    private CloneManager clones;
-    private MaceManager maceManager;
-    private MovementFreeze freeze;
-    private SwapManager swaps;
-    private EliminationManager eliminations;
-    private GameManager game;
+    private ProxyTransfer proxyTransfer;
+    private MatchSelectorMenu selectorMenu;
+    private StatusBoardManager statusBoard;
+    private CitizensIntegration citizensIntegration;
+    private MatchRegistry matches;
+    private final ThreadLocal<MatchInstance> activeInstance = new ThreadLocal<>();
+
+    /** Restores the previous scope when nested service calls complete. */
+    public final class InstanceScope implements AutoCloseable {
+        private final MatchInstance previous;
+        private boolean closed;
+
+        private InstanceScope(MatchInstance next) {
+            previous = activeInstance.get();
+            activeInstance.set(next);
+        }
+
+        @Override
+        public void close() {
+            if (closed) return;
+            closed = true;
+            if (previous == null) activeInstance.remove();
+            else activeInstance.set(previous);
+        }
+    }
+
+    public InstanceScope enterInstance(MatchInstance instance) {
+        if (instance == null) throw new IllegalArgumentException("instance cannot be null");
+        return new InstanceScope(instance);
+    }
+
+    public MatchInstance currentInstance() {
+        return activeInstance.get();
+    }
+
+    /** Capture match ownership into a Bukkit callback so a task cannot run through another match's services. */
+    public Runnable bindTask(Runnable task) {
+        MatchInstance owner = activeInstance.get();
+        return owner == null ? task : () -> owner.run(task);
+    }
 
     @Override
     public void onEnable() {
         getLogger().info("Starting Mace Roulette " + getPluginMeta().getVersion()
                 + " (Paper 1.21.1+ / Java 21)");
-
         saveDefaultConfig();
         messages = new Messages(this);
         messages.load();
-
         configManager = new ConfigManager(this);
-        ConfigModel config = configManager.load();
-        ui = new UIManager(this, messages, config);
+        configManager.load();
+        HubDestination configuredHub = HubDestination.from(new BukkitConfigSource(getConfig()));
+        if (configuredHub.isConfigured() && !configuredHub.isAvailable(name -> Bukkit.getWorld(name) != null)) {
+            getLogger().severe("Invalid hub configuration: hub.world '" + configuredHub.world()
+                    + "' is not loaded. Queue/match exits will use the documented local/proxy fallback; "
+                    + "correct the value or run /mr sethub in the desired world.");
+        }
+        proxyTransfer = new ProxyTransfer(this);
+        matches = new MatchRegistry(this);
+        matches.initialize();
+        selectorMenu = new MatchSelectorMenu(this);
+        statusBoard = new StatusBoardManager(this);
 
-        playerStates = new PlayerStateManager();
-        items = new ItemFactory(this);
-        arena = new ArenaManager(this);
-        lobby = new LobbyManager(this);
-        arena.prepare();
-        lobby.prepare();
-
-        clones = new CloneManager(this);
-        clones.prepare();
-
-        maceManager = new MaceManager(this);
-        freeze = new MovementFreeze(this);
-        swaps = new SwapManager(this);
-        eliminations = new EliminationManager(this);
-        game = new GameManager(this);
-
+        citizensIntegration = new CitizensIntegration(this);
+        citizensIntegration.start();
+        getServer().getPluginManager().registerEvents(selectorMenu, this);
         getServer().getPluginManager().registerEvents(new MatchListener(this), this);
-        getServer().getPluginManager().registerEvents(freeze, this);
         getServer().getPluginManager().registerEvents(new ConnectionListener(this), this);
-
         registerCommand("maceroulette", new MaceRouletteCommand(this));
         registerCommand("swap", new SwapCommand(this));
-
-        // 10 ticks: void checks, boss bar and action bar refresh (cheap, no per-tick scans) plus the
-        // sweep that guarantees nobody stays frozen after an unexpected transition.
         getServer().getScheduler().runTaskTimer(this, () -> {
-            game.tick();
-            freeze.verify();
+            matches.tick();
+            statusBoard.tick();
         }, 10L, 10L);
-
         logStartupSummary();
     }
 
@@ -102,103 +127,114 @@ public final class MaceRoulettePlugin extends JavaPlugin {
     }
 
     private void logStartupSummary() {
-        ConfigModel config = config();
-        getLogger().info("Arena center: " + config.arenaWorld + " " + config.centerX + "/"
-                + config.centerY + "/" + config.centerZ + " radius " + config.startingRadius
-                + " (min " + config.minRadius + ")");
-        getLogger().info("Lobby: " + config.lobbyWorld + " " + config.lobbyX + "/" + config.lobbyY
-                + "/" + config.lobbyZ + (lobby.isBuilt() ? " [generated]" : " [not generated]"));
-        getLogger().info("Clones: " + clones.rendererStatus());
-        // State up front where clone skins come from, before the first match, so a default skin in
-        // game is never a mystery: offline mode and a missing skin plugin are both reported here.
-        getLogger().info("Clone skins: source order = "
-                + "skin plugin API (SkinsRestorer) > live GameProfile > player profile"
-                + " | integration: " + clones.skinStatus());
-        getLogger().info("Players: " + config.minPlayers + "-" + config.maxPlayers
-                + ", swaps " + (config.swapEnabled ? "enabled" : "disabled"));
+        MatchInstance primary = matches == null ? null : matches.primary();
+        if (primary == null) return;
+        primary.run(() -> {
+            ConfigModel config = config();
+            getLogger().info("Arena center: " + config.arenaWorld + " " + config.centerX + "/"
+                    + config.centerY + "/" + config.centerZ + " radius " + config.startingRadius
+                    + " (min " + config.minRadius + ")");
+            getLogger().info("Lobby: " + config.lobbyWorld + " " + config.lobbyX + "/" + config.lobbyY
+                    + "/" + config.lobbyZ + (lobby().isBuilt() ? " [generated]" : " [not generated]"));
+            getLogger().info("Clones: " + clones().rendererStatus());
+            getLogger().info("Clone skins: source order = skin plugin API (SkinsRestorer) > live GameProfile > player profile"
+                    + " | integration: " + clones().skinStatus());
+            getLogger().info("Players per match: " + config.minPlayers + "-" + config.maxPlayers
+                    + ", swaps " + (config.swapEnabled ? "enabled" : "disabled"));
+            getLogger().info("Match instances: " + matches.instances().size() + "/" + config.maxInstances
+                    + " | Proxy lobby transfer: " + (config.proxyLobbyServer.isEmpty()
+                    ? "disabled (local lobby)" : "standard BungeeCord Connect channel"));
+        });
     }
 
-    /** Reloads config.yml + messages.yml and reapplies everything that is safe to change live. */
+    /** Reloads user configuration and reapplies it only to runtimes that are not playing. */
     public void reloadEverything() {
         messages.load();
-        ConfigModel config = configManager.load();
-        ui.applyConfig(config);
-        if (!game.isRunning()) {
-            // Replacing the renderer mid-match would orphan live clone entities.
-            clones.prepare();
+        ConfigModel base = configManager.load();
+        for (MatchInstance instance : matches.instances()) {
+            if (instance.game().isRunning()) continue;
+            instance.run(() -> {
+                instance.reconfigure(base);
+                ui().applyConfig(config());
+                clones().prepare();
+            });
         }
         logStartupSummary();
     }
 
     @Override
     public void onDisable() {
-        if (game != null) {
-            game.shutdown();
-        }
-        if (clones != null) {
-            clones.clearImmediately();
-        }
-        if (maceManager != null) {
-            maceManager.cleanup();
-        }
-        getLogger().info("Mace Roulette disabled - world and players restored.");
+        if (statusBoard != null) statusBoard.restoreAll();
+        if (matches != null) matches.shutdown();
+        getLogger().info("Mace Roulette disabled - active match regions and players restored.");
     }
 
-    // ------------------------------------------------------------------ accessors
+    private MatchInstance context() {
+        MatchInstance active = activeInstance.get();
+        return active != null ? active : matches == null ? null : matches.primary();
+    }
 
     public ConfigModel config() {
-        return configManager.model();
+        MatchInstance instance = context();
+        return instance == null ? configManager.model() : instance.config();
     }
 
-    public ConfigManager configManager() {
-        return configManager;
+    /** Returns the persisted custom hub, or null when unset or its world is not loaded. */
+    public Location hubLocation() {
+        HubDestination destination = HubDestination.from(new BukkitConfigSource(getConfig()));
+        if (!destination.isConfigured()) return null;
+        World world = Bukkit.getWorld(destination.world());
+        if (world == null) return null;
+        return new Location(world, destination.x(), destination.y(), destination.z(),
+                destination.yaw(), destination.pitch());
     }
 
-    public Messages messages() {
-        return messages;
+    /** Custom hub first; otherwise use configured proxy/local waiting-area fallback, never build worlds. */
+    public boolean returnPlayer(Player player) {
+        Location hub = hubLocation();
+        boolean proxyAvailable = proxyTransfer != null && proxyTransfer.isConfigured();
+        boolean localAvailable = context() != null && context().lobby().isUsable();
+        HubReturnPolicy.Destination destination = HubReturnPolicy.choose(hub != null, proxyAvailable,
+                localAvailable);
+        if (destination == HubReturnPolicy.Destination.CUSTOM_HUB && player.teleport(hub)) return true;
+        if (destination == HubReturnPolicy.Destination.CUSTOM_HUB) {
+            getLogger().warning("Could not teleport " + player.getName() + " to the configured hub; using fallback.");
+            destination = HubReturnPolicy.choose(false, proxyAvailable, localAvailable);
+        }
+        if (!getConfig().getString("hub.world", "").isBlank()) {
+            getLogger().warning("Configured hub world '" + getConfig().getString("hub.world")
+                    + "' is not loaded; using the documented fallback.");
+        }
+        if (destination == HubReturnPolicy.Destination.PROXY_LOBBY && proxyTransfer.connectToLobby(player)) {
+            ui().send(player, "hub.fallback-used", "destination", "the configured proxy lobby");
+            ui().send(player, "network.returning", "server", config().proxyLobbyServer);
+            return true;
+        }
+        if (destination == HubReturnPolicy.Destination.LOCAL_WAITING_AREA
+                || destination == HubReturnPolicy.Destination.PROXY_LOBBY && localAvailable) {
+            context().lobby().teleport(player);
+            ui().send(player, "hub.fallback-used", "destination", "this match instance's local waiting area");
+            return true;
+        }
+        return false;
     }
 
-    public UIManager ui() {
-        return ui;
-    }
-
-    public PlayerStateManager playerStates() {
-        return playerStates;
-    }
-
-    public ItemFactory items() {
-        return items;
-    }
-
-    public ArenaManager arena() {
-        return arena;
-    }
-
-    public LobbyManager lobby() {
-        return lobby;
-    }
-
-    public CloneManager clones() {
-        return clones;
-    }
-
-    public MaceManager maceManager() {
-        return maceManager;
-    }
-
-    public MovementFreeze freeze() {
-        return freeze;
-    }
-
-    public SwapManager swaps() {
-        return swaps;
-    }
-
-    public EliminationManager eliminations() {
-        return eliminations;
-    }
-
-    public GameManager game() {
-        return game;
-    }
+    public ConfigManager configManager() { return configManager; }
+    public Messages messages() { return messages; }
+    public MatchRegistry matches() { return matches; }
+    public MatchSelectorMenu selectorMenu() { return selectorMenu; }
+    public StatusBoardManager statusBoard() { return statusBoard; }
+    public CitizensIntegration citizensIntegration() { return citizensIntegration; }
+    public ProxyTransfer proxyTransfer() { return proxyTransfer; }
+    public UIManager ui() { return context().ui(); }
+    public PlayerStateManager playerStates() { return context().playerStates(); }
+    public ItemFactory items() { return context().items(); }
+    public ArenaManager arena() { return context().arena(); }
+    public LobbyManager lobby() { return context().lobby(); }
+    public CloneManager clones() { return context().clones(); }
+    public MaceManager maceManager() { return context().maceManager(); }
+    public MovementFreeze freeze() { return context().freeze(); }
+    public SwapManager swaps() { return context().swaps(); }
+    public EliminationManager eliminations() { return context().eliminations(); }
+    public GameManager game() { return context().game(); }
 }

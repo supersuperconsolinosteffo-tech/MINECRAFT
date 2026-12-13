@@ -28,12 +28,19 @@ public final class LobbyManager {
     private static final int LOBBY_RADIUS = 11;
 
     private final MaceRoulettePlugin plugin;
+    private final int instanceId;
     private final Logger logger;
     private BlockJournal journal;
     private boolean built;
+    private boolean waitingPadOnly;
 
     public LobbyManager(MaceRoulettePlugin plugin) {
+        this(plugin, 1);
+    }
+
+    public LobbyManager(MaceRoulettePlugin plugin, int instanceId) {
         this.plugin = plugin;
+        this.instanceId = instanceId;
         this.logger = plugin.getLogger();
     }
 
@@ -41,9 +48,21 @@ public final class LobbyManager {
         return plugin.config();
     }
 
+    private File journalFile() {
+        return new File(plugin.getDataFolder(), instanceId == 1 ? "lobby-journal.yml"
+                : "lobby-journal-match-" + instanceId + ".yml");
+    }
+
+    private File flagFile() {
+        return new File(plugin.getDataFolder(), instanceId == 1 ? "lobby-built.flag"
+                : "lobby-built-match-" + instanceId + ".flag");
+    }
+
     public void prepare() {
-        journal = BlockJournal.load(new File(plugin.getDataFolder(), "lobby-journal.yml"), logger);
+        journal = BlockJournal.load(journalFile(), logger);
         built = flagMatchesConfig();
+        YamlConfiguration marker = YamlConfiguration.loadConfiguration(flagFile());
+        waitingPadOnly = built && marker.getBoolean("waiting-area-only", false);
     }
 
     /**
@@ -51,7 +70,7 @@ public final class LobbyManager {
      * deleted/reset while the flag survived - is treated as missing and rebuilt.
      */
     private boolean flagMatchesConfig() {
-        File flag = new File(plugin.getDataFolder(), "lobby-built.flag");
+        File flag = flagFile();
         if (!flag.isFile()) {
             return false;
         }
@@ -117,17 +136,62 @@ public final class LobbyManager {
         player.teleport(location);
     }
 
+    /**
+     * Builds only a compact, journaled spawn pad for the primary queue when automatic central-plaza
+     * construction is disabled. It deliberately leaves surrounding world content untouched.
+     */
+    public boolean buildWaitingArea() {
+        World world = world();
+        if (world == null) return false;
+        if (built) return true;
+        if (journal == null) journal = BlockJournal.load(journalFile(), logger);
+        ConfigModel cfg = config();
+        int y = (int) Math.floor(cfg.lobbyY) - 1;
+        int cx = (int) Math.floor(cfg.lobbyX);
+        int cz = (int) Math.floor(cfg.lobbyZ);
+        for (int x = cx - 2; x <= cx + 2; x++) {
+            for (int z = cz - 2; z <= cz + 2; z++) {
+                Block block = world.getBlockAt(x, y, z);
+                journal.record(block);
+                block.setType((Math.abs(x - cx) + Math.abs(z - cz)) % 2 == 0
+                        ? Material.SMOOTH_STONE : Material.POLISHED_ANDESITE, false);
+            }
+        }
+        journal.save();
+        built = true;
+        waitingPadOnly = true;
+        writeBuiltMarker(cfg, true);
+        logger.info("[lobby] Compact queue waiting area generated at " + cfg.lobbyX + "," + cfg.lobbyY
+                + "," + cfg.lobbyZ + " (central plaza generation is disabled).");
+        return true;
+    }
+
+    private void writeBuiltMarker(ConfigModel cfg, boolean waitingAreaOnly) {
+        File flag = flagFile();
+        YamlConfiguration marker = new YamlConfiguration();
+        marker.set("world", cfg.lobbyWorld);
+        marker.set("x", cfg.lobbyX);
+        marker.set("y", cfg.lobbyY);
+        marker.set("z", cfg.lobbyZ);
+        marker.set("waiting-area-only", waitingAreaOnly);
+        try {
+            marker.save(flag);
+        } catch (IOException ex) {
+            logger.warning("[lobby] Could not write lobby-built.flag: " + ex.getMessage());
+        }
+    }
+
     /** Generates the lobby plaza. Safe to call repeatedly (idempotent per position). */
     public boolean build() {
         World world = world();
         if (world == null) {
             return false;
         }
-        if (built) {
+        if (built && !waitingPadOnly) {
             return true;
         }
         if (journal == null) {
-            journal = BlockJournal.load(new File(plugin.getDataFolder(), "lobby-journal.yml"), logger);
+            journal = BlockJournal.load(journalFile(), logger);
         }
         ConfigModel cfg = config();
         int y = (int) Math.floor(cfg.lobbyY) - 1;
@@ -209,17 +273,8 @@ public final class LobbyManager {
 
         journal.save();
         built = true;
-        File flag = new File(plugin.getDataFolder(), "lobby-built.flag");
-        YamlConfiguration marker = new YamlConfiguration();
-        marker.set("world", cfg.lobbyWorld);
-        marker.set("x", cfg.lobbyX);
-        marker.set("y", cfg.lobbyY);
-        marker.set("z", cfg.lobbyZ);
-        try {
-            marker.save(flag);
-        } catch (IOException ex) {
-            logger.warning("[lobby] Could not write lobby-built.flag: " + ex.getMessage());
-        }
+        waitingPadOnly = false;
+        writeBuiltMarker(cfg, false);
         logger.info("[lobby] Lobby plaza generated at " + cfg.lobbyX + "," + cfg.lobbyY + "," + cfg.lobbyZ);
         return true;
     }
@@ -268,7 +323,7 @@ public final class LobbyManager {
     /** Restores the world where the lobby was built. */
     public boolean remove() {
         if (journal == null) {
-            journal = BlockJournal.load(new File(plugin.getDataFolder(), "lobby-journal.yml"), logger);
+            journal = BlockJournal.load(journalFile(), logger);
         }
         if (journal.isEmpty()) {
             return false;
@@ -276,7 +331,7 @@ public final class LobbyManager {
         int restored = journal.restore();
         journal.save();
         built = false;
-        File flag = new File(plugin.getDataFolder(), "lobby-built.flag");
+        File flag = flagFile();
         if (flag.isFile() && !flag.delete()) {
             logger.warning("[lobby] Could not delete lobby-built.flag");
         }
@@ -289,15 +344,12 @@ public final class LobbyManager {
         return List.of(cfg.lobbyWorld, String.format("%.1f, %.1f, %.1f", cfg.lobbyX, cfg.lobbyY, cfg.lobbyZ));
     }
 
-    /** Gives the join compass to a player standing in the lobby (never inside a match). */
+    /** Gives an eligible nonparticipant the lobby selector; vanilla spawn spread may place them outside the plaza. */
     public void giveCompass(Player player) {
         if (!config().giveLobbyCompass || player == null) {
             return;
         }
         if (plugin.game().isParticipant(player)) {
-            return;
-        }
-        if (!isInLobby(player.getLocation())) {
             return;
         }
         org.bukkit.inventory.PlayerInventory inventory = player.getInventory();
@@ -306,13 +358,14 @@ public final class LobbyManager {
                 return;
             }
         }
-        if (plugin.items().isGameItem(inventory.getItem(8))) {
+        int slot = config().lobbyJoinItemSlot;
+        if (plugin.items().isGameItem(inventory.getItem(slot))) {
             return;
         }
-        if (inventory.getItem(8) != null && !inventory.getItem(8).getType().isAir()) {
+        if (inventory.getItem(slot) != null && !inventory.getItem(slot).getType().isAir()) {
             inventory.addItem(plugin.items().joinCompass());
         } else {
-            inventory.setItem(8, plugin.items().joinCompass());
+            inventory.setItem(slot, plugin.items().joinCompass());
         }
         player.updateInventory();
     }

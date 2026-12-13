@@ -46,9 +46,15 @@ public final class Messages {
         DEFAULTS.put("join.already", "&eYou are already in the queue.");
         DEFAULTS.put("leave.success", "&eYou left the queue.");
         DEFAULTS.put("leave.not-in", "&cYou are not in the queue.");
-        DEFAULTS.put("leave.running", "&cYou cannot leave while the match is running.");
+        DEFAULTS.put("leave.running", "&cYou cannot leave while the match is running. Use the match rules; queue-leave does not forfeit.");
+        DEFAULTS.put("hub.fallback-used", "&eThe custom hub is unset or unavailable; returned you to {destination} instead.");
+        DEFAULTS.put("hub.fallback-unavailable", "&cNo usable hub, proxy lobby, or generated local waiting area is available. You were left at your restored location.");
         DEFAULTS.put("queue.waiting", "&7Waiting for players &8(&f{current}/{max}&8)");
-        DEFAULTS.put("countdown.start", "&bMatch starting in &f{seconds}s &7- &f{current}&7 players ready.");
+        DEFAULTS.put("network.player-only", "&cThis command can only be used by a player.");
+        DEFAULTS.put("network.returning", "&aSending you to lobby server &f{server}&a...");
+        DEFAULTS.put("network.local-return", "&aReturned to the local lobby.");
+        DEFAULTS.put("network.not-configured", "&cNo proxy lobby is configured and no local lobby is available.");
+        DEFAULTS.put("countdown.start",  "&bMatch starting in &f{seconds}s &7- &f{current}&7 players ready.");
         DEFAULTS.put("countdown.tick", "&7Starting in &f{seconds}&7...");
         DEFAULTS.put("countdown.cancelled", "&cNot enough players - countdown cancelled.");
         DEFAULTS.put("match.start", "&b&lMACE ROULETTE &8- &f{players} players&7. One mace. One chance.");
@@ -110,6 +116,9 @@ public final class Messages {
         DEFAULTS.put("admin.stopped", "&cMatch stopped and cleaned up.");
         DEFAULTS.put("admin.reload-ok", "&aConfiguration and messages reloaded.");
         DEFAULTS.put("admin.setlobby", "&aLobby location set to your position.");
+        DEFAULTS.put("admin.sethub", "&aCentral return hub set in &f{world}&a at &f{x}, {y}, {z}&a (your exact position and facing). Queue/match exits use it; if unset, the proxy lobby or generated local waiting area is used, otherwise players remain at their restored location.");
+        DEFAULTS.put("admin.sethub-player-only", "&cRun this command in-game while standing at the desired hub.");
+        DEFAULTS.put("admin.sethub-invalid-world", "&cCannot set hub: your current world is unavailable. No hub setting was changed.");
         DEFAULTS.put("admin.setcenter", "&aArena center set to &f{x}, {y}, {z}&a (world &f{world}&a).");
         DEFAULTS.put("admin.arena-built", "&aArena generated with radius &f{radius}&a.");
         DEFAULTS.put("admin.arena-reset", "&aArena restored to its original state.");
@@ -145,7 +154,7 @@ public final class Messages {
         DEFAULTS.put("sign.swap-3", "&7per match.");
         DEFAULTS.put("sign.clone-1", "&7Mirrors follow");
         DEFAULTS.put("sign.clone-2", "&7their player.");
-        DEFAULTS.put("admin.usage", "&7Usage: &f/maceroulette &7<join|leave|start|forcestart|stop|reload|setcenter|setlobby|setup|buildarena|resetarena|buildlobby|info>");
+        DEFAULTS.put("admin.usage", "&7Usage: &f/maceroulette &7<join|leave|lobby|start|forcestart|stop|reload|setcenter|setlobby|setup|buildarena|resetarena|buildlobby|info>");
         DEFAULTS.put("admin.unknown-subcommand", "&cUnknown subcommand &f{arg}&c.");
     }
 

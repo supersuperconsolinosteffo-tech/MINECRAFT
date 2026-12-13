@@ -2,6 +2,7 @@ package dev.maceroulette.game.clone;
 
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
+import java.util.function.Predicate;
 
 /**
  * Strategy used to display a mirrored clone. Two implementations exist:
@@ -12,6 +13,9 @@ public interface CloneRenderer {
 
     /** Stable identifier used in logs and /maceroulette info. */
     String name();
+
+    /** Limits rendered entities/packets to players participating in the owning match. */
+    default void setAudience(Predicate<Player> audience) { }
 
     /** Creates the visual representation for the given player. */
     void spawn(Player owner);

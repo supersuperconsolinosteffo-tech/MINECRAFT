@@ -45,7 +45,8 @@ public final class StateMachine {
         map.put(GameState.ROUND_RESOLVING, EnumSet.of(GameState.SHRINKING, GameState.ENDING, GameState.RESETTING));
         map.put(GameState.SHRINKING, EnumSet.of(GameState.ROUND_INTRO, GameState.ENDING, GameState.RESETTING));
         map.put(GameState.ENDING, EnumSet.of(GameState.RESETTING));
-        map.put(GameState.RESETTING, EnumSet.of(GameState.WAITING));
+        map.put(GameState.RESETTING, EnumSet.of(GameState.COMPLETE));
+        map.put(GameState.COMPLETE, EnumSet.of(GameState.WAITING));
         return map;
     }
 

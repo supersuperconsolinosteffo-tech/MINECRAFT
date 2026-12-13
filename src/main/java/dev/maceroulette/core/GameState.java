@@ -31,8 +31,10 @@ public enum GameState {
     SHRINKING(false, false, false),
     /** Someone won, victory screen is showing. */
     ENDING(false, false, false),
-    /** Everything is being cleaned up and restored. */
-    RESETTING(false, false, false);
+    /** Everything is being cleaned up and restored; this state is never allocatable. */
+    RESETTING(false, false, false),
+    /** Cleanup is complete; the next scheduler turn opens the instance for allocation. */
+    COMPLETE(false, false, false);
 
     private final boolean inMatch;
     private final boolean swapAllowed;

@@ -21,10 +21,18 @@ join.already: "&eYou are already in the queue."
 # --- leave ---
 leave.success: "&eYou left the queue."
 leave.not-in: "&cYou are not in the queue."
-leave.running: "&cYou cannot leave while the match is running."
+leave.running: "&cYou cannot leave while the match is running. Use the match rules; queue-leave does not forfeit."
+hub.fallback-used: "&eThe custom hub is unset or unavailable; returned you to {destination} instead."
+hub.fallback-unavailable: "&cNo usable hub, proxy lobby, or generated local waiting area is available. You were left at your restored location."
 
 # --- queue ---
 queue.waiting: "&7Waiting for players &8(&f{current}/{max}&8)"
+
+# --- network / lobby return ---
+network.player-only: "&cThis command can only be used by a player."
+network.returning: "&aSending you to lobby server &f{server}&a..."
+network.local-return: "&aReturned to the local lobby."
+network.not-configured: "&cNo proxy lobby is configured and no local lobby is available."
 
 # --- countdown ---
 countdown.start: "&bMatch starting in &f{seconds}s &7- &f{current}&7 players ready."
@@ -106,7 +114,10 @@ admin.no-players: "&cNobody is queued. Players must &f/maceroulette join&c first
 admin.too-many-players: "&cToo many players queued (&f{current}&c, maximum &f{max}&c)."
 admin.stopped: "&cMatch stopped and cleaned up."
 admin.reload-ok: "&aConfiguration and messages reloaded."
-admin.setlobby: "&aLobby location set to your position."
+admin.setlobby: "&aLobby location set to your position. This remains the local match waiting-area spawn."
+admin.sethub: "&aCentral return hub set in &f{world}&a at &f{x}, {y}, {z}&a (your exact position and facing). Queue/match exits use it; if unset, the proxy lobby or generated local waiting area is used, otherwise players remain at their restored location."
+admin.sethub-player-only: "&cRun this command in-game while standing at the desired hub."
+admin.sethub-invalid-world: "&cCannot set hub: your current world is unavailable. No hub setting was changed."
 admin.setcenter: "&aArena center set to &f{x}, {y}, {z}&a (world &f{world}&a)."
 admin.arena-built: "&aArena generated with radius &f{radius}&a."
 admin.arena-reset: "&aArena restored to its original state."
@@ -115,7 +126,7 @@ admin.lobby-disabled: "&eLobby generation is disabled (lobby.build: false in con
 admin.setup: "&aSetup complete: arena and lobby generated."
 admin.setup-busy: "&cCannot do that while a match is running."
 admin.no-arena: "&cArena is not built yet - run &f/maceroulette setup&c."
-admin.usage: "&7Usage: &f/maceroulette &7<join|leave|start|forcestart|stop|reload|setcenter|setlobby|setup|buildarena|resetarena|buildlobby|info>"
+admin.usage: "&7Usage: &f/maceroulette &7<join|leave|menu|start|forcestart|stop|reload|setcenter|setlobby|sethub|setup|buildarena|resetarena|buildlobby|info>"
 admin.unknown-subcommand: "&cUnknown subcommand &f{arg}&c."
 
 # --- info ---

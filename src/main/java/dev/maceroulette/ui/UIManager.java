@@ -28,6 +28,7 @@ public final class UIManager {
     private ConfigModel config;
     private BossBar bossBar;
     private String bossBarText = "";
+    private java.util.function.Predicate<Player> audience = player -> true;
 
     public UIManager(JavaPlugin plugin, Messages messages, ConfigModel config) {
         this.plugin = plugin;
@@ -43,12 +44,21 @@ public final class UIManager {
         return messages;
     }
 
+    /** Restricts match-wide output to players owned by this match runtime. */
+    public void setAudience(java.util.function.Predicate<Player> audience) {
+        this.audience = audience == null ? player -> false : audience;
+    }
+
+    public boolean isAudience(Player player) {
+        return player != null && audience.test(player);
+    }
+
     // ------------------------------------------------------------------ chat
 
     public void broadcast(String key, String... placeholders) {
         Component message = messages.prefixed(key, placeholders);
         for (Player player : Bukkit.getOnlinePlayers()) {
-            player.sendMessage(message);
+            if (audience.test(player)) player.sendMessage(message);
         }
         plugin.getServer().getConsoleSender().sendMessage(message);
     }
@@ -56,7 +66,7 @@ public final class UIManager {
     /** Sends an already rendered component to every player and the console. */
     public void broadcastRaw(net.kyori.adventure.text.Component message) {
         for (Player player : Bukkit.getOnlinePlayers()) {
-            player.sendMessage(message);
+            if (audience.test(player)) player.sendMessage(message);
         }
         plugin.getServer().getConsoleSender().sendMessage(message);
     }
@@ -135,7 +145,7 @@ public final class UIManager {
             return;
         }
         for (Player player : Bukkit.getOnlinePlayers()) {
-            player.hideBossBar(bossBar);
+            if (audience.test(player)) player.hideBossBar(bossBar);
         }
     }
 
@@ -158,23 +168,30 @@ public final class UIManager {
     }
 
     public void sound(Location location, Sound sound, float volume, float pitch) {
-        if (config.soundsEnabled && location != null && location.getWorld() != null) {
-            location.getWorld().playSound(location, sound, volume, pitch);
+        if (!config.soundsEnabled || location == null || location.getWorld() == null) return;
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (audience.test(player) && player.getWorld().equals(location.getWorld())) {
+                player.playSound(location, sound, volume, pitch);
+            }
         }
     }
 
     public void particles(Location location, Particle particle, int count, double spread) {
-        if (!config.particlesEnabled || location == null || location.getWorld() == null) {
-            return;
+        if (!config.particlesEnabled || location == null || location.getWorld() == null) return;
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (audience.test(player) && player.getWorld().equals(location.getWorld())) {
+                player.spawnParticle(particle, location, count, spread, spread, spread, 0.0);
+            }
         }
-        location.getWorld().spawnParticle(particle, location, count, spread, spread, spread, 0.0);
     }
 
     public void particles(Location location, Particle particle, int count, double ox, double oy, double oz, double extra) {
-        if (!config.particlesEnabled || location == null || location.getWorld() == null) {
-            return;
+        if (!config.particlesEnabled || location == null || location.getWorld() == null) return;
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (audience.test(player) && player.getWorld().equals(location.getWorld())) {
+                player.spawnParticle(particle, location, count, ox, oy, oz, extra);
+            }
         }
-        location.getWorld().spawnParticle(particle, location, count, ox, oy, oz, extra);
     }
 
     // ------------------------------------------------------------------ helpers

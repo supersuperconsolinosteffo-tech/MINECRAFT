@@ -1,0 +1,8 @@
+name: MaceRoulettePaperProbe
+version: 1.0.0
+main: dev.maceroulette.testprobe.PaperProbePlugin
+api-version: '1.21'
+depend: [MaceRoulette]
+commands:
+  mrprobe:
+    description: Disposable integration assertions only.

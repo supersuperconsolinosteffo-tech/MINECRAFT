@@ -67,8 +67,11 @@ public final class SwapManager {
         if (plugin.config().swapEffects) {
             spawnEffects(origin);
             spawnEffects(destination);
-            for (Player viewer : plugin.getServer().getOnlinePlayers()) {
-                viewer.playSound(viewer.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.6f, 1.6f);
+            for (java.util.UUID uuid : plugin.game().session().participants()) {
+                Player viewer = plugin.getServer().getPlayer(uuid);
+                if (viewer != null && viewer.isOnline()) {
+                    viewer.playSound(viewer.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.6f, 1.6f);
+                }
             }
         }
         // The swap item and the /swap command share this exact path, so the one-use-per-match

@@ -2,9 +2,8 @@
 
 Two files, both generated on first start in `plugins/MaceRoulette/`:
 
-* `config.yml` — gameplay, arena, lobby, timings, items and UI toggles (49 keys, every one of
-  them read and validated by `ConfigModel`).
-* `messages.yml` — every player-facing string (109 keys, grouped with comments).
+* `config.yml` — gameplay, arena, lobby, network/match scaling, timings, items and UI toggles (see `config.yml` for the authoritative full defaults).
+* `messages.yml` — every player-facing string, grouped with comments.
 
 Reload both with `/maceroulette reload`. Every value is validated when it is loaded: an invalid /
 out-of-range value is **reported in the console and replaced by a safe default**; the plugin never
@@ -19,8 +18,8 @@ covered by the headless test suite (18 validation assertions).
 
 | Key | Default | Valid range | Meaning |
 |---|---|---|---|
-| `min-players` | `4` | 2–8 | players required before the countdown starts; `/maceroulette forcestart` is not bound by it |
-| `max-players` | `8` | 2–8 | hard queue cap (raised to `min-players` if lower) |
+| `min-players` | `4` | 4–8 | players required before the countdown starts; forced start still has an absolute four-player floor |
+| `max-players` | `8` | 4–8 | hard per-instance cap (raised to `min-players` if lower) |
 | `start-countdown-seconds` | `30` | 3–600 | length of the automatic start countdown |
 | `auto-start` | `true` | boolean | start automatically when the queue reaches `min-players` |
 | `allow-repeat-assassin` | `true` | boolean | may the same player be picked as assassin twice in one match |
@@ -51,6 +50,16 @@ covered by the headless test suite (18 validation assertions).
 Material names are case-insensitive; unknown or non-block materials fall back to the built-in
 default and log a warning.
 
+## `hub`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `world` | `""` | Optional loaded world name for the central return hub. Configure in-game with `/mr sethub` to validate and save the exact position and facing. |
+| `x`, `y`, `z` | `0.0` | Exact coordinates; not rounded to block centers. |
+| `yaw`, `pitch` | `0.0` | Exact view direction captured by `/mr sethub`. |
+
+A custom hub takes priority after queue departure and successful match cleanup. If unset or its world is unavailable, the plugin uses the configured proxy lobby, then a generated local waiting area; when neither exists, the player stays at their restored location and receives an explanation. `/mr setlobby` is separate and continues to control each instance's waiting area.
+
 ## `lobby`
 
 | Key | Default | Valid range | Meaning |
@@ -59,8 +68,20 @@ default and log a warning.
 | `x` / `z` | `0.5` / `40.5` | ±30 000 000 | lobby plaza centre |
 | `y` | `120.0` | −512–512 | **feet** Y of the lobby spawn (the plaza floor is one block below) |
 | `yaw` / `pitch` | `180.0` / `0.0` | ±3600 / −90–90 | view direction at the lobby spawn |
-| `build` | `true` | boolean | allow `/maceroulette setup` / `buildlobby` to generate the plaza |
+| `build` | `true` | boolean | generate the per-instance waiting areas automatically; setting false disables lobby structure generation |
+| `build-central` | `true` | boolean | automatically generate the full central plaza at instance 1. When false, a small journaled queue pad remains at the primary waiting-area spawn and other instances still generate waiting areas (if `build` is true). No existing world structures are removed. |
 | `give-join-compass` | `true` | boolean | give the "Join Mace Roulette" compass to players standing in the lobby |
+| `join-item-material` | `COMPASS` | item material | material used for the lobby selector item |
+| `join-item-slot` | `8` | 0–8 | preferred hotbar slot; falls back to inventory if occupied |
+
+## `network`
+
+| Key | Default | Valid range | Meaning |
+|---|---|---|---|
+| `lobby-server` | `""` | string | Optional registered BungeeCord-compatible proxy destination. Empty means standalone local lobby; only an outbound standard Connect request is sent. |
+| `max-instances` | `8` | 1–64 | Maximum independent match areas in this Paper JVM. More instances require additional clear space in the configured world. |
+
+The primary instance uses the configured center. Allocated instances are offset deterministically; their journals are per-instance. A failed reset is not eligible for allocation until cleanup succeeds.
 
 ## `timings` (seconds)
 
@@ -109,6 +130,8 @@ default and log a warning.
 | `sounds` | `true` | play the built-in sound effects |
 | `particles` | `true` | play the built-in particle effects |
 | `bossbar` | `true` | show the round/phase boss bar during a match |
+
+A per-player status sidebar is shown in the lobby and follows the player's owning match. It yields if another plugin replaces the player's scoreboard and restores the previous board on quit or plugin disable.
 
 ---
 

@@ -1,4 +1,47 @@
-# Testing report
+# Testing
+
+## Mace Roulette 1.3.2 validation status (2026-12-13)
+
+**Validated:** GitHub Actions run [49110346122](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/49110346122), commit `1483399cf576621d33a6677d4d9edfb24232a9cd`, completed successfully with both `paper-plugin` and `paper-live` green.
+
+- Java 21 / ECJ build and reproducibility checks: **passed**; versioned 1.3.2 JAR/ZIP candidate generated and checksummed.
+- Headless suite: **364 passed, 0 failed**; resource/permission consistency and plugin JAR verification: **passed**.
+- Clean install from the release ZIP on disposable **Paper 1.21.1 build 128**: **passed**. The test-only Paper probe remained excluded from the product JAR.
+- Real-client suites: **passed** for all eight fresh-join compass deliveries, multi-match isolation/selector/capacity/cleanup recovery, real-smash/end-to-next-match behavior, and active-match shutdown/restart recovery. All eight participants' distinct marker inventories were restored after restart, including S05's five-item inventory that failed in the previous run.
+- Optional Citizens artifact acquisition did not complete successfully (the best-effort step soft-failed), so the Citizens install/runtime test steps were skipped; **no Citizens compatibility claim is made**.
+
+The previous 1.3.2 run [49103277209](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/49103277209) exposed that S05's inventory snapshot could be lost during shutdown/quit handling (`0/5`; the other seven clients passed). The fix persists each match's player snapshots before replacing inventories and keeps un-restored snapshots through quit/shutdown, with recovery on reconnect. The full rerun above passed the regression.
+
+## 1.3.1 executed validation — 2026-12-13
+
+GitHub Actions run [49102248008](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/49102248008), commit `a676ba1cff597ff421362c4365a30aa682b6c3ad`, completed successfully (both `paper-plugin` and `paper-live` jobs green).
+
+- Java 21 / ECJ build: **passed**; 75 classes packaged; JAR descriptor verified as 1.3.1.
+- Headless suite: **364 passed, 0 failed**.
+- Resource/permission consistency and JAR verification: **passed**.
+- Reproducible JAR and release ZIP checksums: **passed** in CI; the candidate artifact was uploaded. A fresh local build/package and checksum verification also passed. The release JAR is 229,413 bytes (SHA-256 `82c3be18f626d43416d713ee87d573b939a1e791ac3deb451a4ab2a3f9284f70`). The ZIP SHA-256 is recorded in the external `release/SHA256SUMS-1.3.1.txt` file; it is intentionally not embedded in the ZIP itself.
+- Disposable real Paper: **Paper 1.21.1 build 128**, fetched from the official PaperMC Fill v3 API; the official SHA-256 was checked: `4dab63990686350dbf713f9044991f112cebadb64a44865cd79a5a750b820d91`.
+- Clean install from the versioned release ZIP: **passed**. The disposable server booted standalone with no proxy or Citizens, generated its plugin configuration, followed the documented setup flow, and ran the protocol-client suites.
+- Real-client multi-match acceptance: **passed**. This included lobby compass/sidebar and selectors, concurrent isolated matches, cross-match damage protection, per-match swap inventory, disconnect/reconnect routing, independent cleanup and reuse, Play Again allocation, eight-player capacity/ninth-player rejection, and the failed-cleanup/reset-barrier recovery probe (including the delayed stale-retry regression window).
+- Real-smash/end-to-next-match regression: **passed**.
+- Active-match shutdown, actual Paper restart, inventory recovery, game-item cleanup, and WAITING reallocation: **passed** with protocol clients.
+- Optional Citizens: **not validated**. The best-effort Citizens artifact acquisition step did not succeed; the install/runtime tests were skipped, and the core-only Paper suites remained green. Citizens stays optional and no compatibility claim is made.
+
+A later rerun of the 1.3.1 packaging commit failed the fresh-join compass assertion for one player under Paper's spawn spread (`Mrd` received no compass); the other jobs/suites did not complete in that run. This exposed that the lobby-only location guard could exclude players spawned just outside the plaza. Version 1.3.2 removes that location restriction for eligible nonparticipants and adds the regression to the pending full rerun.
+
+Run logs and Paper metadata were uploaded to the successful 1.3.1 workflow run. The historical 1.3.0 release ZIP and its checksum file were not overwritten.
+
+## Mace Roulette 1.3.0 release verification (2026-12-13)
+
+- Java 21/ECJ build: **passed**, 75 classes packaged, plugin descriptor verified (`1.3.0`); 12 compile warnings, no errors.
+- Headless test suite after current source edits: **364 passed, 0 failed**.
+- `tools/consistency_check.py`: **passed** (54 config keys used / 66 declared, 113 message keys used / 114 declared, 4 permissions used / 8 declared).
+- `git diff --check`: passed in the final source/documentation verification run.
+- Live multi-match suite `tools/live/multi_match.js`: **not run**. No Paper server JAR/runtime is present in the workspace. The sandbox outbound allowlist does not include Paper's download host, and eight protocol clients require a live server. Therefore no live evidence is claimed for simultaneous match isolation, reset barrier, rejoin, selector/sidebar rendering, Citizens, clone audience, or lifecycle cleanup.
+
+The multi-match suite is a reproducible test harness, not a record of a passing live test. Run only on a disposable Paper server. See `tools/live/README.md` for exact prerequisites and environment variables.
+
+--- report
 
 This document records **what was actually executed**, with the observed output, and what was not.
 

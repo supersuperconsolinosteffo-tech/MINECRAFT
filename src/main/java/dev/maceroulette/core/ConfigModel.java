@@ -51,7 +51,15 @@ public final class ConfigModel {
     public final float lobbyYaw;
     public final float lobbyPitch;
     public final boolean buildLobby;
+    /** Whether the primary full central plaza is built automatically; instance waiting areas remain. */
+    public final boolean buildCentralLobby;
     public final boolean giveLobbyCompass;
+    public final int lobbyJoinItemSlot;
+    public final String lobbyJoinItemMaterial;
+
+    // network: optional proxy destination; blank keeps the standalone local-lobby behaviour
+    public final String proxyLobbyServer;
+    public final int maxInstances;
 
     // timings (seconds)
     public final double roundTransitionSeconds;
@@ -114,7 +122,12 @@ public final class ConfigModel {
         this.lobbyYaw = b.lobbyYaw;
         this.lobbyPitch = b.lobbyPitch;
         this.buildLobby = b.buildLobby;
+        this.buildCentralLobby = b.buildCentralLobby;
         this.giveLobbyCompass = b.giveLobbyCompass;
+        this.lobbyJoinItemSlot = b.lobbyJoinItemSlot;
+        this.lobbyJoinItemMaterial = b.lobbyJoinItemMaterial;
+        this.proxyLobbyServer = b.proxyLobbyServer;
+        this.maxInstances = b.maxInstances;
         this.roundTransitionSeconds = b.roundTransitionSeconds;
         this.shrinkSeconds = b.shrinkSeconds;
         this.announceSeconds = b.announceSeconds;
@@ -150,12 +163,49 @@ public final class ConfigModel {
         return Math.max(2.0, radius);
     }
 
+    /** Returns the same validated settings positioned in a distinct arena/lobby region. */
+    public ConfigModel withInstanceOffset(double dx, double dz) {
+        Builder b = copyBuilder();
+        b.centerX += dx;
+        b.centerZ += dz;
+        b.lobbyX += dx;
+        b.lobbyZ += dz;
+        return new ConfigModel(b);
+    }
+
+    private Builder copyBuilder() {
+        Builder b = new Builder();
+        b.minPlayers = minPlayers; b.maxPlayers = maxPlayers;
+        b.startCountdownSeconds = startCountdownSeconds; b.autoStart = autoStart;
+        b.allowRepeatAssassin = allowRepeatAssassin;
+        b.arenaWorld = arenaWorld; b.centerX = centerX; b.centerY = centerY; b.centerZ = centerZ;
+        b.startingRadius = startingRadius; b.shrinkPerRound = shrinkPerRound; b.minRadius = minRadius;
+        b.spawnInset = spawnInset; b.floorThickness = floorThickness; b.ringEvery = ringEvery;
+        b.clearAboveHeight = clearAboveHeight; b.protectArena = protectArena;
+        b.matPrimary = matPrimary; b.matSecondary = matSecondary; b.matRing = matRing;
+        b.matCenter = matCenter; b.matCore = matCore; b.matRim = matRim; b.matUnderside = matUnderside;
+        b.lobbyWorld = lobbyWorld; b.lobbyX = lobbyX; b.lobbyY = lobbyY; b.lobbyZ = lobbyZ;
+        b.lobbyYaw = lobbyYaw; b.lobbyPitch = lobbyPitch; b.buildLobby = buildLobby;
+        b.buildCentralLobby = buildCentralLobby; b.giveLobbyCompass = giveLobbyCompass; b.lobbyJoinItemSlot = lobbyJoinItemSlot;
+        b.lobbyJoinItemMaterial = lobbyJoinItemMaterial; b.proxyLobbyServer = proxyLobbyServer;
+        b.maxInstances = maxInstances;
+        b.roundTransitionSeconds = roundTransitionSeconds; b.shrinkSeconds = shrinkSeconds;
+        b.announceSeconds = announceSeconds; b.maceTravelSeconds = maceTravelSeconds;
+        b.attackSeconds = attackSeconds; b.endingSeconds = endingSeconds;
+        b.swapEnabled = swapEnabled; b.swapEffects = swapEffects; b.swapItemMaterial = swapItemMaterial;
+        b.clonesEnabled = clonesEnabled; b.cloneUpdateIntervalTicks = cloneUpdateIntervalTicks;
+        b.cloneRenderer = cloneRenderer; b.cloneHitbox = cloneHitbox;
+        b.allowForeignDamage = allowForeignDamage; b.unbreakableMace = unbreakableMace;
+        b.soundsEnabled = soundsEnabled; b.particlesEnabled = particlesEnabled; b.bossBarEnabled = bossBarEnabled;
+        return b;
+    }
+
     // ------------------------------------------------------------------ loading
 
     public static ConfigModel load(ConfigSource src, List<String> warnings) {
         Builder b = new Builder();
-        b.minPlayers = intIn(src, warnings, "match.min-players", 4, 2, 8);
-        b.maxPlayers = intIn(src, warnings, "match.max-players", 8, 2, 8);
+        b.minPlayers = intIn(src, warnings, "match.min-players", 4, 4, 8);
+        b.maxPlayers = intIn(src, warnings, "match.max-players", 8, 4, 8);
         if (b.maxPlayers < b.minPlayers) {
             warnings.add("match.max-players (" + b.maxPlayers + ") is lower than match.min-players ("
                     + b.minPlayers + "); raising max-players to " + b.minPlayers);
@@ -196,7 +246,12 @@ public final class ConfigModel {
         b.lobbyYaw = (float) doubleIn(src, warnings, "lobby.yaw", 180.0, -3600, 3600);
         b.lobbyPitch = (float) doubleIn(src, warnings, "lobby.pitch", 0.0, -90, 90);
         b.buildLobby = bool(src, warnings, "lobby.build", true);
+        b.buildCentralLobby = bool(src, warnings, "lobby.build-central", true);
         b.giveLobbyCompass = bool(src, warnings, "lobby.give-join-compass", true);
+        b.lobbyJoinItemSlot = intIn(src, warnings, "lobby.join-item-slot", 8, 0, 8);
+        b.lobbyJoinItemMaterial = material(src, warnings, "lobby.join-item-material", "COMPASS");
+        b.proxyLobbyServer = proxyLobbyServer(src, warnings);
+        b.maxInstances = intIn(src, warnings, "network.max-instances", 8, 1, 64);
 
         b.roundTransitionSeconds = doubleIn(src, warnings, "timings.round-transition-seconds", 6.0, 0.5, 120);
         b.shrinkSeconds = doubleIn(src, warnings, "timings.shrink-seconds", 2.0, 0.1, 30);
@@ -305,6 +360,20 @@ public final class ConfigModel {
         return value.trim();
     }
 
+    private static String proxyLobbyServer(ConfigSource src, List<String> warnings) {
+        String value = src.getString("network.lobby-server", "");
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        String normalized = value.trim();
+        if (!dev.maceroulette.network.ProxyServerName.isValid(normalized)) {
+            warnings.add("Invalid value for 'network.lobby-server': expected a proxy server label "
+                    + "(letters, digits, '_' or '-'; no address/port). Remote lobby transfer is disabled.");
+            return "";
+        }
+        return normalized;
+    }
+
     private static String material(ConfigSource src, List<String> warnings, String path, String fallback) {
         String value = src.getString(path, fallback);
         if (value == null || value.isBlank()) {
@@ -383,7 +452,12 @@ public final class ConfigModel {
         float lobbyYaw;
         float lobbyPitch;
         boolean buildLobby;
+        boolean buildCentralLobby;
         boolean giveLobbyCompass;
+        int lobbyJoinItemSlot;
+        String lobbyJoinItemMaterial;
+        String proxyLobbyServer;
+        int maxInstances;
         double roundTransitionSeconds;
         double shrinkSeconds;
         double announceSeconds;

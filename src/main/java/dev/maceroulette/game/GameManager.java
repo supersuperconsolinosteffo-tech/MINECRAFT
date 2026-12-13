@@ -37,6 +37,7 @@ import org.bukkit.util.Vector;
 public final class GameManager {
 
     private final MaceRoulettePlugin plugin;
+    private final MatchInstance owner;
     private final StateMachine state;
     private final Set<UUID> queue = new LinkedHashSet<>();
     private final Set<BukkitTask> tasks = new LinkedHashSet<>();
@@ -45,6 +46,7 @@ public final class GameManager {
     private int countdownRemaining;
     private BukkitTask countdownTask;
     private BukkitTask attackTask;
+    private BukkitTask resetRetryTask;
     /**
      * Wall-clock deadline of the current attack phase, in {@link System#currentTimeMillis()}.
      *
@@ -57,10 +59,18 @@ public final class GameManager {
     private long attackDeadlineMillis;
     private boolean roundFinalised = true;
     private boolean cleaningUp;
+    /** Retained across cleanup retries so already-restored players still receive their hub return. */
+    private final Set<UUID> cleanupReturnPlayers = new LinkedHashSet<>();
 
     public GameManager(MaceRoulettePlugin plugin) {
+        this(plugin, null);
+    }
+
+    public GameManager(MaceRoulettePlugin plugin, MatchInstance owner) {
         this.plugin = plugin;
-        this.state = new StateMachine(message -> plugin.getLogger().warning("[state] " + message));
+        this.owner = owner;
+        this.state = new StateMachine(message -> plugin.getLogger().warning("[state #"
+                + (owner == null ? 0 : owner.id()) + "] " + message));
     }
 
     // ------------------------------------------------------------------ accessors
@@ -79,6 +89,13 @@ public final class GameManager {
 
     public Set<UUID> queue() {
         return Set.copyOf(queue);
+    }
+
+    /** Only WAITING and COUNTDOWN queues accept admissions; cleanup must have completed. */
+    public boolean canAccept() {
+        return !cleaningUp && (owner == null || owner.resetBarrierComplete())
+                && session == null && queue.size() < plugin.config().maxPlayers
+                && state.isAny(GameState.WAITING, GameState.COUNTDOWN);
     }
 
     public boolean isRunning() {
@@ -182,6 +199,7 @@ public final class GameManager {
         }
         if (queue.remove(uuid)) {
             plugin.ui().send(player, "leave.success");
+            if (!plugin.returnPlayer(player)) plugin.ui().send(player, "hub.fallback-unavailable");
             plugin.ui().hideBossBar(player);
             if (state.is(GameState.COUNTDOWN) && queue.size() < plugin.config().minPlayers) {
                 cancelCountdown("countdown.cancelled");
@@ -210,7 +228,7 @@ public final class GameManager {
                 "seconds", String.valueOf(countdownRemaining),
                 "current", String.valueOf(queue.size()));
         updateBossBar();
-        countdownTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+        countdownTask = Bukkit.getScheduler().runTaskTimer(plugin, plugin.bindTask(() -> {
             if (!state.is(GameState.COUNTDOWN)) {
                 return;
             }
@@ -238,7 +256,7 @@ public final class GameManager {
                 }
             }
             updateBossBar();
-        }, 20L, 20L);
+        }), 20L, 20L);
     }
 
     private void cancelCountdown(String messageKey) {
@@ -299,7 +317,7 @@ public final class GameManager {
         ConfigModel cfg = plugin.config();
         return switch (decision) {
             case NO_PLAYERS -> plugin.ui().messages().prefixed("admin.no-players");
-            case NEEDS_TWO -> plugin.ui().messages().prefixed("admin.force-needs-two",
+            case NEEDS_FOUR -> plugin.ui().messages().prefixed("admin.force-needs-two",
                     "min", String.valueOf(StartPolicy.ABSOLUTE_MINIMUM));
             case TOO_MANY -> plugin.ui().messages().prefixed("admin.too-many-players",
                     "max", String.valueOf(cfg.maxPlayers), "current", String.valueOf(queue.size()));
@@ -348,9 +366,16 @@ public final class GameManager {
             return false;
         }
         List<Location> spawns = plugin.arena().spawnLocations(players.size(), cfg.startingRadius);
+        for (Player player : players) {
+            if (!plugin.playerStates().capture(player)) {
+                plugin.getLogger().severe("[game] Could not persist a player snapshot; aborting before "
+                        + "replacing any survival inventory.");
+                abortToWaiting("match.cancelled");
+                return false;
+            }
+        }
         for (int i = 0; i < players.size(); i++) {
             Player player = players.get(i);
-            plugin.playerStates().capture(player);
             plugin.playerStates().enterMatchState(player);
             Location spawn = i < spawns.size() ? spawns.get(i) : plugin.arena().centerLocation();
             player.teleport(spawn);
@@ -579,7 +604,7 @@ public final class GameManager {
         }
         Player assassin = Bukkit.getPlayer(picked.get());
         plugin.ui().broadcast("round.choosing");
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        for (Player player : onlineParticipants()) {
             plugin.ui().sound(player, Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, 0.7f, 0.8f);
         }
         updateBossBar();
@@ -678,9 +703,6 @@ public final class GameManager {
             Location location = victim.getLocation();
             plugin.ui().sound(location, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 1.0f, 1.0f);
             plugin.ui().particles(location, Particle.EXPLOSION_EMITTER, 1, 0.1);
-            if (location.getWorld() != null) {
-                location.getWorld().strikeLightningEffect(location);
-            }
             plugin.eliminations().eliminate(victim, null, false);
         } else {
             switch (outcome) {
@@ -700,7 +722,7 @@ public final class GameManager {
                 }
                 default -> plugin.ui().broadcast("round.failed");
             }
-            for (Player player : Bukkit.getOnlinePlayers()) {
+            for (Player player : onlineParticipants()) {
                 plugin.ui().sound(player, Sound.BLOCK_ANVIL_LAND, 0.5f, 0.7f);
             }
         }
@@ -735,7 +757,7 @@ public final class GameManager {
         double after = Math.max(cfg.minRadius, before - cfg.shrinkPerRound);
         if (after < before - 1.0E-4) {
             plugin.ui().broadcast("arena.shrinking");
-            for (Player player : Bukkit.getOnlinePlayers()) {
+            for (Player player : onlineParticipants()) {
                 plugin.ui().sound(player, Sound.BLOCK_BEACON_DEACTIVATE, 0.6f, 0.7f);
             }
             plugin.arena().shrink(after);
@@ -784,7 +806,7 @@ public final class GameManager {
         Player winner = Bukkit.getPlayer(winnerId);
         String name = winner != null ? winner.getName() : "A player";
         plugin.ui().broadcast("win.broadcast", "player", name);
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        for (Player player : onlineParticipants()) {
             plugin.ui().title(player, "win.title", "win.subtitle", "player", name);
             plugin.ui().sound(player, Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
             plugin.ui().particles(player.getLocation().add(0, 1, 0), Particle.FIREWORK, 40, 0.8);
@@ -837,11 +859,23 @@ public final class GameManager {
 
     // ------------------------------------------------------------------ cleanup
 
+    /** Explicit operator retry for a match held behind a failed cleanup barrier. */
+    public boolean retryCleanup() {
+        if (owner == null || !owner.resetting()) return false;
+        cleanupAndReset();
+        return true;
+    }
+
     private void cleanupAndReset() {
         if (cleaningUp) {
             return;
         }
+        cancelResetRetry();
         cleaningUp = true;
+        if (owner != null) owner.markResetting();
+        cleanupReturnPlayers.addAll(plugin.playerStates().tracked());
+        Set<UUID> returningPlayers = Set.copyOf(cleanupReturnPlayers);
+        if (owner != null) plugin.matches().rememberCompleted(owner, returningPlayers);
         try {
             state.forceReset();
             cancelAllTasks();
@@ -850,21 +884,79 @@ public final class GameManager {
             plugin.clones().clearImmediately();
             plugin.ui().destroyBossBar();
             plugin.items().purgeAll();
-            restoreParticipants();
+            if (!restoreParticipants()) {
+                plugin.getLogger().severe("[game] Player restoration for match #" + (owner == null ? 0 : owner.id())
+                        + " is incomplete; keeping the match RESETTING and retrying cleanup.");
+                scheduleResetRetry();
+                return;
+            }
             plugin.arena().restore();
+            if (!plugin.arena().isRestored()) {
+                plugin.getLogger().severe("[game] Arena #" + (owner == null ? 0 : owner.id())
+                        + " still has pending journal entries; keeping the match RESETTING and retrying cleanup.");
+                scheduleResetRetry();
+                return;
+            }
+            // Return only after both player snapshots and the arena journal are fully restored.
+            for (UUID uuid : returningPlayers) {
+                Player player = Bukkit.getPlayer(uuid);
+                if (player != null && !plugin.returnPlayer(player)) {
+                    plugin.ui().send(player, "hub.fallback-unavailable");
+                }
+            }
+            cleanupReturnPlayers.clear();
             if (session != null) {
                 session.close();
                 session = null;
             }
             queue.clear();
             roundFinalised = true;
-            state.transitionTo(GameState.WAITING);
-            plugin.lobby().giveCompass();
+            state.transitionTo(GameState.COMPLETE);
+            if (!plugin.config().proxyLobbyServer.isEmpty()) {
+                // Lobby inventory items belong to the remote lobby integration, not this backend.
+            } else {
+                for (UUID uuid : returningPlayers) {
+                    Player player = Bukkit.getPlayer(uuid);
+                    if (player != null) plugin.lobby().giveCompass(player);
+                }
+            }
             updateBossBar();
+        } catch (Throwable failure) {
+            plugin.getLogger().log(java.util.logging.Level.SEVERE,
+                    "[game] Cleanup for match #" + (owner == null ? 0 : owner.id())
+                            + " failed; match remains non-allocatable and cleanup will retry.", failure);
+            scheduleResetRetry();
+            return;
         } finally {
             cleaningUp = false;
         }
-        tryStartCountdown();
+        if (owner == null) {
+            state.transitionTo(GameState.WAITING);
+            tryStartCountdown();
+            return;
+        }
+        Bukkit.getScheduler().runTask(plugin, plugin.bindTask(() -> {
+            if (!state.transitionTo(GameState.WAITING)) return;
+            owner.finishReset();
+            plugin.matches().clearMembership(owner);
+            tryStartCountdown();
+        }));
+    }
+
+    private void scheduleResetRetry() {
+        if (owner != null) owner.markResetting();
+        cancelResetRetry();
+        resetRetryTask = Bukkit.getScheduler().runTaskLater(plugin, plugin.bindTask(() -> {
+            resetRetryTask = null;
+            cleanupAndReset();
+        }), 200L);
+    }
+
+    private void cancelResetRetry() {
+        if (resetRetryTask != null) {
+            resetRetryTask.cancel();
+            resetRetryTask = null;
+        }
     }
 
     /**
@@ -906,19 +998,16 @@ public final class GameManager {
         }
     }
 
-    private void restoreParticipants() {
+    private boolean restoreParticipants() {
+        boolean complete = true;
         for (UUID uuid : plugin.playerStates().tracked()) {
             Player player = Bukkit.getPlayer(uuid);
             if (player == null) {
                 continue; // stays pending and is restored when the player rejoins
             }
-            plugin.playerStates().restore(player);
-            if (plugin.lobby().isBuilt()) {
-                // The generated lobby is the safe return point; without one the snapshot location
-                // (already restored above) stays authoritative.
-                plugin.lobby().teleport(player);
-            }
+            if (!plugin.playerStates().restore(player)) complete = false;
         }
+        return complete;
     }
 
     /** Aborts the match and returns to WAITING without a winner (admin stop, fatal error). */
@@ -970,9 +1059,6 @@ public final class GameManager {
     public void handleQuit(Player player) {
         plugin.freeze().release(player);
         queue.remove(player.getUniqueId());
-        if (session == null || !session.isParticipant(player.getUniqueId())) {
-            plugin.playerStates().forget(player.getUniqueId());
-        }
         if (session == null) {
             return;
         }
@@ -997,11 +1083,8 @@ public final class GameManager {
         }
         if (plugin.playerStates().has(uuid)) {
             // The player was part of an earlier match and left before it ended.
-            plugin.playerStates().restore(player);
-            if (plugin.lobby().isBuilt()) {
-                // The generated lobby is the safe return point; without one the snapshot location
-                // (already restored above) stays authoritative.
-                plugin.lobby().teleport(player);
+            if (plugin.playerStates().restore(player) && !plugin.returnPlayer(player)) {
+                plugin.ui().send(player, "hub.fallback-unavailable");
             }
         } else if (plugin.config().giveLobbyCompass) {
             plugin.lobby().giveCompass(player);
@@ -1085,14 +1168,15 @@ public final class GameManager {
             countdownTask = null;
         }
         cancelAttackTask();
+        cancelResetRetry();
     }
 
     /** Schedules a task that is automatically cancelled on match cleanup. */
     private BukkitTask later(long delayTicks, Runnable action) {
-        BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+        BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, plugin.bindTask(() -> {
             tasks.removeIf(BukkitTask::isCancelled);
             action.run();
-        }, Math.max(1L, delayTicks));
+        }), Math.max(1L, delayTicks));
         tasks.add(task);
         return task;
     }
@@ -1111,6 +1195,16 @@ public final class GameManager {
 
     public List<UUID> livingPlayers() {
         return session == null ? List.of() : session.livingPlayers();
+    }
+
+    private List<Player> onlineParticipants() {
+        if (session == null) return List.of();
+        List<Player> online = new ArrayList<>();
+        for (UUID uuid : session.participants()) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null && player.isOnline()) online.add(player);
+        }
+        return online;
     }
 
     /** Safety tick: keeps the boss bar in sync and detects players who left the arena. */

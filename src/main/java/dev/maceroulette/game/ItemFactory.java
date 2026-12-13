@@ -32,11 +32,19 @@ public final class ItemFactory {
     private final MaceRoulettePlugin plugin;
     private final NamespacedKey gameItemKey;
     private final NamespacedKey kindKey;
+    private final NamespacedKey instanceKey;
+    private final int instanceId;
 
     public ItemFactory(MaceRoulettePlugin plugin) {
+        this(plugin, 1);
+    }
+
+    public ItemFactory(MaceRoulettePlugin plugin, int instanceId) {
         this.plugin = plugin;
+        this.instanceId = instanceId;
         this.gameItemKey = new NamespacedKey(plugin, "game_item");
         this.kindKey = new NamespacedKey(plugin, "game_kind");
+        this.instanceKey = new NamespacedKey(plugin, "match_instance");
     }
 
     public ItemStack mace() {
@@ -116,7 +124,8 @@ public final class ItemFactory {
     }
 
     public ItemStack joinCompass() {
-        ItemStack stack = new ItemStack(Material.COMPASS);
+        Material material = Material.matchMaterial(plugin.config().lobbyJoinItemMaterial);
+        ItemStack stack = new ItemStack(material == null ? Material.COMPASS : material);
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
             Messages messages = plugin.messages();
@@ -133,6 +142,9 @@ public final class ItemFactory {
         PersistentDataContainer container = meta.getPersistentDataContainer();
         container.set(gameItemKey, PersistentDataType.BYTE, (byte) 1);
         container.set(kindKey, PersistentDataType.STRING, kind);
+        // Lobby compasses are portable across match regions; all round items are instance-bound.
+        container.set(instanceKey, PersistentDataType.INTEGER,
+                KIND_COMPASS.equals(kind) ? 0 : instanceId);
     }
 
     public boolean isGameItem(ItemStack stack) {
@@ -143,7 +155,12 @@ public final class ItemFactory {
         if (meta == null) {
             return false;
         }
-        return meta.getPersistentDataContainer().has(gameItemKey, PersistentDataType.BYTE);
+        PersistentDataContainer container = meta.getPersistentDataContainer();
+        if (!container.has(gameItemKey, PersistentDataType.BYTE)) return false;
+        String kind = container.get(kindKey, PersistentDataType.STRING);
+        if (KIND_COMPASS.equals(kind)) return false;
+        Integer owner = container.get(instanceKey, PersistentDataType.INTEGER);
+        return owner != null && owner == instanceId;
     }
 
     public String kindOf(ItemStack stack) {
@@ -154,7 +171,11 @@ public final class ItemFactory {
         if (meta == null) {
             return null;
         }
-        return meta.getPersistentDataContainer().get(kindKey, PersistentDataType.STRING);
+        PersistentDataContainer container = meta.getPersistentDataContainer();
+        String kind = container.get(kindKey, PersistentDataType.STRING);
+        Integer owner = container.get(instanceKey, PersistentDataType.INTEGER);
+        if (KIND_COMPASS.equals(kind) && Integer.valueOf(0).equals(owner)) return kind;
+        return owner != null && owner == instanceId ? kind : null;
     }
 
     public boolean isMace(ItemStack stack) {

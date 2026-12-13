@@ -5,6 +5,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.logging.Logger;
@@ -122,26 +123,29 @@ public final class BlockJournal {
      */
     public int restore() {
         int restored = 0;
-        for (Entry entry : entries.values()) {
-            World world = Bukkit.getWorld(entry.world());
-            if (world == null) {
-                logger.warning("[journal] World '" + entry.world() + "' is not loaded - "
-                        + "cannot restore " + entry.x() + "," + entry.y() + "," + entry.z());
-                continue;
-            }
-            if (!world.isChunkLoaded(entry.x() >> 4, entry.z() >> 4)) {
-                world.loadChunk(entry.x() >> 4, entry.z() >> 4, false);
-            }
+        Iterator<Map.Entry<Long, Entry>> iterator = entries.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Entry entry = iterator.next().getValue();
             try {
+                World world = Bukkit.getWorld(entry.world());
+                if (world == null) {
+                    logger.warning("[journal] World '" + entry.world() + "' is not loaded - "
+                            + "preserving pending restore at " + entry.x() + "," + entry.y() + "," + entry.z());
+                    continue;
+                }
+                if (!world.isChunkLoaded(entry.x() >> 4, entry.z() >> 4)) {
+                    world.loadChunk(entry.x() >> 4, entry.z() >> 4, false);
+                }
                 Block block = world.getBlockAt(entry.x(), entry.y(), entry.z());
                 BlockData data = Bukkit.createBlockData(entry.data());
                 block.setBlockData(data, false);
+                iterator.remove();
                 restored++;
-            } catch (IllegalArgumentException ex) {
-                logger.warning("[journal] Invalid stored block data '" + entry.data() + "': " + ex.getMessage());
+            } catch (Throwable ex) {
+                logger.warning("[journal] Could not restore " + entry.x() + "," + entry.y() + ","
+                        + entry.z() + "; preserving journal entry: " + ex.getMessage());
             }
         }
-        entries.clear();
         dirty = true;
         return restored;
     }

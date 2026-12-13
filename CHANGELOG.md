@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.3.2 — Spawn-spread compass delivery and final Paper acceptance (2026-12-13)
+
+- Give the selector compass to every eligible nonparticipant on join, even if Paper's vanilla spawn spread places them just outside the generated lobby plaza. Keep the plaza geometry check for lobby pad and region behavior.
+- Add the real-client regression assertion for all eight clean-install lobby joins under the default Paper spawn spread.
+- Persist each match's player-state snapshots before clearing inventories; recover them on reconnect after a shutdown, and retain them across quit events until restoration succeeds.
+- Validation: GitHub Actions run 49110346122 passed both build and live Paper jobs, including 364 headless assertions, all eight compass joins, multi-match and smash/end suites, and restart restoration for all eight real clients. Optional Citizens runtime checks were skipped; no compatibility claim is made. See `docs/TESTING.md`.
+
+## 1.3.1 — Reset retry lifecycle and expanded integration acceptance (2026-12-13)
+
+- Track the delayed match-reset retry task and cancel it when cleanup is retried, completes, or the plugin shuts down. This prevents a stale retry from resetting an already recovered/reused match.
+- Extend disposable Paper protocol-client coverage for countdown/selector admission, concurrent match isolation, cross-match damage, independent reuse, capacity, the RESETTING/COMPLETE allocation barrier, failed cleanup recovery, and restart inventory restoration.
+- Add a test-only Paper probe plugin (never included in the product JAR) for deterministic real-server cleanup failure/retry checks.
+- Add optional Citizens runtime coverage; Citizens remains an optional, best-effort dependency.
+- Validation: GitHub Actions run 49102248008 passed build, 364 headless assertions, clean install, real-client multi-match and shutdown/restart suites on disposable Paper 1.21.1 build 128. Citizens artifact acquisition did not complete, so its optional runtime test was skipped; see `docs/TESTING.md`.
+
+## 1.3.0 — Multi-match runtime and owner-ready release (2026-12-13)
+
+- Added one-JVM match runtime registry with deterministic allocation, isolated per-match collaborators, offset world regions, per-instance recovery journals, and a non-allocatable reset/complete barrier.
+- Added a live match selector, lobby/status sidebar and compass flow, `/mr matches`, `/mr arenas`, cleanup recovery, `/mr playagain`, and optional Citizens NPC selector binding.
+- Scoped match listeners, sounds, particles, display entities, and packet/mannequin clone views to their owning match; world block protection scans all managed regions.
+- Tightened setup/reload guards while any match is queued or active, and scoped crafted mace/wind-charge prevention to participants.
+- Added allocation/state tests and a reproducible disposable-server multi-match suite. Current verification is headless only; see `docs/TESTING.md` for the live Paper environment blocker and unverified paths.
+- Produced a versioned owner ZIP with JAR, default config/messages, install/Pterodactyl/troubleshooting/permissions docs, optional integration notes, and external SHA-256 checksums.
+- Independently reviewed BedWars1058 and BedWarsProxy architecture and documented the GPL-3.0 boundary; no reference source or assets were copied.
+
 All notable changes to Mace Roulette. The plugin targets Paper 1.21.1+ / Java 21.
 
 ## 1.2.5 (third fix) - lobby counter showed the start minimum (1/4) instead of the capacity (1/8)

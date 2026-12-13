@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
@@ -29,6 +30,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class PacketCloneRenderer implements CloneRenderer {
 
     private final JavaPlugin plugin;
+    private Predicate<Player> audience = player -> true;
     private final Map<UUID, Clone> clones = new HashMap<>();
     private final AtomicBoolean active = new AtomicBoolean(false);
     private int nextEntityId = 2_000_000;
@@ -91,6 +93,12 @@ public final class PacketCloneRenderer implements CloneRenderer {
     @Override
     public String name() {
         return "packets";
+    }
+
+    /** Sets the viewer set for fake player packets; each match supplies only its own members. */
+    @Override
+    public void setAudience(Predicate<Player> audience) {
+        this.audience = audience == null ? player -> false : audience;
     }
 
     /** Resolves every class/method once. Returns true when the renderer can be used. */
@@ -1573,7 +1581,7 @@ public final class PacketCloneRenderer implements CloneRenderer {
 
     private void sendToAll(Object packet) {
         for (Player viewer : Bukkit.getOnlinePlayers()) {
-            send(viewer, packet);
+            if (audience.test(viewer)) send(viewer, packet);
         }
     }
 

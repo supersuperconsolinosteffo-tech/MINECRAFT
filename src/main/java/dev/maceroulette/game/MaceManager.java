@@ -52,23 +52,32 @@ public final class MaceManager {
             display.setGravity(false);
             display.setInvulnerable(true);
             display.setPersistent(false);
+            display.setVisibleByDefault(false);
             display.setSilent(true);
             display.setGlowing(true);
             display.setRotation(0.0f, 0.0f);
         });
         displayEntities.add(centerDisplay.getUniqueId());
+        restrictDisplayAudience(centerDisplay);
         startIdleRotation();
+    }
+
+    private void restrictDisplayAudience(ItemDisplay display) {
+        for (Player viewer : plugin.getServer().getOnlinePlayers()) {
+            if (plugin.ui().isAudience(viewer)) viewer.showEntity(plugin, display);
+            else viewer.hideEntity(plugin, display);
+        }
     }
 
     private void startIdleRotation() {
         cancelTask("idle");
-        BukkitTask task = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> {
+        BukkitTask task = plugin.getServer().getScheduler().runTaskTimer(plugin, plugin.bindTask(() -> {
             if (centerDisplay == null || !centerDisplay.isValid()) {
                 return;
             }
             float yaw = (centerDisplay.getLocation().getYaw() + 4.0f) % 360.0f;
             centerDisplay.setRotation(yaw, -20.0f);
-        }, 1L, 2L);
+        }), 1L, 2L);
         tasks.put("idle", task);
     }
 
@@ -104,13 +113,15 @@ public final class MaceManager {
             entity.setGravity(false);
             entity.setInvulnerable(true);
             entity.setPersistent(false);
+            entity.setVisibleByDefault(false);
             entity.setSilent(true);
             entity.setGlowing(true);
         });
         displayEntities.add(display.getUniqueId());
+        restrictDisplayAudience(display);
         final int totalTicks = Math.max(2, (int) Math.round(seconds * 20.0));
 
-        animationTask = plugin.getServer().getScheduler().runTaskTimer(plugin, new Runnable() {
+        animationTask = plugin.getServer().getScheduler().runTaskTimer(plugin, plugin.bindTask(new Runnable() {
             private int tick;
 
             @Override
@@ -153,7 +164,7 @@ public final class MaceManager {
                     onComplete.run();
                 }
             }
-        }, 1L, 1L);
+        }), 1L, 1L);
     }
 
     private static double easeInOut(double t) {
