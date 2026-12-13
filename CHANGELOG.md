@@ -4,7 +4,8 @@
 
 - Give the selector compass to every eligible nonparticipant on join, even if Paper's vanilla spawn spread places them just outside the generated lobby plaza. Keep the plaza geometry check for lobby pad and region behavior.
 - Add the real-client regression assertion for all eight clean-install lobby joins under the default Paper spawn spread.
-- Validation status: pending the 1.3.2 GitHub Actions run; no result is claimed until it finishes.
+- Persist each match's player-state snapshots before clearing inventories; recover them on reconnect after a shutdown, and retain them across quit events until restoration succeeds.
+- Validation: GitHub Actions run 49110346122 passed both build and live Paper jobs, including 364 headless assertions, all eight compass joins, multi-match and smash/end suites, and restart restoration for all eight real clients. Optional Citizens runtime checks were skipped; no compatibility claim is made. See `docs/TESTING.md`.
 
 ## 1.3.1 — Reset retry lifecycle and expanded integration acceptance (2026-12-13)
 

@@ -75,4 +75,4 @@ Core play works with no optional plugins. Refer to [`OPTIONAL_INTEGRATIONS.md`](
 
 ## Testing caveat
 
-This repository includes headless tests and a disposable Paper integration workflow that provisions its own server and clients. Version 1.3.1 passed the core Paper suites in an earlier run, but a later live-client rerun exposed an intermittent fresh-join compass miss; the 1.3.2 fix is pending its full rerun. See [`TESTING.md`](TESTING.md) for exact results. Never use a live production world just to test the plugin.
+This repository includes headless tests and a disposable Paper integration workflow that provisions its own server and clients. Mace Roulette 1.3.2 passed the build, release packaging, real-client compass/multi-match/smash, and shutdown/restart restoration suites on disposable Paper 1.21.1 build 128 (GitHub Actions run [49110346122](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/49110346122)). Optional Citizens runtime validation was skipped, so no Citizens compatibility is claimed. See [`TESTING.md`](TESTING.md) for exact results. Never use a live production world just to test the plugin.

@@ -62,7 +62,7 @@ python3 tools/consistency_check.py
 python3 tools/verify_jar.py dist/MaceRoulette-1.3.2.jar dev.maceroulette.MaceRoulettePlugin
 ```
 
-The project includes headless tests for pure game rules, allocation policy, and state transitions, plus disposable Paper protocol-client suites for concurrent-match isolation, selector/capacity rules, cleanup recovery, and restart restoration. GitHub Actions provisions pinned Paper 1.21.1 build 128 and a test-only probe. **1.3.2 validation is pending** after fixing an intermittent lobby compass miss exposed by the real-client acceptance test; see [`docs/TESTING.md`](docs/TESTING.md) for previous runs and current status.
+The project includes headless tests for pure game rules, allocation policy, and state transitions, plus disposable Paper protocol-client suites for concurrent-match isolation, selector/capacity rules, cleanup recovery, and restart restoration. GitHub Actions provisions pinned Paper 1.21.1 build 128 and a test-only probe. **Mace Roulette 1.3.2 passed its build, packaging, and full core live-acceptance workflow** (run [49110346122](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/49110346122)); the optional Citizens runtime tests were skipped, so no Citizens compatibility is claimed. See [`docs/TESTING.md`](docs/TESTING.md) for exact results.
 
 ## Project docs
 

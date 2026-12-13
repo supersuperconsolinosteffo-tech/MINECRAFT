@@ -1,0 +1,2 @@
+6bdab3247b055430035be72f79a54b538c7686c2af03c67a73eb8869ff221af7  release/MaceRoulette-1.3.2.zip
+f3f6eabf16893d3741ebaed1b17326cc542b36ab1bb454f916ee510bdbe3106d  dist/MaceRoulette-1.3.2.jar

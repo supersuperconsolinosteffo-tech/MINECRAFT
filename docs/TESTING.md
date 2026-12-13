@@ -2,7 +2,15 @@
 
 ## Mace Roulette 1.3.2 validation status (2026-12-13)
 
-The compass delivery fix is built and the full workflow is being rerun. No 1.3.2 build/live result is claimed until the current disposable Paper workflow completes.
+**Validated:** GitHub Actions run [49110346122](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/49110346122), commit `1483399cf576621d33a6677d4d9edfb24232a9cd`, completed successfully with both `paper-plugin` and `paper-live` green.
+
+- Java 21 / ECJ build and reproducibility checks: **passed**; versioned 1.3.2 JAR/ZIP candidate generated and checksummed.
+- Headless suite: **364 passed, 0 failed**; resource/permission consistency and plugin JAR verification: **passed**.
+- Clean install from the release ZIP on disposable **Paper 1.21.1 build 128**: **passed**. The test-only Paper probe remained excluded from the product JAR.
+- Real-client suites: **passed** for all eight fresh-join compass deliveries, multi-match isolation/selector/capacity/cleanup recovery, real-smash/end-to-next-match behavior, and active-match shutdown/restart recovery. All eight participants' distinct marker inventories were restored after restart, including S05's five-item inventory that failed in the previous run.
+- Optional Citizens artifact acquisition did not complete successfully (the best-effort step soft-failed), so the Citizens install/runtime test steps were skipped; **no Citizens compatibility claim is made**.
+
+The previous 1.3.2 run [49103277209](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/49103277209) exposed that S05's inventory snapshot could be lost during shutdown/quit handling (`0/5`; the other seven clients passed). The fix persists each match's player snapshots before replacing inventories and keeps un-restored snapshots through quit/shutdown, with recovery on reconnect. The full rerun above passed the regression.
 
 ## 1.3.1 executed validation — 2026-12-13
 
