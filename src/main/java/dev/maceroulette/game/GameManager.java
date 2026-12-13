@@ -46,6 +46,7 @@ public final class GameManager {
     private int countdownRemaining;
     private BukkitTask countdownTask;
     private BukkitTask attackTask;
+    private BukkitTask resetRetryTask;
     /**
      * Wall-clock deadline of the current attack phase, in {@link System#currentTimeMillis()}.
      *
@@ -859,6 +860,7 @@ public final class GameManager {
         if (cleaningUp) {
             return;
         }
+        cancelResetRetry();
         cleaningUp = true;
         if (owner != null) owner.markResetting();
         Set<UUID> returningPlayers = new LinkedHashSet<>(plugin.playerStates().tracked());
@@ -919,7 +921,18 @@ public final class GameManager {
 
     private void scheduleResetRetry() {
         if (owner != null) owner.markResetting();
-        Bukkit.getScheduler().runTaskLater(plugin, plugin.bindTask(this::cleanupAndReset), 200L);
+        cancelResetRetry();
+        resetRetryTask = Bukkit.getScheduler().runTaskLater(plugin, plugin.bindTask(() -> {
+            resetRetryTask = null;
+            cleanupAndReset();
+        }), 200L);
+    }
+
+    private void cancelResetRetry() {
+        if (resetRetryTask != null) {
+            resetRetryTask.cancel();
+            resetRetryTask = null;
+        }
     }
 
     /**
@@ -1148,6 +1161,7 @@ public final class GameManager {
             countdownTask = null;
         }
         cancelAttackTask();
+        cancelResetRetry();
     }
 
     /** Schedules a task that is automatically cancelled on match cleanup. */

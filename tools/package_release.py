@@ -6,7 +6,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 JAR = ROOT / "dist" / f"MaceRoulette-{VERSION}.jar"
 OUTPUT = ROOT / "release" / f"MaceRoulette-{VERSION}.zip"
 ROOT_NAME = f"MaceRoulette-{VERSION}"

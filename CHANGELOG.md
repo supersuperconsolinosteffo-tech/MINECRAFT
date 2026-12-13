@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.1 — Reset retry lifecycle and expanded integration acceptance (2026-12-13)
+
+- Track the delayed match-reset retry task and cancel it when cleanup is retried, completes, or the plugin shuts down. This prevents a stale retry from resetting an already recovered/reused match.
+- Extend disposable Paper protocol-client coverage for countdown/selector admission, concurrent match isolation, cross-match damage, independent reuse, capacity, the RESETTING/COMPLETE allocation barrier, failed cleanup recovery, and restart inventory restoration.
+- Add a test-only Paper probe plugin (never included in the product JAR) for deterministic real-server cleanup failure/retry checks.
+- Add optional Citizens runtime coverage; Citizens remains an optional, best-effort dependency.
+- Validation status: pending the GitHub Actions disposable Paper run. No live results are claimed until that run completes.
+
 ## 1.3.0 — Multi-match runtime and owner-ready release (2026-12-13)
 
 - Added one-JVM match runtime registry with deterministic allocation, isolated per-match collaborators, offset world regions, per-instance recovery journals, and a non-allocatable reset/complete barrier.

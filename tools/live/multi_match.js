@@ -1,93 +1,241 @@
-// Disposable-server regression for two independent runtimes in one Paper JVM.
-// Run only against a throw-away server: this suite changes arenas and player state.
+// Real Paper acceptance run: lobby setup, selector, two isolated matches, independent cleanup,
+// allocation/reuse, and the per-match capacity boundary. Disposable servers only.
 const L = require('./lib');
 const GROUP_A = ['Mra', 'Mrb', 'Mrc', 'Mrd'];
 const GROUP_B = ['Mre', 'Mrf', 'Mrg', 'Mrh'];
+const ALL = [...GROUP_A, ...GROUP_B];
 const bots = {};
 
 const record = (name, ok, detail = '') => L.record(name, !!ok, detail);
-const joinQueue = async (names) => {
-  for (const name of names) bots[name].chat('/mr join');
-  await L.sleep(800);
-};
 const status = async (rcon) => L.clean(await rcon.cmd('maceroulette matches'));
+const row = (text, id) => text.split(/[\n,]+/).find((line) => line.includes(`#${id} `)) || '';
+const online = async (rcon, predicate, timeout = 15000) => {
+  const end = Date.now() + timeout;
+  let current = '';
+  while (Date.now() < end) {
+    current = await status(rcon);
+    if (predicate(current)) return current;
+    await L.sleep(400);
+  }
+  return current;
+};
+const count = (bot, item) => bot.inventory.items()
+  .filter((stack) => stack.name === item).reduce((sum, stack) => sum + stack.count, 0);
+
+async function selectMenuItem(bot, slot, expectedName) {
+  const opened = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${bot.username}: selector did not open`)), 8000);
+    bot.once('windowOpen', (window) => { clearTimeout(timer); resolve(window); });
+  });
+  bot.chat('/mr menu');
+  const window = await opened;
+  const item = window.slots[slot];
+  const matches = !!item && (!expectedName || item.name === expectedName);
+  if (!matches) {
+    try { bot.closeWindow(window); } catch (ignored) { }
+    throw new Error(`${bot.username}: selector slot ${slot} was ${item?.name || 'empty'}, expected ${expectedName}`);
+  }
+  await bot.clickWindow(slot, 0, 0);
+  await L.sleep(300);
+  return item;
+}
 
 (async () => {
   const rcon = L.rcon();
-  await L.sleep(500);
-  await rcon.cmd('maceroulette stop');
-  await rcon.cmd('op Mra');
-  await rcon.cmd('op Mre');
-  await rcon.cmd('maceroulette setup');
-  await L.sleep(1800);
-  for (const name of [...GROUP_A, ...GROUP_B]) bots[name] = await L.join(name);
+  try {
+    await L.sleep(500);
+    await rcon.cmd('maceroulette stop');
+    await rcon.cmd('op Mra');
+    await rcon.cmd('op Mre');
+    L.resetChat();
+    for (const name of ALL) bots[name] = await L.join(name);
+    await L.sleep(1200);
 
-  await joinQueue(GROUP_A);
-  bots.Mra.chat('/mr start');
-  const firstStart = await L.waitChat(/MACE ROULETTE - 4 players/, 15000);
-  record('first four start match #1', !!firstStart, firstStart?.[0] || 'no match-start message');
-  await L.sleep(1000);
+    const compasses = ALL.every((name) => count(bots[name], 'compass') > 0);
+    record('fresh install gives each lobby player a selector compass', compasses,
+      ALL.map((name) => `${name}:${count(bots[name], 'compass')}`).join(' '));
+    record('status sidebar is sent to a real client',
+      bots.Mra.scoreboard?.sidebar?.name === 'mrstatus',
+      `sidebar=${bots.Mra.scoreboard?.sidebar?.name || 'none'}`);
 
-  await joinQueue(GROUP_B);
-  const countdown = await L.waitChat(/Match starting in \d+s/, 5000);
-  record('four more players enter a second joinable instance', !!countdown,
-    countdown?.[0] || 'no second countdown');
-  const queuedStatus = await status(rcon);
-  record('status exposes both instance IDs and 4/8 queues',
-    /#1/.test(queuedStatus) && /#2/.test(queuedStatus) && /#2 COUNTDOWN.*4\/8/.test(queuedStatus),
-    queuedStatus.replace(/\s+/g, ' ').slice(0, 350));
+    // Follow the owner guide on a clean generated data folder, using only in-game commands.
+    await rcon.cmd('tp Mra 0.5 121 40.5');
+    bots.Mra.chat('/mr setlobby');
+    const lobbySet = await L.waitChat(/Lobby location set to your position/, 8000);
+    await rcon.cmd('tp Mra 0.5 101 0.5');
+    bots.Mra.chat('/mr setcenter');
+    const centerSet = await L.waitChat(/Arena center set to/, 8000);
+    bots.Mra.chat('/mr setup');
+    const setupDone = await L.waitChat(/Setup complete: arena and lobby generated/, 15000);
+    const generated = process.env.MR_PLUGIN_DIR
+      ? require('fs').existsSync(`${process.env.MR_PLUGIN_DIR}/config.yml`)
+        && require('fs').existsSync(`${process.env.MR_PLUGIN_DIR}/messages.yml`)
+      : true;
+    record('clean install generated config and setup works using the documented owner flow',
+      !!lobbySet && !!centerSet && !!setupDone && generated,
+      `lobby=${!!lobbySet} center=${!!centerSet} setup=${!!setupDone} config=${generated}`);
 
-  bots.Mre.chat('/mr start');
-  const secondStart = await L.waitChat(/MACE ROULETTE - 4 players/, 15000);
-  record('second match starts independently in the same server process', !!secondStart,
-    secondStart?.[0] || 'no second match-start message');
-  await L.sleep(1000);
-  const activeStatus = await status(rcon);
-  record('both matches remain independently active',
-    /#1 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(activeStatus)
-      && /#2 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(activeStatus),
-    activeStatus.replace(/\s+/g, ' ').slice(0, 350));
+    // Capture ordinary survival inventory before entering the game, so Match A cleanup must
+    // restore only A's snapshots while Match B keeps its own match inventory.
+    for (const name of ALL) await rcon.cmd(`give ${name} minecraft:diamond 1`);
+    await L.sleep(300);
+    record('all eight clients received pre-match inventory markers',
+      ALL.every((name) => count(bots[name], 'diamond') === 1));
 
-  // A backend reconnect is intentionally a forfeit/spectator rejoin under current Mace Roulette
-  // rules; it must not be admitted into another match or restore a second inventory snapshot.
-  try { bots.Mrf.quit(); } catch (ignored) { }
-  await L.sleep(1200);
-  bots.Mrf = await L.join('Mrf');
-  await L.sleep(900);
-  record('disconnect/rejoin returns the player to their original match as a spectator',
-    bots.Mrf.game.gameMode === 'spectator', `mode=${bots.Mrf.game.gameMode}`);
+    for (const name of GROUP_A) await selectMenuItem(bots[name], 49, 'nether_star');
+    let current = await online(rcon, (text) => /#1 COUNTDOWN.*4\/8/.test(text), 6000);
+    record('four players create Match A and enter its countdown', /#1 COUNTDOWN.*4\/8/.test(current), row(current, 1));
 
-  // Stop only match #1 using its member/admin. Match #2 must keep ticking.
-  bots.Mra.chat('/mr stop');
-  await L.sleep(1800);
-  const afterReset = await status(rcon);
-  record('one match resets without clearing the other match',
-    /#1 WAITING.*0\/8/.test(afterReset) && /#2 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(afterReset),
-    afterReset.replace(/\s+/g, ' ').slice(0, 350));
+    // A COUNTDOWN remains joinable. One of Match B's clients temporarily joins Match A through
+    // its selector entry, then leaves; the countdown stays active and its start notice is not reset.
+    const countdownNotices = () => L.chatTexts().filter((line) => /Match starting in \d+s/.test(line)).length;
+    const noticesBefore = countdownNotices();
+    await selectMenuItem(bots.Mre, 10, 'yellow_concrete');
+    current = await online(rcon, (text) => /#1 COUNTDOWN.*5\/8/.test(text), 6000);
+    bots.Mre.chat('/mr leave');
+    await L.sleep(500);
+    current = await status(rcon);
+    record('COUNTDOWN admits a fifth player without restarting and safely returns to four',
+      /#1 COUNTDOWN.*4\/8/.test(current) && countdownNotices() === noticesBefore,
+      `${row(current, 1)}; countdown notices ${noticesBefore}->${countdownNotices()}`);
 
-  // The completed player must be sent to a different existing eligible ID, or a newly scaled-out
-  // runtime. The resetting source cannot receive Play Again until its barrier has completed.
-  bots.Mra.chat('/mr playagain');
-  await L.sleep(1200);
-  const playAgainStatus = await status(rcon);
-  record('Play Again allocates outside the completed source runtime',
-    /#3/.test(playAgainStatus) && /#3 (?:WAITING|COUNTDOWN).*1\/8/.test(playAgainStatus),
-    playAgainStatus.replace(/\s+/g, ' ').slice(0, 420));
+    bots.Mra.chat('/mr start');
+    const firstStart = await L.waitChat(/MACE ROULETTE - 4 players/, 12000);
+    record('Match A starts immediately with four players', !!firstStart, firstStart?.[0] || 'no start message');
 
-  // Back to Lobby is a local operation when no proxy destination is configured.
-  bots.Mra.chat('/mr lobby');
-  await L.sleep(800);
-  record('Back to Lobby returns the player to the configured local lobby',
-    bots.Mra.entity && bots.Mra.entity.position.y > 110,
-    bots.Mra.entity ? `y=${bots.Mra.entity.position.y.toFixed(1)}` : 'player has no entity');
+    // Use Quick Join for the first B member (which creates a new runtime), then select Match #2
+    // explicitly for the remaining three, proving both selector admission paths.
+    await selectMenuItem(bots.Mre, 49, 'nether_star');
+    for (const name of GROUP_B.slice(1)) await selectMenuItem(bots[name], 11, 'lime_concrete');
+    current = await online(rcon, (text) => /#2 COUNTDOWN.*4\/8/.test(text), 8000);
+    record('other four players are allocated to isolated Match B via Match #2',
+      /#1 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(current)
+        && /#2 COUNTDOWN.*4\/8/.test(current), current.replace(/\s+/g, ' ').slice(0, 260));
 
-  await rcon.cmd('maceroulette stop');
-  bots.Mre.chat('/mr stop');
-  for (const bot of Object.values(bots)) { try { bot.quit(); } catch (ignored) { } }
-  rcon.close();
-  setTimeout(() => process.exit(L.summary() ? 0 : 1), 700);
-})().catch((error) => {
-  console.error('FATAL', error);
-  for (const bot of Object.values(bots)) { try { bot.quit(); } catch (ignored) { } }
-  process.exit(2);
-});
+    bots.Mre.chat('/mr start');
+    const secondStart = await L.waitChat(/MACE ROULETTE - 4 players/, 12000);
+    record('Match B starts independently in the same Paper process', !!secondStart,
+      secondStart?.[0] || 'no start message');
+    current = await online(rcon, (text) => /#1 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(text)
+      && /#2 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(text), 10000);
+    record('both match runtimes are simultaneously active',
+      /#1 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(current)
+        && /#2 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(current),
+      current.replace(/\s+/g, ' ').slice(0, 280));
+
+    // Both active match APIs must be in ATTACK long enough to exercise real event routing and
+    // inventory isolation. CI extends attack duration after checking the shipped default config.
+    current = await online(rcon, (text) => /#1 ATTACK/.test(text) && /#2 ATTACK/.test(text), 18000);
+    const bothAttacking = /#1 ATTACK/.test(current) && /#2 ATTACK/.test(current);
+    record('both independent round timers reach ATTACK', bothAttacking, current.replace(/\s+/g, ' ').slice(0, 260));
+
+    if (bothAttacking) {
+      const healthBefore = bots.Mre.health;
+      const crossDamage = await rcon.cmd('damage Mre 1 minecraft:player_attack by Mra');
+      await L.sleep(250);
+      const damageCommandRan = /damage.*Mre|Mre.*damage/i.test(L.clean(crossDamage));
+      record('real server damage event from Match A cannot damage Match B',
+        damageCommandRan && Math.abs(bots.Mre.health - healthBefore) < 0.01,
+        `command=${damageCommandRan}; health ${healthBefore}->${bots.Mre.health}; ${L.clean(crossDamage).slice(0, 100)}`);
+    }
+
+    const groupASwapBefore = GROUP_A.reduce((sum, name) => sum + count(bots[name], 'echo_shard'), 0);
+    const groupBSwapBefore = GROUP_B.reduce((sum, name) => sum + count(bots[name], 'echo_shard'), 0);
+    bots.Mra.chat('/swap');
+    await L.sleep(350);
+    const groupASwapAfter = GROUP_A.reduce((sum, name) => sum + count(bots[name], 'echo_shard'), 0);
+    const groupBSwapAfter = GROUP_B.reduce((sum, name) => sum + count(bots[name], 'echo_shard'), 0);
+    record('Match A inventory action consumes only its own swap item',
+      groupASwapBefore === 4 && groupASwapAfter === 3 && groupBSwapBefore === 4 && groupBSwapAfter === 4,
+      `A ${groupASwapBefore}->${groupASwapAfter}; B ${groupBSwapBefore}->${groupBSwapAfter}`);
+
+    const matchBStateBefore = row(await status(rcon), 2).split(/\s+/)[1];
+    bots.Mrf.quit();
+    await L.sleep(900);
+    bots.Mrf = await L.join('Mrf');
+    await L.sleep(700);
+    record('disconnect/reconnect is routed to its original Match B as spectator',
+      bots.Mrf.game.gameMode === 'spectator', `mode=${bots.Mrf.game.gameMode}`);
+    const bInventoryBefore = GROUP_B.map((name) => count(bots[name], 'echo_shard')).join(',');
+
+    // Stop only A. This must restore its survival markers and not touch B's running instance,
+    // B's swap inventories, timers, or participant state.
+    bots.Mra.chat('/mr stop');
+    await L.sleep(1200);
+    current = await status(rcon);
+    const restoredA = GROUP_A.every((name) => count(bots[name], 'diamond') === 1);
+    const untouchedB = GROUP_B.every((name) => count(bots[name], 'diamond') === 0)
+      && GROUP_B.map((name) => count(bots[name], 'echo_shard')).join(',') === bInventoryBefore;
+    record('Match A restores its players while Match B inventories remain isolated',
+      /#1 WAITING.*0\/8/.test(current) && /#2 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(current)
+        && restoredA && untouchedB,
+      `${row(current, 1)} | ${row(current, 2)}; A restored=${restoredA} B untouched=${untouchedB}`);
+    record('Match B state/timer remains live after Match A cleanup',
+      /#2 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(current)
+        && matchBStateBefore !== 'WAITING', row(current, 2));
+
+    // Safe reuse after cleanup, followed by Play Again which excludes the source when possible.
+    bots.Mrb.chat('/mr join');
+    await L.sleep(350);
+    current = await status(rcon);
+    record('a cleaned arena can be reused before any new runtime is allocated', /#1 COUNTDOWN.*1\/8|#1 WAITING.*1\/8/.test(current), row(current, 1));
+    bots.Mrb.chat('/mr leave');
+    await L.sleep(350);
+    bots.Mra.chat('/mr playagain');
+    await L.sleep(900);
+    current = await status(rcon);
+    record('Play Again avoids its previous match and allocates outside #1',
+      /#3 (?:WAITING|COUNTDOWN).*1\/8/.test(current), row(current, 3));
+    bots.Mra.chat('/mr lobby');
+    await L.sleep(500);
+    record('Back to Lobby returns to the configured local lobby',
+      bots.Mra.entity && Math.abs(bots.Mra.entity.position.y - 120) < 3,
+      bots.Mra.entity ? `y=${bots.Mra.entity.position.y.toFixed(1)}` : 'no player entity');
+
+    // Stop B, then fill Match #1 to its eight-player cap. A ninth test client explicitly tries #1;
+    // the selector must reject it rather than exceed capacity or corrupt the queue.
+    bots.Mre.chat('/mr stop');
+    await L.sleep(900);
+    await rcon.cmd('maceroulette stop');
+    for (const name of ALL) await selectMenuItem(bots[name], 10);
+    current = await online(rcon, (text) => /#1 COUNTDOWN.*8\/8/.test(text), 8000);
+    record('eight clients fit exactly in one match instance', /#1 COUNTDOWN.*8\/8/.test(current), row(current, 1));
+    bots.Mri = await L.join('Mri');
+    await L.sleep(250);
+    await selectMenuItem(bots.Mri, 10, 'orange_concrete');
+    await L.sleep(300);
+    current = await status(rcon);
+    record('ninth player cannot enter a full eight-player instance',
+      /#1 COUNTDOWN.*8\/8/.test(current) && !/#1 .*9\/8/.test(current), row(current, 1));
+    bots.Mra.chat('/mr start');
+    const eightStart = await L.waitChat(/MACE ROULETTE - 8 players/, 12000);
+    record('an eight-player match starts successfully', !!eightStart, eightStart?.[0] || 'no start message');
+
+    // Inject one invalid block-data journal entry through a test-only Paper plugin. Real journal
+    // restore fails and remains RESETTING; the normal /mr repair command retries, and the selector
+    // must stay closed during both RESETTING and COMPLETE until the next scheduler turn.
+    const probeStart = L.clean(await rcon.cmd('mrprobe fail-reset 1 Mri'));
+    let probeResult = '';
+    const probeDeadline = Date.now() + 15000;
+    while (Date.now() < probeDeadline) {
+      probeResult = L.clean(await rcon.cmd('mrprobe status'));
+      if (/retryStable=true/.test(probeResult)) break;
+      await L.sleep(300);
+    }
+    const barrierPass = /reset=true/.test(probeResult) && /deniedReset=true/.test(probeResult)
+      && /failedRetryHeld=true/.test(probeResult) && /complete=true/.test(probeResult)
+      && /deniedComplete=true/.test(probeResult) && /waiting=true/.test(probeResult)
+      && /reopened=true/.test(probeResult) && /retryStable=true/.test(probeResult);
+    record('failed cleanup remains blocked, repair succeeds, allocation opens only after COMPLETE',
+      barrierPass && /PROBE_STARTED/.test(probeStart), `${probeResult} / ${probeStart.slice(0, 180)}`);
+
+    for (const bot of Object.values(bots)) { try { bot.quit(); } catch (ignored) { } }
+    rcon.close();
+    setTimeout(() => process.exit(L.summary() ? 0 : 1), 600);
+  } catch (error) {
+    console.error('FATAL', error);
+    for (const bot of Object.values(bots)) { try { bot.quit(); } catch (ignored) { } }
+    try { rcon.close(); } catch (ignored) { }
+    process.exit(2);
+  }
+})();

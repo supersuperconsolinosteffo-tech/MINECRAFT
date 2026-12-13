@@ -1,5 +1,9 @@
 # Testing
 
+## Mace Roulette 1.3.1 validation status (2026-12-13)
+
+The 1.3.1 code and disposable Paper 1.21.1 build 128 integration workflow are prepared, but the workflow has not yet completed. Build, headless, multi-match real-client, lifecycle/restart, Citizens, clean-install, and artifact/checksum results are **pending**; do not treat configured jobs as passed tests. The reset-retry cancellation regression is exercised by the live Paper probe over a delayed retry window.
+
 ## Mace Roulette 1.3.0 release verification (2026-12-13)
 
 - Java 21/ECJ build: **passed**, 75 classes packaged, plugin descriptor verified (`1.3.0`); 12 compile warnings, no errors.

@@ -1,11 +1,11 @@
-# Mace Roulette 1.3.0
+# Mace Roulette 1.3.1
 
 A standalone Paper minigame: mirrored clones, a flying mace, one attempt per round, and shrinking arenas. **This release supports multiple isolated 4–8-player matches in one Paper JVM**, with deterministic allocation and local arena/lobby regions. No proxy, companion plugin, custom server image, extra port, or database is required.
 
 ## Simple install
 
-1. Download `release/MaceRoulette-1.3.0.zip` and extract it.
-2. Copy `MaceRoulette-1.3.0.jar` into `plugins/` on Paper 1.21.1+ (Java 21).
+1. Download `release/MaceRoulette-1.3.1.zip` and extract it.
+2. Copy `MaceRoulette-1.3.1.jar` into `plugins/` on Paper 1.21.1+ (Java 21).
 3. Start the server once. The plugin creates `plugins/MaceRoulette/config.yml` and `messages.yml`.
 4. Stand where you want the lobby and run `/mr setlobby`; stand on the arena floor center and run `/mr setcenter`.
 5. Run `/mr setup`, check `/mr info`, then invite four players to use `/mr join`.
@@ -59,10 +59,10 @@ The game remains the existing Mace Roulette ruleset; no BedWars code or assets w
 JAVA=/path/to/java21/bin/java ./build.sh
 JAVA=/path/to/java21/bin/java ./tools/run-tests.sh
 python3 tools/consistency_check.py
-python3 tools/verify_jar.py dist/MaceRoulette-1.3.0.jar dev.maceroulette.MaceRoulettePlugin
+python3 tools/verify_jar.py dist/MaceRoulette-1.3.1.jar dev.maceroulette.MaceRoulettePlugin
 ```
 
-The release has headless tests for the pure game rules, allocation policy, and state machine. `tools/live/multi_match.js` is a reproducible disposable-server suite for two simultaneous matches, a reset barrier, rejoin, and Play Again. It requires a locally available Paper 1.21.1 server, RCON, and eight offline protocol clients; it was **not run in this environment** because no Paper server JAR/runtime is present and Paper's download host is outside the sandbox's allowed outbound hosts. Do not treat the old single-match live results in `docs/TESTING.md` as proof of multi-match behavior.
+The project includes headless tests for pure game rules, allocation policy, and state transitions, plus disposable Paper protocol-client suites for concurrent-match isolation, selector/capacity rules, cleanup recovery, and restart restoration. GitHub Actions provisions a pinned Paper 1.21.1 build and a test-only probe; these tests run only on the disposable offline-mode server. **1.3.1 validation is pending** until that workflow completes; see [`docs/TESTING.md`](docs/TESTING.md). Do not interpret a configured workflow as a passed result.
 
 ## Project docs
 
@@ -75,4 +75,4 @@ The release has headless tests for the pure game rules, allocation policy, and s
 
 ## Integrity
 
-The versioned ZIP is `release/MaceRoulette-1.3.0.zip`. `release/SHA256SUMS.txt` records the ZIP and plugin JAR hashes after packaging. Verify from the repository root with `sha256sum -c release/SHA256SUMS.txt`. If you downloaded the ZIP and checksum text separately, compare the ZIP's `sha256sum` output with the `release/MaceRoulette-1.3.0.zip` line.
+The versioned ZIP is `release/MaceRoulette-1.3.1.zip`. `release/SHA256SUMS-1.3.1.txt` records the 1.3.1 ZIP and plugin JAR hashes after validation. Verify from the repository root with `sha256sum -c release/SHA256SUMS-1.3.1.txt`. The historical `release/SHA256SUMS.txt` and 1.3.0 ZIP remain unchanged.
