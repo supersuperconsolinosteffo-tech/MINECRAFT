@@ -218,7 +218,19 @@ public final class MatchRegistry {
         }
         MatchInstance home = primary();
         if (home != null) {
-            home.run(() -> home.game().handleJoin(player));
+            PlayerStateManager.PendingSnapshot pending = PlayerStateManager.findPending(
+                    plugin.getDataFolder(), player.getUniqueId(), plugin.getLogger());
+            if (pending != null) {
+                home.run(() -> {
+                    if (!home.playerStates().adopt(player.getUniqueId(), pending)) {
+                        plugin.getLogger().severe("[player-state] Could not migrate pending snapshot for "
+                                + player.getName() + "; restoring it from memory and retaining its source file.");
+                    }
+                    home.game().handleJoin(player);
+                });
+            } else {
+                home.run(() -> home.game().handleJoin(player));
+            }
         }
     }
 

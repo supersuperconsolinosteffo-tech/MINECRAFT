@@ -363,9 +363,16 @@ public final class GameManager {
             return false;
         }
         List<Location> spawns = plugin.arena().spawnLocations(players.size(), cfg.startingRadius);
+        for (Player player : players) {
+            if (!plugin.playerStates().capture(player)) {
+                plugin.getLogger().severe("[game] Could not persist a player snapshot; aborting before "
+                        + "replacing any survival inventory.");
+                abortToWaiting("match.cancelled");
+                return false;
+            }
+        }
         for (int i = 0; i < players.size(); i++) {
             Player player = players.get(i);
-            plugin.playerStates().capture(player);
             plugin.playerStates().enterMatchState(player);
             Location spawn = i < spawns.size() ? spawns.get(i) : plugin.arena().centerLocation();
             player.teleport(spawn);
@@ -1043,9 +1050,6 @@ public final class GameManager {
     public void handleQuit(Player player) {
         plugin.freeze().release(player);
         queue.remove(player.getUniqueId());
-        if (session == null || !session.isParticipant(player.getUniqueId())) {
-            plugin.playerStates().forget(player.getUniqueId());
-        }
         if (session == null) {
             return;
         }

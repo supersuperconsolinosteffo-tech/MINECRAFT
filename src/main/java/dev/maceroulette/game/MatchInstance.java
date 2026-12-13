@@ -3,6 +3,7 @@ package dev.maceroulette.game;
 import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.ui.UIManager;
+import java.io.File;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -39,7 +40,8 @@ public final class MatchInstance {
         this.config = base.withInstanceOffset(offsetX, offsetZ);
         try (MaceRoulettePlugin.InstanceScope ignored = plugin.enterInstance(this)) {
             this.ui = new UIManager(plugin, plugin.messages(), config);
-            this.playerStates = new PlayerStateManager();
+            this.playerStates = new PlayerStateManager(new File(plugin.getDataFolder(),
+                    "player-snapshots-match-" + id + ".yml"), plugin.getLogger());
             this.items = new ItemFactory(plugin, id);
             this.arena = new ArenaManager(plugin, id);
             this.lobby = new LobbyManager(plugin, id);
