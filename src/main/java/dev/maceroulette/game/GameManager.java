@@ -37,6 +37,7 @@ import org.bukkit.util.Vector;
 public final class GameManager {
 
     private final MaceRoulettePlugin plugin;
+    private final MatchInstance owner;
     private final StateMachine state;
     private final Set<UUID> queue = new LinkedHashSet<>();
     private final Set<BukkitTask> tasks = new LinkedHashSet<>();
@@ -59,8 +60,14 @@ public final class GameManager {
     private boolean cleaningUp;
 
     public GameManager(MaceRoulettePlugin plugin) {
+        this(plugin, null);
+    }
+
+    public GameManager(MaceRoulettePlugin plugin, MatchInstance owner) {
         this.plugin = plugin;
-        this.state = new StateMachine(message -> plugin.getLogger().warning("[state] " + message));
+        this.owner = owner;
+        this.state = new StateMachine(message -> plugin.getLogger().warning("[state #"
+                + (owner == null ? 0 : owner.id()) + "] " + message));
     }
 
     // ------------------------------------------------------------------ accessors
@@ -79,6 +86,13 @@ public final class GameManager {
 
     public Set<UUID> queue() {
         return Set.copyOf(queue);
+    }
+
+    /** Only WAITING and COUNTDOWN queues accept admissions; cleanup must have completed. */
+    public boolean canAccept() {
+        return !cleaningUp && (owner == null || owner.resetBarrierComplete())
+                && session == null && queue.size() < plugin.config().maxPlayers
+                && state.isAny(GameState.WAITING, GameState.COUNTDOWN);
     }
 
     public boolean isRunning() {
@@ -210,7 +224,7 @@ public final class GameManager {
                 "seconds", String.valueOf(countdownRemaining),
                 "current", String.valueOf(queue.size()));
         updateBossBar();
-        countdownTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+        countdownTask = Bukkit.getScheduler().runTaskTimer(plugin, plugin.bindTask(() -> {
             if (!state.is(GameState.COUNTDOWN)) {
                 return;
             }
@@ -238,7 +252,7 @@ public final class GameManager {
                 }
             }
             updateBossBar();
-        }, 20L, 20L);
+        }), 20L, 20L);
     }
 
     private void cancelCountdown(String messageKey) {
@@ -299,7 +313,7 @@ public final class GameManager {
         ConfigModel cfg = plugin.config();
         return switch (decision) {
             case NO_PLAYERS -> plugin.ui().messages().prefixed("admin.no-players");
-            case NEEDS_TWO -> plugin.ui().messages().prefixed("admin.force-needs-two",
+            case NEEDS_FOUR -> plugin.ui().messages().prefixed("admin.force-needs-two",
                     "min", String.valueOf(StartPolicy.ABSOLUTE_MINIMUM));
             case TOO_MANY -> plugin.ui().messages().prefixed("admin.too-many-players",
                     "max", String.valueOf(cfg.maxPlayers), "current", String.valueOf(queue.size()));
@@ -842,6 +856,9 @@ public final class GameManager {
             return;
         }
         cleaningUp = true;
+        if (owner != null) owner.markResetting();
+        Set<UUID> returningPlayers = new LinkedHashSet<>(plugin.playerStates().tracked());
+        if (owner != null) plugin.matches().rememberCompleted(owner, returningPlayers);
         try {
             state.forceReset();
             cancelAllTasks();
@@ -859,12 +876,27 @@ public final class GameManager {
             queue.clear();
             roundFinalised = true;
             state.transitionTo(GameState.WAITING);
-            plugin.lobby().giveCompass();
+            if (!plugin.config().proxyLobbyServer.isEmpty()) {
+                // Lobby inventory items belong to the remote lobby integration, not this backend.
+            } else {
+                for (UUID uuid : returningPlayers) {
+                    Player player = Bukkit.getPlayer(uuid);
+                    if (player != null) plugin.lobby().giveCompass(player);
+                }
+            }
             updateBossBar();
         } finally {
             cleaningUp = false;
         }
-        tryStartCountdown();
+        if (owner == null) {
+            tryStartCountdown();
+            return;
+        }
+        Bukkit.getScheduler().runTask(plugin, plugin.bindTask(() -> {
+            owner.finishReset();
+            plugin.matches().clearMembership(owner);
+            tryStartCountdown();
+        }));
     }
 
     /**
@@ -1097,10 +1129,10 @@ public final class GameManager {
 
     /** Schedules a task that is automatically cancelled on match cleanup. */
     private BukkitTask later(long delayTicks, Runnable action) {
-        BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+        BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, plugin.bindTask(() -> {
             tasks.removeIf(BukkitTask::isCancelled);
             action.run();
-        }, Math.max(1L, delayTicks));
+        }), Math.max(1L, delayTicks));
         tasks.add(task);
         return task;
     }

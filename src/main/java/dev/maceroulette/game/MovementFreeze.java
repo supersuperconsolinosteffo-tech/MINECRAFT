@@ -37,6 +37,7 @@ public final class MovementFreeze implements Listener {
     private static final double TELEPORT_DISTANCE = 1.5;
 
     private final MaceRoulettePlugin plugin;
+    private final MatchInstance owner;
     /** Walk/fly speed the player had before the lock, restored on release. */
     private final Map<UUID, Float> savedWalkSpeed = new HashMap<>();
     private final Map<UUID, Float> savedFlySpeed = new HashMap<>();
@@ -47,7 +48,12 @@ public final class MovementFreeze implements Listener {
     private final Set<UUID> frozen = new HashSet<>();
 
     public MovementFreeze(MaceRoulettePlugin plugin) {
+        this(plugin, null);
+    }
+
+    public MovementFreeze(MaceRoulettePlugin plugin, MatchInstance owner) {
         this.plugin = plugin;
+        this.owner = owner;
     }
 
     /** True when the state machine currently forbids movement for this player. */
@@ -201,6 +207,11 @@ public final class MovementFreeze implements Listener {
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onMove(PlayerMoveEvent event) {
         Player player = event.getPlayer();
+        if (owner != null && plugin.matches().forPlayer(player) != owner) return;
+        if (owner != null && plugin.currentInstance() != owner) {
+            owner.run(() -> onMove(event));
+            return;
+        }
         UUID uuid = player.getUniqueId();
         if (!frozen.contains(uuid)) {
             return;

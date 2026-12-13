@@ -53,6 +53,14 @@ public final class MatchListener implements Listener {
         this.plugin = plugin;
     }
 
+    private boolean route(Player player, Runnable callback) {
+        if (player == null || plugin.matches() == null) return false;
+        var instance = plugin.matches().forPlayer(player);
+        if (instance == null || plugin.currentInstance() == instance) return false;
+        instance.run(callback);
+        return true;
+    }
+
     // ------------------------------------------------------------------ combat
 
     /** Reach used for the swing test; matches the vanilla survival attack range. */
@@ -78,6 +86,7 @@ public final class MatchListener implements Listener {
      */
     @EventHandler(priority = EventPriority.MONITOR)
     public void onSwingVisual(PlayerAnimationEvent event) {
+        if (route(event.getPlayer(), () -> onSwingVisual(event))) return;
         if (event.getAnimationType() != PlayerAnimationType.ARM_SWING) {
             return;
         }
@@ -86,6 +95,7 @@ public final class MatchListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onSwing(PlayerAnimationEvent event) {
+        if (route(event.getPlayer(), () -> onSwing(event))) return;
         if (event.getAnimationType() != PlayerAnimationType.ARM_SWING) {
             return;
         }
@@ -140,6 +150,9 @@ public final class MatchListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDamageByEntity(EntityDamageByEntityEvent event) {
+        Player actor = event.getDamager() instanceof Player attacker ? attacker
+                : event.getEntity() instanceof Player victim ? victim : null;
+        if (route(actor, () -> onDamageByEntity(event))) return;
         GameManager game = plugin.game();
         if (event.getEntity() instanceof ArmorStand stand && plugin.clones().isCloneHitbox(stand)) {
             event.setCancelled(true);
@@ -265,6 +278,7 @@ public final class MatchListener implements Listener {
      */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDamage(EntityDamageEvent event) {
+        if (event.getEntity() instanceof Player routed && route(routed, () -> onDamage(event))) return;
         if (!(event.getEntity() instanceof Player player)) {
             return;
         }
@@ -293,6 +307,7 @@ public final class MatchListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onDeath(PlayerDeathEvent event) {
+        if (route(event.getEntity(), () -> onDeath(event))) return;
         Player player = event.getEntity();
         GameManager game = plugin.game();
         event.getDrops().removeIf(plugin.items()::isGameItem);
@@ -310,6 +325,7 @@ public final class MatchListener implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onDrop(PlayerDropItemEvent event) {
+        if (route(event.getPlayer(), () -> onDrop(event))) return;
         ItemStack stack = event.getItemDrop().getItemStack();
         if (!plugin.items().isGameItem(stack)) {
             return;
@@ -321,6 +337,7 @@ public final class MatchListener implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onPickup(EntityPickupItemEvent event) {
+        if (event.getEntity() instanceof Player player && route(player, () -> onPickup(event))) return;
         if (plugin.items().isGameItem(event.getItem().getItemStack())) {
             event.setCancelled(true);
         }
@@ -328,7 +345,7 @@ public final class MatchListener implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onCraft(PrepareItemCraftEvent event) {
-        if (!plugin.game().isRunning()) {
+        if (!plugin.matches().anyMatchRunning()) {
             return;
         }
         ItemStack result = event.getInventory().getResult();
@@ -342,6 +359,7 @@ public final class MatchListener implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onInventoryClick(InventoryClickEvent event) {
+        if (event.getWhoClicked() instanceof Player routed && route(routed, () -> onInventoryClick(event))) return;
         if (!(event.getWhoClicked() instanceof Player player)) {
             return;
         }
@@ -359,7 +377,7 @@ public final class MatchListener implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onInventoryMove(InventoryMoveItemEvent event) {
-        if (plugin.items().isGameItem(event.getItem())) {
+        if (plugin.matches().hasGameItem(event.getItem())) {
             event.setCancelled(true);
         }
     }
@@ -368,6 +386,7 @@ public final class MatchListener implements Listener {
 
     @EventHandler
     public void onInteract(PlayerInteractEvent event) {
+        if (route(event.getPlayer(), () -> onInteract(event))) return;
         Player player = event.getPlayer();
         ItemStack item = event.getItem();
         GameManager game = plugin.game();
@@ -376,7 +395,7 @@ public final class MatchListener implements Listener {
             if (event.getAction() == Action.RIGHT_CLICK_AIR || event.getAction() == Action.RIGHT_CLICK_BLOCK) {
                 event.setCancelled(true);
                 plugin.ui().send(player, "lobby.joined-via-compass");
-                game.join(player);
+                plugin.matches().join(player, -1);
             }
             return;
         }
@@ -424,8 +443,8 @@ public final class MatchListener implements Listener {
             return;
         }
         if (event.getAction() == Action.PHYSICAL) {
-            if (plugin.arena().isInsideArena(event.getClickedBlock() != null
-                    ? event.getClickedBlock().getLocation() : player.getLocation())) {
+            if (plugin.matches().isInsideAnyArena(event.getClickedBlock() != null
+                    ? event.getClickedBlock().getLocation() : player.getLocation(), false)) {
                 event.setCancelled(true);
             }
             return;
@@ -434,7 +453,8 @@ public final class MatchListener implements Listener {
             event.setCancelled(true);
             return;
         }
-        if (event.getAction() == Action.LEFT_CLICK_BLOCK && plugin.arena().isInsideArenaColumns(player.getLocation())) {
+        if (event.getAction() == Action.LEFT_CLICK_BLOCK
+                && plugin.matches().isInsideAnyArena(player.getLocation(), true)) {
             event.setCancelled(true);
         }
     }
@@ -447,6 +467,8 @@ public final class MatchListener implements Listener {
      */
     @EventHandler(ignoreCancelled = true)
     public void onProjectileLaunch(ProjectileLaunchEvent event) {
+        if (event.getEntity().getShooter() instanceof Player routed
+                && route(routed, () -> onProjectileLaunch(event))) return;
         if (!(event.getEntity() instanceof WindCharge)) {
             return;
         }
@@ -463,6 +485,7 @@ public final class MatchListener implements Listener {
 
     @EventHandler
     public void onInteractEntity(PlayerInteractEntityEvent event) {
+        if (route(event.getPlayer(), () -> onInteractEntity(event))) return;
         // Right-clicking a player or an invisible clone hitbox must behave like right-clicking air:
         // normal clients aim at whatever is in front of them, and an entity cancels the block/air
         // interact event entirely.
@@ -499,6 +522,7 @@ public final class MatchListener implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onFood(FoodLevelChangeEvent event) {
+        if (event.getEntity() instanceof Player routed && route(routed, () -> onFood(event))) return;
         if (event.getEntity() instanceof Player player && plugin.game().isParticipant(player)) {
             event.setCancelled(true);
         }
@@ -506,6 +530,7 @@ public final class MatchListener implements Listener {
 
     @EventHandler
     public void onRespawn(PlayerRespawnEvent event) {
+        if (route(event.getPlayer(), () -> onRespawn(event))) return;
         GameManager game = plugin.game();
         if (game.isInMatch() && game.isParticipant(event.getPlayer())) {
             org.bukkit.Location location = game.isLivingPlayer(event.getPlayer())
@@ -520,12 +545,6 @@ public final class MatchListener implements Listener {
     }
 
     private boolean blockProtected(org.bukkit.Location location) {
-        if (location == null || !plugin.config().protectArena) {
-            return false;
-        }
-        if (plugin.game().isRunning() && plugin.arena().isInsideArenaColumns(location)) {
-            return true;
-        }
-        return plugin.lobby().isInLobby(location);
+        return location != null && plugin.matches() != null && plugin.matches().isProtected(location);
     }
 }

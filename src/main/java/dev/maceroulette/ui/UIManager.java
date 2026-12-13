@@ -28,6 +28,7 @@ public final class UIManager {
     private ConfigModel config;
     private BossBar bossBar;
     private String bossBarText = "";
+    private java.util.function.Predicate<Player> audience = player -> true;
 
     public UIManager(JavaPlugin plugin, Messages messages, ConfigModel config) {
         this.plugin = plugin;
@@ -43,12 +44,17 @@ public final class UIManager {
         return messages;
     }
 
+    /** Restricts match-wide output to players owned by this match runtime. */
+    public void setAudience(java.util.function.Predicate<Player> audience) {
+        this.audience = audience == null ? player -> false : audience;
+    }
+
     // ------------------------------------------------------------------ chat
 
     public void broadcast(String key, String... placeholders) {
         Component message = messages.prefixed(key, placeholders);
         for (Player player : Bukkit.getOnlinePlayers()) {
-            player.sendMessage(message);
+            if (audience.test(player)) player.sendMessage(message);
         }
         plugin.getServer().getConsoleSender().sendMessage(message);
     }
@@ -56,7 +62,7 @@ public final class UIManager {
     /** Sends an already rendered component to every player and the console. */
     public void broadcastRaw(net.kyori.adventure.text.Component message) {
         for (Player player : Bukkit.getOnlinePlayers()) {
-            player.sendMessage(message);
+            if (audience.test(player)) player.sendMessage(message);
         }
         plugin.getServer().getConsoleSender().sendMessage(message);
     }

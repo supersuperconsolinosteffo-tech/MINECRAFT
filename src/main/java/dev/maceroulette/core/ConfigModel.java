@@ -55,6 +55,7 @@ public final class ConfigModel {
 
     // network: optional proxy destination; blank keeps the standalone local-lobby behaviour
     public final String proxyLobbyServer;
+    public final int maxInstances;
 
     // timings (seconds)
     public final double roundTransitionSeconds;
@@ -119,6 +120,7 @@ public final class ConfigModel {
         this.buildLobby = b.buildLobby;
         this.giveLobbyCompass = b.giveLobbyCompass;
         this.proxyLobbyServer = b.proxyLobbyServer;
+        this.maxInstances = b.maxInstances;
         this.roundTransitionSeconds = b.roundTransitionSeconds;
         this.shrinkSeconds = b.shrinkSeconds;
         this.announceSeconds = b.announceSeconds;
@@ -154,12 +156,48 @@ public final class ConfigModel {
         return Math.max(2.0, radius);
     }
 
+    /** Returns the same validated settings positioned in a distinct arena/lobby region. */
+    public ConfigModel withInstanceOffset(double dx, double dz) {
+        Builder b = copyBuilder();
+        b.centerX += dx;
+        b.centerZ += dz;
+        b.lobbyX += dx;
+        b.lobbyZ += dz;
+        return new ConfigModel(b);
+    }
+
+    private Builder copyBuilder() {
+        Builder b = new Builder();
+        b.minPlayers = minPlayers; b.maxPlayers = maxPlayers;
+        b.startCountdownSeconds = startCountdownSeconds; b.autoStart = autoStart;
+        b.allowRepeatAssassin = allowRepeatAssassin;
+        b.arenaWorld = arenaWorld; b.centerX = centerX; b.centerY = centerY; b.centerZ = centerZ;
+        b.startingRadius = startingRadius; b.shrinkPerRound = shrinkPerRound; b.minRadius = minRadius;
+        b.spawnInset = spawnInset; b.floorThickness = floorThickness; b.ringEvery = ringEvery;
+        b.clearAboveHeight = clearAboveHeight; b.protectArena = protectArena;
+        b.matPrimary = matPrimary; b.matSecondary = matSecondary; b.matRing = matRing;
+        b.matCenter = matCenter; b.matCore = matCore; b.matRim = matRim; b.matUnderside = matUnderside;
+        b.lobbyWorld = lobbyWorld; b.lobbyX = lobbyX; b.lobbyY = lobbyY; b.lobbyZ = lobbyZ;
+        b.lobbyYaw = lobbyYaw; b.lobbyPitch = lobbyPitch; b.buildLobby = buildLobby;
+        b.giveLobbyCompass = giveLobbyCompass; b.proxyLobbyServer = proxyLobbyServer;
+        b.maxInstances = maxInstances;
+        b.roundTransitionSeconds = roundTransitionSeconds; b.shrinkSeconds = shrinkSeconds;
+        b.announceSeconds = announceSeconds; b.maceTravelSeconds = maceTravelSeconds;
+        b.attackSeconds = attackSeconds; b.endingSeconds = endingSeconds;
+        b.swapEnabled = swapEnabled; b.swapEffects = swapEffects; b.swapItemMaterial = swapItemMaterial;
+        b.clonesEnabled = clonesEnabled; b.cloneUpdateIntervalTicks = cloneUpdateIntervalTicks;
+        b.cloneRenderer = cloneRenderer; b.cloneHitbox = cloneHitbox;
+        b.allowForeignDamage = allowForeignDamage; b.unbreakableMace = unbreakableMace;
+        b.soundsEnabled = soundsEnabled; b.particlesEnabled = particlesEnabled; b.bossBarEnabled = bossBarEnabled;
+        return b;
+    }
+
     // ------------------------------------------------------------------ loading
 
     public static ConfigModel load(ConfigSource src, List<String> warnings) {
         Builder b = new Builder();
-        b.minPlayers = intIn(src, warnings, "match.min-players", 4, 2, 8);
-        b.maxPlayers = intIn(src, warnings, "match.max-players", 8, 2, 8);
+        b.minPlayers = intIn(src, warnings, "match.min-players", 4, 4, 8);
+        b.maxPlayers = intIn(src, warnings, "match.max-players", 8, 4, 8);
         if (b.maxPlayers < b.minPlayers) {
             warnings.add("match.max-players (" + b.maxPlayers + ") is lower than match.min-players ("
                     + b.minPlayers + "); raising max-players to " + b.minPlayers);
@@ -202,6 +240,7 @@ public final class ConfigModel {
         b.buildLobby = bool(src, warnings, "lobby.build", true);
         b.giveLobbyCompass = bool(src, warnings, "lobby.give-join-compass", true);
         b.proxyLobbyServer = proxyLobbyServer(src, warnings);
+        b.maxInstances = intIn(src, warnings, "network.max-instances", 8, 1, 64);
 
         b.roundTransitionSeconds = doubleIn(src, warnings, "timings.round-transition-seconds", 6.0, 0.5, 120);
         b.shrinkSeconds = doubleIn(src, warnings, "timings.shrink-seconds", 2.0, 0.1, 30);
@@ -404,6 +443,7 @@ public final class ConfigModel {
         boolean buildLobby;
         boolean giveLobbyCompass;
         String proxyLobbyServer;
+        int maxInstances;
         double roundTransitionSeconds;
         double shrinkSeconds;
         double announceSeconds;

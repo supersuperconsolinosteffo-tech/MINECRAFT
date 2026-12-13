@@ -10,15 +10,14 @@ package dev.maceroulette.core;
  *   <li>the configured maximum is never exceeded;</li>
  *   <li>a normal start needs {@code match.min-players};</li>
  *   <li>a forced start deliberately ignores that minimum, but never drops below
- *       {@link #ABSOLUTE_MINIMUM}: with a single participant there is no possible target, no
- *       assassin to draw and {@code MatchSession.winner()} would declare the winner instantly, so
- *       such a "match" would be a broken no-op rather than a game.</li>
+ *       {@link #ABSOLUTE_MINIMUM}: a forced start may bypass a higher configured minimum but never
+ *       the product's four-player floor.</li>
  * </ul>
  */
 public final class StartPolicy {
 
-    /** Smallest number of participants that can play a real round (one assassin, one target). */
-    public static final int ABSOLUTE_MINIMUM = 2;
+    /** Product rule: matches require at least four real players, including forced starts. */
+    public static final int ABSOLUTE_MINIMUM = 4;
 
     public enum Decision {
         /** The match may start. */
@@ -26,7 +25,7 @@ public final class StartPolicy {
         /** Nobody in the queue. */
         NO_PLAYERS,
         /** Fewer than {@link #ABSOLUTE_MINIMUM} players - a round could not be played. */
-        NEEDS_TWO,
+        NEEDS_FOUR,
         /** Below {@code match.min-players} and the start was not forced. */
         BELOW_MINIMUM,
         /** More players than {@code match.max-players}. */
@@ -53,7 +52,7 @@ public final class StartPolicy {
             return Decision.BELOW_MINIMUM;
         }
         if (queued < ABSOLUTE_MINIMUM) {
-            return Decision.NEEDS_TWO;
+            return Decision.NEEDS_FOUR;
         }
         return Decision.START;
     }

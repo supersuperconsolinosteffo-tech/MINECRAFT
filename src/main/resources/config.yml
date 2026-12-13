@@ -7,8 +7,7 @@
 match:
   # Minimum players required before the automatic countdown starts (4 = spec default).
   min-players: 4
-  # Hard cap. The game supports 2-8; the minigame is designed for 4-8 (clones are extra figures
-  # and never count towards this limit).
+  # Hard cap (4-8). Clones are extra figures and never count towards this limit.
   max-players: 8
   # Length of the start countdown in seconds.
   start-countdown-seconds: 30
@@ -68,6 +67,8 @@ network:
   # BungeeCord plugin-message channel). Leave blank for standalone/local-lobby operation.
   # The plugin only sends the standard Connect request; it accepts no inbound plugin messages.
   lobby-server: ""
+  # Maximum independent match regions on this Paper JVM (not separate servers).
+  max-instances: 8
 
 timings:
   # Pause between "the attack failed" and the next round.

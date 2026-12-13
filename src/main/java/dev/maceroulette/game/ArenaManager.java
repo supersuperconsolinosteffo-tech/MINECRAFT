@@ -29,23 +29,33 @@ import org.bukkit.block.data.BlockData;
 public final class ArenaManager {
 
     private final MaceRoulettePlugin plugin;
+    private final int instanceId;
     private final Map<BlockRole, BlockData> roleData = new EnumMap<>(BlockRole.class);
     private BlockJournal journal;
     private boolean built;
     private double currentRadius;
 
     public ArenaManager(MaceRoulettePlugin plugin) {
+        this(plugin, 1);
+    }
+
+    public ArenaManager(MaceRoulettePlugin plugin, int instanceId) {
         this.plugin = plugin;
+        this.instanceId = instanceId;
     }
 
     private ConfigModel config() {
         return plugin.config();
     }
 
+    private File journalFile() {
+        return new File(plugin.getDataFolder(), instanceId == 1 ? "arena-journal.yml"
+                : "arena-journal-match-" + instanceId + ".yml");
+    }
+
     public void prepare() {
         buildPalette();
-        File file = new File(plugin.getDataFolder(), "arena-journal.yml");
-        journal = BlockJournal.load(file, plugin.getLogger());
+        journal = BlockJournal.load(journalFile(), plugin.getLogger());
         if (!journal.isEmpty()) {
             plugin.getLogger().warning("[arena] Found " + journal.size()
                     + " un-restored blocks from a previous run - restoring them now.");
@@ -135,7 +145,7 @@ public final class ArenaManager {
         }
         buildPalette();
         if (journal == null) {
-            journal = BlockJournal.load(new File(plugin.getDataFolder(), "arena-journal.yml"), plugin.getLogger());
+            journal = BlockJournal.load(journalFile(), plugin.getLogger());
         }
         ConfigModel cfg = config();
         int floorY = floorY();
@@ -231,7 +241,7 @@ public final class ArenaManager {
     /** Restores the world to exactly the state before the arena was generated. */
     public boolean restore() {
         if (journal == null) {
-            journal = BlockJournal.load(new File(plugin.getDataFolder(), "arena-journal.yml"), plugin.getLogger());
+            journal = BlockJournal.load(journalFile(), plugin.getLogger());
         }
         if (journal.isEmpty()) {
             built = false;

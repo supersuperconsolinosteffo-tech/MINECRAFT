@@ -28,12 +28,18 @@ public final class LobbyManager {
     private static final int LOBBY_RADIUS = 11;
 
     private final MaceRoulettePlugin plugin;
+    private final int instanceId;
     private final Logger logger;
     private BlockJournal journal;
     private boolean built;
 
     public LobbyManager(MaceRoulettePlugin plugin) {
+        this(plugin, 1);
+    }
+
+    public LobbyManager(MaceRoulettePlugin plugin, int instanceId) {
         this.plugin = plugin;
+        this.instanceId = instanceId;
         this.logger = plugin.getLogger();
     }
 
@@ -41,8 +47,18 @@ public final class LobbyManager {
         return plugin.config();
     }
 
+    private File journalFile() {
+        return new File(plugin.getDataFolder(), instanceId == 1 ? "lobby-journal.yml"
+                : "lobby-journal-match-" + instanceId + ".yml");
+    }
+
+    private File flagFile() {
+        return new File(plugin.getDataFolder(), instanceId == 1 ? "lobby-built.flag"
+                : "lobby-built-match-" + instanceId + ".flag");
+    }
+
     public void prepare() {
-        journal = BlockJournal.load(new File(plugin.getDataFolder(), "lobby-journal.yml"), logger);
+        journal = BlockJournal.load(journalFile(), logger);
         built = flagMatchesConfig();
     }
 
@@ -51,7 +67,7 @@ public final class LobbyManager {
      * deleted/reset while the flag survived - is treated as missing and rebuilt.
      */
     private boolean flagMatchesConfig() {
-        File flag = new File(plugin.getDataFolder(), "lobby-built.flag");
+        File flag = flagFile();
         if (!flag.isFile()) {
             return false;
         }
@@ -127,7 +143,7 @@ public final class LobbyManager {
             return true;
         }
         if (journal == null) {
-            journal = BlockJournal.load(new File(plugin.getDataFolder(), "lobby-journal.yml"), logger);
+            journal = BlockJournal.load(journalFile(), logger);
         }
         ConfigModel cfg = config();
         int y = (int) Math.floor(cfg.lobbyY) - 1;
@@ -209,7 +225,7 @@ public final class LobbyManager {
 
         journal.save();
         built = true;
-        File flag = new File(plugin.getDataFolder(), "lobby-built.flag");
+        File flag = flagFile();
         YamlConfiguration marker = new YamlConfiguration();
         marker.set("world", cfg.lobbyWorld);
         marker.set("x", cfg.lobbyX);
@@ -268,7 +284,7 @@ public final class LobbyManager {
     /** Restores the world where the lobby was built. */
     public boolean remove() {
         if (journal == null) {
-            journal = BlockJournal.load(new File(plugin.getDataFolder(), "lobby-journal.yml"), logger);
+            journal = BlockJournal.load(journalFile(), logger);
         }
         if (journal.isEmpty()) {
             return false;
@@ -276,7 +292,7 @@ public final class LobbyManager {
         int restored = journal.restore();
         journal.save();
         built = false;
-        File flag = new File(plugin.getDataFolder(), "lobby-built.flag");
+        File flag = flagFile();
         if (flag.isFile() && !flag.delete()) {
             logger.warning("[lobby] Could not delete lobby-built.flag");
         }

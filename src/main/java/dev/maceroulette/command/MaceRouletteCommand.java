@@ -17,7 +17,7 @@ import org.bukkit.entity.Player;
 /** {@code /maceroulette} - player commands plus the administrative setup toolkit. */
 public final class MaceRouletteCommand implements CommandExecutor, TabCompleter {
 
-    private static final List<String> PLAYER_SUBCOMMANDS = List.of("help", "join", "leave", "lobby", "info");
+    private static final List<String> PLAYER_SUBCOMMANDS = List.of("help", "join", "leave", "lobby", "playagain", "info");
     private static final List<String> ADMIN_SUBCOMMANDS = List.of("start", "forcestart", "stop", "reload",
             "setcenter", "setlobby", "setup", "buildarena", "resetarena", "buildlobby", "removelobby",
             "skindiag");
@@ -30,6 +30,13 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (sender instanceof Player player && plugin.matches() != null) {
+            var instance = plugin.matches().forPlayer(player);
+            if (instance != null && plugin.currentInstance() != instance) {
+                instance.run(() -> onCommand(sender, command, label, args));
+                return true;
+            }
+        }
         if (args.length == 0) {
             sendUsage(sender);
             return true;
@@ -39,6 +46,7 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             case "join" -> join(sender);
             case "leave" -> leave(sender);
             case "lobby" -> returnToLobby(sender);
+            case "playagain" -> playAgain(sender);
             case "swap" -> swap(sender);
             case "start" -> start(sender);
             case "forcestart", "fs" -> forceStart(sender);
@@ -69,7 +77,9 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             sender.sendMessage(plugin.messages().prefixed("swap.not-participant"));
             return;
         }
-        plugin.game().join(player);
+        if (plugin.matches().join(player, -1) == null) {
+            sender.sendMessage(plugin.messages().prefixed("join.full"));
+        }
     }
 
     private void leave(CommandSender sender) {
@@ -77,7 +87,21 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             sender.sendMessage(plugin.messages().prefixed("swap.not-participant"));
             return;
         }
-        plugin.game().leave(player);
+        plugin.matches().leave(player);
+    }
+
+    private void playAgain(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage(plugin.messages().prefixed("network.player-only"));
+            return;
+        }
+        if (!player.hasPermission("maceroulette.play")) {
+            sender.sendMessage(plugin.messages().prefixed("admin.no-permission"));
+            return;
+        }
+        if (plugin.matches().playAgain(player) == null) {
+            sender.sendMessage(plugin.messages().prefixed("join.full"));
+        }
     }
 
     private void returnToLobby(CommandSender sender) {
@@ -354,6 +378,7 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
                             "lworld", cfg.lobbyWorld)));
         }
         sender.sendMessage(plugin.messages().component("info.footer"));
+        sender.sendMessage(dev.maceroulette.util.Text.of("&bInstances: &f" + plugin.matches().statusSummary()));
         if (sender instanceof Player player) {
             player.sendMessage(dev.maceroulette.util.Text.of("&8arena built: &7" + plugin.arena().isBuilt()
                     + "&8, lobby generated: &7" + plugin.lobby().isBuilt()

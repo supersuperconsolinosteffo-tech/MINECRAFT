@@ -944,6 +944,11 @@ public final class Tests {
         check("defaults produce no warnings", warnings.isEmpty());
         checkEquals("default min players", 4, defaults.minPlayers);
         checkEquals("default max players", 8, defaults.maxPlayers);
+        checkEquals("default concurrent match limit", 8, defaults.maxInstances);
+        ConfigModel shifted = defaults.withInstanceOffset(160.0, -160.0);
+        checkNear("instance offset moves arena center", defaults.centerX + 160.0, shifted.centerX, 1e-9);
+        checkNear("instance offset moves local lobby with its match", defaults.lobbyZ - 160.0, shifted.lobbyZ, 1e-9);
+        checkEquals("instance offset preserves player cap", defaults.maxPlayers, shifted.maxPlayers);
         checkNear("default starting radius", 15.0, defaults.startingRadius, 1e-9);
         checkNear("default shrink per round", 1.0, defaults.shrinkPerRound, 1e-9);
         checkNear("default spawn radius is inset", 13.0, defaults.spawnRadiusFor(15.0), 1e-9);
@@ -959,7 +964,7 @@ public final class Tests {
         ConfigModel broken = ConfigModel.load(new MapSource(values), warnings);
         check("invalid values produce warnings", warnings.size() >= 5);
         check("min players falls back to the default", broken.minPlayers == 4);
-        check("max players is clamped to the supported range", broken.maxPlayers >= 2 && broken.maxPlayers <= 8);
+        check("max players is clamped to the supported range", broken.maxPlayers >= 4 && broken.maxPlayers <= 8);
         check("starting radius is clamped", broken.startingRadius <= 96 && broken.startingRadius >= 4);
         check("min radius never exceeds the starting radius", broken.minRadius <= broken.startingRadius);
         check("attack time is clamped to a positive value", broken.attackSeconds >= 5);
@@ -1362,11 +1367,11 @@ public final class Tests {
         checkEquals("a normal start refuses an empty queue", StartPolicy.Decision.NO_PLAYERS,
                 StartPolicy.evaluate(0, 4, 8, false));
 
-        checkEquals("forcestart accepts 3 queued with min 4", StartPolicy.Decision.START,
+        checkEquals("forcestart refuses 3 queued: minimum four is absolute", StartPolicy.Decision.NEEDS_FOUR,
                 StartPolicy.evaluate(3, 4, 8, true));
-        checkEquals("forcestart accepts exactly 2 players (one assassin, one target)",
-                StartPolicy.Decision.START, StartPolicy.evaluate(2, 4, 8, true));
-        checkEquals("forcestart refuses a single player", StartPolicy.Decision.NEEDS_TWO,
+        checkEquals("forcestart refuses 2 queued: minimum four is absolute", StartPolicy.Decision.NEEDS_FOUR,
+                StartPolicy.evaluate(2, 4, 8, true));
+        checkEquals("forcestart refuses a single player", StartPolicy.Decision.NEEDS_FOUR,
                 StartPolicy.evaluate(1, 4, 8, true));
         checkEquals("forcestart never starts an empty match", StartPolicy.Decision.NO_PLAYERS,
                 StartPolicy.evaluate(0, 8, 8, true));
@@ -1388,7 +1393,7 @@ public final class Tests {
                 true, StartPolicy.isBelowConfiguredMinimum(2, 4));
         checkEquals("a full start is not flagged as forced",
                 false, StartPolicy.isBelowConfiguredMinimum(4, 4));
-        checkEquals("the absolute minimum is two players", 2, StartPolicy.ABSOLUTE_MINIMUM);
+        checkEquals("the absolute minimum is four players", 4, StartPolicy.ABSOLUTE_MINIMUM);
     }
 
     // ------------------------------------------------------------------ attack raycast

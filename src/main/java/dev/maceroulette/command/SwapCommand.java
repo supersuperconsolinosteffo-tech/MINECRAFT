@@ -18,6 +18,13 @@ public final class SwapCommand implements CommandExecutor {
     @Override
     public boolean onCommand(CommandSender sender, Command command,
                              String label, String[] args) {
+        if (sender instanceof Player scopedPlayer && plugin.matches() != null) {
+            var instance = plugin.matches().forPlayer(scopedPlayer);
+            if (instance != null && plugin.currentInstance() != instance) {
+                instance.run(() -> onCommand(sender, command, label, args));
+                return true;
+            }
+        }
         if (!(sender instanceof Player player)) {
             sender.sendMessage(plugin.messages().prefixed("swap.not-participant"));
             return true;

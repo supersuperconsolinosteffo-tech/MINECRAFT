@@ -125,7 +125,7 @@ public final class CloneManager {
         stopTicking();
         ConfigModel cfg = plugin.config();
         int interval = Math.max(1, cfg.cloneUpdateIntervalTicks);
-        task = plugin.getServer().getScheduler().runTaskTimer(plugin, this::tick, 1L, interval);
+        task = plugin.getServer().getScheduler().runTaskTimer(plugin, plugin.bindTask(this::tick), 1L, interval);
     }
 
     public void stopTicking() {

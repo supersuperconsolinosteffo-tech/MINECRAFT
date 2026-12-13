@@ -62,13 +62,13 @@ public final class MaceManager {
 
     private void startIdleRotation() {
         cancelTask("idle");
-        BukkitTask task = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> {
+        BukkitTask task = plugin.getServer().getScheduler().runTaskTimer(plugin, plugin.bindTask(() -> {
             if (centerDisplay == null || !centerDisplay.isValid()) {
                 return;
             }
             float yaw = (centerDisplay.getLocation().getYaw() + 4.0f) % 360.0f;
             centerDisplay.setRotation(yaw, -20.0f);
-        }, 1L, 2L);
+        }), 1L, 2L);
         tasks.put("idle", task);
     }
 
@@ -110,7 +110,7 @@ public final class MaceManager {
         displayEntities.add(display.getUniqueId());
         final int totalTicks = Math.max(2, (int) Math.round(seconds * 20.0));
 
-        animationTask = plugin.getServer().getScheduler().runTaskTimer(plugin, new Runnable() {
+        animationTask = plugin.getServer().getScheduler().runTaskTimer(plugin, plugin.bindTask(new Runnable() {
             private int tick;
 
             @Override
@@ -153,7 +153,7 @@ public final class MaceManager {
                     onComplete.run();
                 }
             }
-        }, 1L, 1L);
+        }), 1L, 1L);
     }
 
     private static double easeInOut(double t) {
