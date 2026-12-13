@@ -233,6 +233,7 @@ async function selectMenuItem(bot, slot, expectedName) {
     rcon.close();
     setTimeout(() => process.exit(L.summary() ? 0 : 1), 600);
   } catch (error) {
+    console.log(`::error title=Multi-match suite fatal::${String(error).replace(/%/g, '%25').replace(/[\r\n]/g, ' ')}`);
     console.error('FATAL', error);
     for (const bot of Object.values(bots)) { try { bot.quit(); } catch (ignored) { } }
     try { rcon.close(); } catch (ignored) { }

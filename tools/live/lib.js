@@ -189,6 +189,11 @@ const results = [];
 function record(name, ok, detail) {
   results.push({ name, ok, detail });
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
+  if (!ok) {
+    const commandSafe = (value) => String(value || '').replace(/%/g, '%25')
+      .replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+    console.log(`::error title=Live Paper acceptance failed::${commandSafe(name)} — ${commandSafe(detail)}`);
+  }
 }
 function summary() {
   const passed = results.filter((r) => r.ok).length;
