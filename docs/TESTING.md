@@ -2,7 +2,22 @@
 
 ## Mace Roulette 1.3.1 validation status (2026-12-13)
 
-The 1.3.1 code and disposable Paper 1.21.1 build 128 integration workflow are prepared, but the workflow has not yet completed. Build, headless, multi-match real-client, lifecycle/restart, Citizens, clean-install, and artifact/checksum results are **pending**; do not treat configured jobs as passed tests. The reset-retry cancellation regression is exercised by the live Paper probe over a delayed retry window.
+## 1.3.1 executed validation — 2026-12-13
+
+GitHub Actions run [49102248008](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/49102248008), commit `a676ba1cff597ff421362c4365a30aa682b6c3ad`, completed successfully (both `paper-plugin` and `paper-live` jobs green).
+
+- Java 21 / ECJ build: **passed**; 75 classes packaged; JAR descriptor verified as 1.3.1.
+- Headless suite: **364 passed, 0 failed**.
+- Resource/permission consistency and JAR verification: **passed**.
+- Reproducible JAR and release ZIP checksums: **passed** in CI; the candidate artifact was uploaded. A fresh local build/package and checksum verification also passed. The release JAR is 229,413 bytes (SHA-256 `82c3be18f626d43416d713ee87d573b939a1e791ac3deb451a4ab2a3f9284f70`). The ZIP SHA-256 is recorded in the external `release/SHA256SUMS-1.3.1.txt` file; it is intentionally not embedded in the ZIP itself.
+- Disposable real Paper: **Paper 1.21.1 build 128**, fetched from the official PaperMC Fill v3 API; the official SHA-256 was checked: `4dab63990686350dbf713f9044991f112cebadb64a44865cd79a5a750b820d91`.
+- Clean install from the versioned release ZIP: **passed**. The disposable server booted standalone with no proxy or Citizens, generated its plugin configuration, followed the documented setup flow, and ran the protocol-client suites.
+- Real-client multi-match acceptance: **passed**. This included lobby compass/sidebar and selectors, concurrent isolated matches, cross-match damage protection, per-match swap inventory, disconnect/reconnect routing, independent cleanup and reuse, Play Again allocation, eight-player capacity/ninth-player rejection, and the failed-cleanup/reset-barrier recovery probe (including the delayed stale-retry regression window).
+- Real-smash/end-to-next-match regression: **passed**.
+- Active-match shutdown, actual Paper restart, inventory recovery, game-item cleanup, and WAITING reallocation: **passed** with protocol clients.
+- Optional Citizens: **not validated**. The best-effort Citizens artifact acquisition step did not succeed; the install/runtime tests were skipped, and the core-only Paper suites remained green. Citizens stays optional and no compatibility claim is made.
+
+Run logs and Paper metadata were uploaded to the workflow run. The historical 1.3.0 release ZIP and its checksum file were not overwritten.
 
 ## Mace Roulette 1.3.0 release verification (2026-12-13)
 

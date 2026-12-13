@@ -6,7 +6,7 @@
 - Extend disposable Paper protocol-client coverage for countdown/selector admission, concurrent match isolation, cross-match damage, independent reuse, capacity, the RESETTING/COMPLETE allocation barrier, failed cleanup recovery, and restart inventory restoration.
 - Add a test-only Paper probe plugin (never included in the product JAR) for deterministic real-server cleanup failure/retry checks.
 - Add optional Citizens runtime coverage; Citizens remains an optional, best-effort dependency.
-- Validation status: pending the GitHub Actions disposable Paper run. No live results are claimed until that run completes.
+- Validation: GitHub Actions run 49102248008 passed build, 364 headless assertions, clean install, real-client multi-match and shutdown/restart suites on disposable Paper 1.21.1 build 128. Citizens artifact acquisition did not complete, so its optional runtime test was skipped; see `docs/TESTING.md`.
 
 ## 1.3.0 — Multi-match runtime and owner-ready release (2026-12-13)
 

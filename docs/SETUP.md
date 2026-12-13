@@ -75,4 +75,4 @@ Core play works with no optional plugins. Refer to [`OPTIONAL_INTEGRATIONS.md`](
 
 ## Testing caveat
 
-This repository includes headless tests and a disposable Paper integration workflow that provisions its own server and clients. For version 1.3.1, the workflow result is pending; do not treat it as validated until the executed run and its uploaded logs are reviewed. Never use a live production world just to test the plugin.
+This repository includes headless tests and a disposable Paper integration workflow that provisions its own server and clients. Mace Roulette 1.3.1 passed its headless suite and core real-client Paper 1.21.1 build 128 acceptance suites; optional Citizens runtime validation was skipped. See [`TESTING.md`](TESTING.md) for run details. Never use a live production world just to test the plugin.

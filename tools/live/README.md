@@ -23,4 +23,4 @@ The multi-match suite now follows the owner setup steps itself (`/mr setlobby`, 
 
 ## What CI does not silently claim
 
-A job is only marked green when its executed tests pass. The Citizens step is best-effort because Citizens publishes development builds from its own Jenkins service; the job records a skip if that external artifact host cannot be reached. Logs identify whether the integration was active. Test output artifacts retain the Paper logs and expected runtime checksum.
+A job is only marked green when its executed core tests pass. Citizens artifact acquisition and integration are optional: if acquisition does not complete, runtime tests are skipped and the summary makes no compatibility claim. Logs identify whether the integration was active. Test output artifacts retain the Paper logs and Paper API metadata.

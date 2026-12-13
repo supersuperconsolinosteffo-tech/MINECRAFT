@@ -294,7 +294,7 @@ jobs:
         run: node tools/live/citizens_optional.js
       - name: Record optional Citizens environment limitation
         if: steps.citizens-download.outcome != 'success'
-        run: echo 'Citizens Jenkins artifact was not reachable from GitHub Actions; standalone Paper tests still ran.' >> "$GITHUB_STEP_SUMMARY"
+        run: echo 'Optional Citizens artifact acquisition did not complete; Citizens runtime tests were skipped. Core standalone Paper integration tests still ran. No Citizens compatibility claim is made.' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload Paper logs and runtime checksums
         if: always()
         uses: actions/upload-artifact@v4

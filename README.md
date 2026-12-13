@@ -62,7 +62,7 @@ python3 tools/consistency_check.py
 python3 tools/verify_jar.py dist/MaceRoulette-1.3.1.jar dev.maceroulette.MaceRoulettePlugin
 ```
 
-The project includes headless tests for pure game rules, allocation policy, and state transitions, plus disposable Paper protocol-client suites for concurrent-match isolation, selector/capacity rules, cleanup recovery, and restart restoration. GitHub Actions provisions a pinned Paper 1.21.1 build and a test-only probe; these tests run only on the disposable offline-mode server. **1.3.1 validation is pending** until that workflow completes; see [`docs/TESTING.md`](docs/TESTING.md). Do not interpret a configured workflow as a passed result.
+The project includes headless tests for pure game rules, allocation policy, and state transitions, plus disposable Paper protocol-client suites for concurrent-match isolation, selector/capacity rules, cleanup recovery, and restart restoration. GitHub Actions provisions pinned Paper 1.21.1 build 128 and a test-only probe; the complete 1.3.1 headless and core live Paper suites passed on the isolated offline-mode server. Citizens runtime coverage was skipped because its optional artifact acquisition did not complete. See [`docs/TESTING.md`](docs/TESTING.md) for the exact run and limits.
 
 ## Project docs
 
