@@ -16,8 +16,15 @@ const clean = (s) => s.replace(/§./g, '').replace(/\u0000/g, '');
 
 function rcon() {
   let id = 0; const pending = new Map(); let buf = Buffer.alloc(0); let ready = false;
+  let authId = null;
+  let resolveAuth; let rejectAuth;
+  const authenticated = new Promise((resolve, reject) => {
+    resolveAuth = resolve;
+    rejectAuth = reject;
+  });
   const sock = net.createConnection({ host: HOST, port: RCON_PORT });
-  sock.on('connect', () => send(3, RCON_PASS));
+  sock.on('connect', () => { authId = send(3, RCON_PASS); });
+  sock.on('error', (error) => { if (!ready) rejectAuth(error); });
   sock.on('data', (chunk) => {
     buf = Buffer.concat([buf, chunk]);
     while (buf.length >= 4) {
@@ -26,7 +33,15 @@ function rcon() {
       const body = buf.subarray(8, 4 + len - 2).toString('utf8');
       const rid = buf.readInt32LE(4);
       buf = buf.subarray(4 + len);
-      if (!ready) { ready = true; continue; }
+      if (!ready) {
+        if (rid === -1) {
+          rejectAuth(new Error(`RCON authentication failed: ${body}`));
+        } else if (rid === authId) {
+          ready = true;
+          resolveAuth();
+        }
+        continue;
+      }
       const cb = pending.get(rid); pending.delete(rid); if (cb) cb(body);
     }
   });
@@ -40,10 +55,13 @@ function rcon() {
     return id;
   }
   return {
-    cmd: (c) => new Promise((res) => {
-      const r = send(2, c); pending.set(r, res);
-      setTimeout(() => { if (pending.has(r)) { pending.delete(r); res('<timeout>'); } }, 8000);
-    }),
+    cmd: async (c) => {
+      await authenticated;
+      return new Promise((res) => {
+        const r = send(2, c); pending.set(r, res);
+        setTimeout(() => { if (pending.has(r)) { pending.delete(r); res('<timeout>'); } }, 8000);
+      });
+    },
     close: () => sock.end(),
   };
 }
