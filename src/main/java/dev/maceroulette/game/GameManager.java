@@ -913,9 +913,14 @@ public final class GameManager {
                 continue; // stays pending and is restored when the player rejoins
             }
             plugin.playerStates().restore(player);
-            if (plugin.lobby().isBuilt()) {
-                // The generated lobby is the safe return point; without one the snapshot location
-                // (already restored above) stays authoritative.
+            if (plugin.proxyTransfer().isConfigured()) {
+                // Outbound-only transfer of this authenticated player; no client/proxy message is
+                // accepted by the plugin.
+                if (!plugin.proxyTransfer().connectToLobby(player) && plugin.lobby().isBuilt()) {
+                    plugin.lobby().teleport(player);
+                }
+            } else if (plugin.lobby().isBuilt()) {
+                // Standalone fallback: the generated local lobby remains authoritative.
                 plugin.lobby().teleport(player);
             }
         }
@@ -998,9 +1003,12 @@ public final class GameManager {
         if (plugin.playerStates().has(uuid)) {
             // The player was part of an earlier match and left before it ended.
             plugin.playerStates().restore(player);
-            if (plugin.lobby().isBuilt()) {
-                // The generated lobby is the safe return point; without one the snapshot location
-                // (already restored above) stays authoritative.
+            if (plugin.proxyTransfer().isConfigured()) {
+                if (!plugin.proxyTransfer().connectToLobby(player) && plugin.lobby().isBuilt()) {
+                    plugin.lobby().teleport(player);
+                }
+            } else if (plugin.lobby().isBuilt()) {
+                // Standalone fallback: the generated local lobby remains authoritative.
                 plugin.lobby().teleport(player);
             }
         } else if (plugin.config().giveLobbyCompass) {

@@ -1,46 +1,20 @@
-# Mace Roulette Network — Phase 0 Documentation
+# Mace Roulette network redesign work
 
-**Status: PROPOSAL — awaiting review and approval. No implementation has started.**
+This directory contains both the earlier planning material and the current source-level review. The old Phase-0 documents remain available as historical planning artifacts; they are not proof that the proposed multi-instance architecture was implemented.
 
-This directory is the complete Phase 0 output: preservation, research, audit, architecture, roadmap,
-test plan and open decisions. It contains **documentation only** — no gameplay code was modified, no
-dependencies were changed, and the stable game is untouched and unchanged (verified: headless suite
-still 341/0, `git status` clean for all gameplay paths).
+## Current branch status
 
-## Read in this order
+The checked-in game is still the 1.2.5-era single-match Paper implementation. This branch has added a narrow, outbound-only standard proxy `Connect` adapter and its configuration/tests. It has **not** delivered multi-match support, a lobby add-on, Play Again, or a ready-to-install network package. See [ARCHITECTURE_REDESIGN.md](ARCHITECTURE_REDESIGN.md) for exact scope and acceptance gaps.
 
-| # | Document | What it answers |
-| --- | --- | --- |
-| 1 | [RESEARCH.md](RESEARCH.md) | How established networks actually work, what BedWars1058's code shows, what the licensing constraints are. Every claim tagged **[DOC] / [CODE] / [OBS] / [INF]**. |
-| 2 | [CODEBASE_AUDIT.md](CODEBASE_AUDIT.md) | What the existing 10,091 LOC actually does, what is reusable, what must be rescoped, and the exact list of cross-match interference points. |
-| 3 | [ARCHITECTURE.md](ARCHITECTURE.md) | The recommended design: `MatchInstance`, deterministic allocation, world-per-instance isolation, audience model, 10 lifecycle diagrams. |
-| 4 | [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) | Nine ordered phases, dependencies, milestones, exit criteria. |
-| 5 | [TEST_PLAN.md](TEST_PLAN.md) | Functional, concurrency, failure and performance tests with numeric acceptance criteria. |
-| 6 | [OPEN_DECISIONS.md](OPEN_DECISIONS.md) | Seven decisions; six have recommendations, **one genuinely blocks** (§7, branch model). |
+The user's premise about a custom Velocity module, TCP control listener, shared network secret, and private Docker DNS does not match the current tracked repository: no such implementation is present here. The separate repo `MULTI-ARENA` is not part of this checkout and was not modified.
 
-## The three things to read if you read nothing else
+## Reading order
 
-1. **The stable branch is not `main`.** Stable is `arena/b0bfdf42-minecraft` @ `c3d6c8f`, already
-   pushed. `main` contains one file. → OPEN_DECISIONS §7 (blocking).
-2. **Multi-match is a rescoping, not a rewrite.** The gameplay engine is sound; the problem is that
-   every subsystem is a process-wide singleton, and 9 places broadcast to the entire server. →
-   CODEBASE_AUDIT §3, §5.
-3. **Worlds are not enough for isolation.** Our clones are raw packets that bypass Bukkit's entity
-   tracking, so separating matches into different worlds does **not** stop one match's clones
-   appearing for another's players. Only explicit per-match audiences do. → ARCHITECTURE §9.4.
+1. [BEDWARS1058_COMPARISON.md](BEDWARS1058_COMPARISON.md) — actual BedWars1058 source paths, lifecycle, BUNGEE mode, `BedWarsProxy` boundary, sockets, lobby integration, licensing.
+2. [ARCHITECTURE_REDESIGN.md](ARCHITECTURE_REDESIGN.md) — selected communication shape, security boundaries, implemented changes and outstanding work.
+3. [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) — previous proposed engineering sequence (planning document only).
+4. [ARCHITECTURE.md](ARCHITECTURE.md), [CODEBASE_AUDIT.md](CODEBASE_AUDIT.md), [TEST_PLAN.md](TEST_PLAN.md), [OPEN_DECISIONS.md](OPEN_DECISIONS.md) — earlier detailed proposal/audit. Treat branch names, repository-state snapshots, and claimed test counts in these as historical context, not facts about this active branch. Current checkout truth is `git status`, source, and `dist/MaceRoulette-1.2.5.jar`.
 
-## Preservation snapshot
+## Existing release artifact
 
-| Item | Value |
-| --- | --- |
-| Stable branch | `arena/b0bfdf42-minecraft` |
-| Stable commit | `c3d6c8f36b1a7097c01c90baa3d3b8c31c3f3753` |
-| Remote | `origin/arena/b0bfdf42-minecraft` — identical, 0 ahead / 0 behind |
-| Working tree | clean (this documentation commit aside) |
-| `main` | `afeaf4e` — 1 file, **not** the stable branch |
-| `feature/mace-roulette-network` | **not created** — outside this session's permitted branches (OPEN_DECISIONS §7) |
-
-## What happens next
-
-Nothing, until the architecture and roadmap are approved. Then Phase P1 begins
-(IMPLEMENTATION_ROADMAP), whose first job is to make the refactor safe before any behaviour changes.
+The last checked-in jar is `dist/MaceRoulette-1.2.5.jar`, 61 class files, SHA-256 `da5b1f960baa964a248ebd71de632b575697bf9efc14aae891dbbb85ac5dc556`. It predates the source changes in this branch. This environment currently has no Java executable, so the changed code has not yet been compiled or packaged into a replacement jar here. Do not install the old jar expecting `/mr lobby` changes.

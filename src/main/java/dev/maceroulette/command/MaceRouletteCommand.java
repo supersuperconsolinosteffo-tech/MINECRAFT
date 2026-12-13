@@ -17,7 +17,7 @@ import org.bukkit.entity.Player;
 /** {@code /maceroulette} - player commands plus the administrative setup toolkit. */
 public final class MaceRouletteCommand implements CommandExecutor, TabCompleter {
 
-    private static final List<String> PLAYER_SUBCOMMANDS = List.of("help", "join", "leave", "info");
+    private static final List<String> PLAYER_SUBCOMMANDS = List.of("help", "join", "leave", "lobby", "info");
     private static final List<String> ADMIN_SUBCOMMANDS = List.of("start", "forcestart", "stop", "reload",
             "setcenter", "setlobby", "setup", "buildarena", "resetarena", "buildlobby", "removelobby",
             "skindiag");
@@ -38,6 +38,7 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
         switch (sub) {
             case "join" -> join(sender);
             case "leave" -> leave(sender);
+            case "lobby" -> returnToLobby(sender);
             case "swap" -> swap(sender);
             case "start" -> start(sender);
             case "forcestart", "fs" -> forceStart(sender);
@@ -77,6 +78,35 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             return;
         }
         plugin.game().leave(player);
+    }
+
+    private void returnToLobby(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage(plugin.messages().prefixed("network.player-only"));
+            return;
+        }
+        if (!player.hasPermission("maceroulette.play")) {
+            sender.sendMessage(plugin.messages().prefixed("admin.no-permission"));
+            return;
+        }
+        // Leaving a live match is treated as a normal forfeit/elimination before transfer.
+        if (plugin.game().isQueued(player) || plugin.game().isParticipant(player)) {
+            plugin.game().leave(player);
+        }
+        if (plugin.proxyTransfer().isConfigured()) {
+            // Tell the player before sending the transfer request; the connection may close
+            // immediately after the proxy processes it.
+            plugin.ui().send(player, "network.returning", "server", plugin.config().proxyLobbyServer);
+            if (plugin.proxyTransfer().connectToLobby(player)) {
+                return;
+            }
+        }
+        if (plugin.lobby().isBuilt()) {
+            plugin.lobby().teleport(player);
+            plugin.ui().send(player, "network.local-return");
+        } else {
+            plugin.ui().send(player, "network.not-configured");
+        }
     }
 
     private void swap(CommandSender sender) {

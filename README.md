@@ -46,6 +46,7 @@ Full step-by-step instructions, world requirements and troubleshooting:
 |---|---|---|
 | `/maceroulette join` (`/mr join`) | players | join the queue |
 | `/maceroulette leave` | players | leave the queue |
+| `/maceroulette lobby` | players | forfeit/leave and return via configured proxy lobby, or local lobby (source change in redesign branch; not in the currently shipped 1.2.5 jar) |
 | `/maceroulette info` | everyone | state, queue, alive count, round, radius, clone renderer, coordinates |
 | `/maceroulette help` | everyone | usage |
 | right-click the **CLONE SWAP** item | players in a match | exchange places with your clone, **once per match** (the item is used up) |
@@ -119,9 +120,15 @@ All player-facing text lives in `plugins/MaceRoulette/messages.yml` (109 keys).
 
 Full reference: **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)**.
 
+## Network redesign work (branch status)
+
+The current checked-in release remains `dist/MaceRoulette-1.2.5.jar`. Source in this redesign branch adds a validated, outbound-only standard proxy `Connect` transfer for `/maceroulette lobby` and match-end return, but this checkout has not yet been rebuilt into a new jar. The current artifact therefore does **not** contain that source change. The complete source comparison, security boundary, and explicit unfinished acceptance work are in [`docs/network/`](docs/network/README.md); proxy setup notes are in [`docs/SETUP.md`](docs/SETUP.md).
+
+This is not yet the requested complete multi-match package: simultaneous matches, lobby NPC/GUI add-on, Play Again, persistent rejoin, and integration tests remain outstanding.
+
 ## Build from source
 
-The compiled plugin is committed at `dist/MaceRoulette-1.2.5.jar`. To rebuild:
+The last compiled plugin is committed at `dist/MaceRoulette-1.2.5.jar`. To rebuild:
 
 ```bash
 JAVA=/path/to/java21/bin/java ./build.sh          # compiles src/main/java + packages dist/*.jar

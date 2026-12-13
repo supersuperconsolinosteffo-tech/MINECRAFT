@@ -63,6 +63,12 @@ lobby:
   # Give a "Join Mace Roulette" compass to players standing in the lobby.
   give-join-compass: true
 
+network:
+  # Optional registered server name on a BungeeCord-compatible proxy (Velocity can enable its
+  # BungeeCord plugin-message channel). Leave blank for standalone/local-lobby operation.
+  # The plugin only sends the standard Connect request; it accepts no inbound plugin messages.
+  lobby-server: ""
+
 timings:
   # Pause between "the attack failed" and the next round.
   round-transition-seconds: 6.0

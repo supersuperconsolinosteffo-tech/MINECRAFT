@@ -17,6 +17,7 @@ import dev.maceroulette.game.PlayerStateManager;
 import dev.maceroulette.game.SwapManager;
 import dev.maceroulette.listener.ConnectionListener;
 import dev.maceroulette.listener.MatchListener;
+import dev.maceroulette.network.ProxyTransfer;
 import dev.maceroulette.ui.UIManager;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -42,6 +43,7 @@ public final class MaceRoulettePlugin extends JavaPlugin {
     private SwapManager swaps;
     private EliminationManager eliminations;
     private GameManager game;
+    private ProxyTransfer proxyTransfer;
 
     @Override
     public void onEnable() {
@@ -54,6 +56,7 @@ public final class MaceRoulettePlugin extends JavaPlugin {
 
         configManager = new ConfigManager(this);
         ConfigModel config = configManager.load();
+        proxyTransfer = new ProxyTransfer(this);
         ui = new UIManager(this, messages, config);
 
         playerStates = new PlayerStateManager();
@@ -116,6 +119,8 @@ public final class MaceRoulettePlugin extends JavaPlugin {
                 + " | integration: " + clones.skinStatus());
         getLogger().info("Players: " + config.minPlayers + "-" + config.maxPlayers
                 + ", swaps " + (config.swapEnabled ? "enabled" : "disabled"));
+        getLogger().info("Proxy lobby transfer: " + (config.proxyLobbyServer.isEmpty()
+                ? "disabled (local lobby)" : "configured via standard BungeeCord Connect channel"));
     }
 
     /** Reloads config.yml + messages.yml and reapplies everything that is safe to change live. */
@@ -200,5 +205,9 @@ public final class MaceRoulettePlugin extends JavaPlugin {
 
     public GameManager game() {
         return game;
+    }
+
+    public ProxyTransfer proxyTransfer() {
+        return proxyTransfer;
     }
 }

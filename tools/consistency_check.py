@@ -53,7 +53,7 @@ def main():
     plugin_yaml = read(os.path.join(RES, 'plugin.yml'))
 
     config_model = read(os.path.join(SRC, 'dev', 'maceroulette', 'core', 'ConfigModel.java'))
-    used_config = set(re.findall(r'"((?:match|arena|lobby|timings|swap|clones|combat|items|ui)\.[a-zA-Z0-9.-]+)"',
+    used_config = set(re.findall(r'"((?:match|arena|lobby|network|timings|swap|clones|combat|items|ui)\.[a-zA-Z0-9.-]+)"',
                                  config_model))
     missing_config = sorted(k for k in used_config if k not in config_yaml)
     if missing_config:
@@ -61,7 +61,7 @@ def main():
                         + ', '.join(missing_config))
     unused_config = sorted(k for k in config_yaml
                            if not k.startswith(('arena.materials', 'match', 'arena', 'lobby',
-                                                'timings', 'swap', 'clones', 'combat', 'items', 'ui')))
+                                                'network', 'timings', 'swap', 'clones', 'combat', 'items', 'ui')))
     if unused_config:
         problems.append('top level config keys outside the known groups: ' + ', '.join(unused_config))
 

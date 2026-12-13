@@ -48,7 +48,11 @@ public final class Messages {
         DEFAULTS.put("leave.not-in", "&cYou are not in the queue.");
         DEFAULTS.put("leave.running", "&cYou cannot leave while the match is running.");
         DEFAULTS.put("queue.waiting", "&7Waiting for players &8(&f{current}/{max}&8)");
-        DEFAULTS.put("countdown.start", "&bMatch starting in &f{seconds}s &7- &f{current}&7 players ready.");
+        DEFAULTS.put("network.player-only", "&cThis command can only be used by a player.");
+        DEFAULTS.put("network.returning", "&aSending you to lobby server &f{server}&a...");
+        DEFAULTS.put("network.local-return", "&aReturned to the local lobby.");
+        DEFAULTS.put("network.not-configured", "&cNo proxy lobby is configured and no local lobby is available.");
+        DEFAULTS.put("countdown.start",  "&bMatch starting in &f{seconds}s &7- &f{current}&7 players ready.");
         DEFAULTS.put("countdown.tick", "&7Starting in &f{seconds}&7...");
         DEFAULTS.put("countdown.cancelled", "&cNot enough players - countdown cancelled.");
         DEFAULTS.put("match.start", "&b&lMACE ROULETTE &8- &f{players} players&7. One mace. One chance.");
@@ -145,7 +149,7 @@ public final class Messages {
         DEFAULTS.put("sign.swap-3", "&7per match.");
         DEFAULTS.put("sign.clone-1", "&7Mirrors follow");
         DEFAULTS.put("sign.clone-2", "&7their player.");
-        DEFAULTS.put("admin.usage", "&7Usage: &f/maceroulette &7<join|leave|start|forcestart|stop|reload|setcenter|setlobby|setup|buildarena|resetarena|buildlobby|info>");
+        DEFAULTS.put("admin.usage", "&7Usage: &f/maceroulette &7<join|leave|lobby|start|forcestart|stop|reload|setcenter|setlobby|setup|buildarena|resetarena|buildlobby|info>");
         DEFAULTS.put("admin.unknown-subcommand", "&cUnknown subcommand &f{arg}&c.");
     }
 

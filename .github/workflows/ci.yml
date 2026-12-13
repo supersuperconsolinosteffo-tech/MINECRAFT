@@ -1,0 +1,35 @@
+name: Build and test
+
+on:
+  push:
+    branches:
+      - 'arena/8d4c7760-minecraft'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paper-plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build reproducible Paper plugin
+        run: ./build.sh
+      - name: Run server-independent test suite
+        run: ./tools/run-tests.sh
+      - name: Check bundled resources and permissions
+        run: python3 tools/consistency_check.py
+      - name: Verify plugin jar
+        run: python3 tools/verify_jar.py dist/MaceRoulette-1.2.5.jar dev.maceroulette.MaceRoulettePlugin
+      - name: Verify reproducible output checksum
+        run: |
+          sha256sum dist/MaceRoulette-1.2.5.jar | tee dist/SHA256SUMS
+          ./build.sh
+          sha256sum --check dist/SHA256SUMS

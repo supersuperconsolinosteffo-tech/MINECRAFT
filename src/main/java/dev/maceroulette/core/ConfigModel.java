@@ -53,6 +53,9 @@ public final class ConfigModel {
     public final boolean buildLobby;
     public final boolean giveLobbyCompass;
 
+    // network: optional proxy destination; blank keeps the standalone local-lobby behaviour
+    public final String proxyLobbyServer;
+
     // timings (seconds)
     public final double roundTransitionSeconds;
     public final double shrinkSeconds;
@@ -115,6 +118,7 @@ public final class ConfigModel {
         this.lobbyPitch = b.lobbyPitch;
         this.buildLobby = b.buildLobby;
         this.giveLobbyCompass = b.giveLobbyCompass;
+        this.proxyLobbyServer = b.proxyLobbyServer;
         this.roundTransitionSeconds = b.roundTransitionSeconds;
         this.shrinkSeconds = b.shrinkSeconds;
         this.announceSeconds = b.announceSeconds;
@@ -197,6 +201,7 @@ public final class ConfigModel {
         b.lobbyPitch = (float) doubleIn(src, warnings, "lobby.pitch", 0.0, -90, 90);
         b.buildLobby = bool(src, warnings, "lobby.build", true);
         b.giveLobbyCompass = bool(src, warnings, "lobby.give-join-compass", true);
+        b.proxyLobbyServer = proxyLobbyServer(src, warnings);
 
         b.roundTransitionSeconds = doubleIn(src, warnings, "timings.round-transition-seconds", 6.0, 0.5, 120);
         b.shrinkSeconds = doubleIn(src, warnings, "timings.shrink-seconds", 2.0, 0.1, 30);
@@ -305,6 +310,20 @@ public final class ConfigModel {
         return value.trim();
     }
 
+    private static String proxyLobbyServer(ConfigSource src, List<String> warnings) {
+        String value = src.getString("network.lobby-server", "");
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        String normalized = value.trim();
+        if (!dev.maceroulette.network.ProxyServerName.isValid(normalized)) {
+            warnings.add("Invalid value for 'network.lobby-server': expected a proxy server label "
+                    + "(letters, digits, '_' or '-'; no address/port). Remote lobby transfer is disabled.");
+            return "";
+        }
+        return normalized;
+    }
+
     private static String material(ConfigSource src, List<String> warnings, String path, String fallback) {
         String value = src.getString(path, fallback);
         if (value == null || value.isBlank()) {
@@ -384,6 +403,7 @@ public final class ConfigModel {
         float lobbyPitch;
         boolean buildLobby;
         boolean giveLobbyCompass;
+        String proxyLobbyServer;
         double roundTransitionSeconds;
         double shrinkSeconds;
         double announceSeconds;

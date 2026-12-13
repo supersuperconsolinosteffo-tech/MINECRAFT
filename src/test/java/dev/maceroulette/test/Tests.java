@@ -15,9 +15,14 @@ import dev.maceroulette.core.SpawnPoint;
 import dev.maceroulette.core.StartPolicy;
 import dev.maceroulette.core.StateMachine;
 import dev.maceroulette.core.Vec2;
+import dev.maceroulette.network.ProxyMessageCodec;
+import dev.maceroulette.network.ProxyServerName;
 import dev.maceroulette.util.RayCast;
 import dev.maceroulette.util.Text;
 import org.bukkit.util.Vector;
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -50,6 +55,7 @@ public final class Tests {
         startPolicyTests();
         combatRulesTests();
         configTests();
+        proxyMessageTests();
         messageTests();
         swapReflectionTests();
         clonePoseTests();
@@ -976,11 +982,48 @@ public final class Tests {
                 junk.swapItemMaterial);
         check("junk in swap.item-material produces a warning", warnings.size() == 1);
 
+        values.clear();
+        warnings.clear();
+        checkEquals("proxy lobby transfer is opt-in by default", "", defaults.proxyLobbyServer);
+        values.put("network.lobby-server", "game-lobby_1");
+        ConfigModel proxy = ConfigModel.load(new MapSource(values), warnings);
+        checkEquals("valid proxy destination is preserved", "game-lobby_1", proxy.proxyLobbyServer);
+        check("valid proxy destination produces no warning", warnings.isEmpty());
+        values.put("network.lobby-server", "127.0.0.1:25565");
+        warnings.clear();
+        ConfigModel invalidProxy = ConfigModel.load(new MapSource(values), warnings);
+        checkEquals("proxy address/port is rejected, not treated as a network destination", "",
+                invalidProxy.proxyLobbyServer);
+        check("invalid proxy destination produces an actionable warning", warnings.size() == 1);
+        check("conservative proxy labels accept hyphenated server IDs",
+                ProxyServerName.isValid("mace-lobby-01"));
+        check("proxy labels reject address syntax", !ProxyServerName.isValid("127.0.0.1:25565"));
+
         ConfigModel radius = ConfigModel.load(new MapSource(new HashMap<>()), new ArrayList<>());
         checkNear("round 1 radius", 15.0, radius.radiusForRound(1), 1e-9);
         checkNear("round 3 radius", 13.0, radius.radiusForRound(3), 1e-9);
         checkNear("radius never drops below the minimum", 5.0, radius.radiusForRound(500), 1e-9);
         checkNear("spawn radius shrinks with the arena", 11.0, radius.spawnRadiusFor(13.0), 1e-9);
+    }
+
+    private static void proxyMessageTests() {
+        group("standard proxy transfer message");
+        try (DataInputStream input = new DataInputStream(
+                new ByteArrayInputStream(ProxyMessageCodec.connect("lobby-1")))) {
+            checkEquals("standard proxy message uses the Connect subchannel", "Connect", input.readUTF());
+            checkEquals("standard proxy Connect carries only the configured server label", "lobby-1",
+                    input.readUTF());
+            checkEquals("Connect message has no unexpected trailing fields", 0, input.available());
+        } catch (IOException e) {
+            check("proxy message must decode as two standard UTF fields", false);
+        }
+        boolean rejected = false;
+        try {
+            ProxyMessageCodec.connect("127.0.0.1:25565");
+        } catch (IllegalArgumentException expected) {
+            rejected = true;
+        }
+        check("proxy wire encoder rejects host/port and arbitrary destinations", rejected);
     }
 
     private static final class MapSource implements ConfigSource {

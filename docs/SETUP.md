@@ -55,7 +55,7 @@ The startup line tells you exactly what happened:
 3. Watch the console. You should see:
 
    ```text
-   [MaceRoulette] Starting Mace Roulette 1.2.4 (Paper 1.21.1+ / Java 21)
+   [MaceRoulette] Starting Mace Roulette 1.2.5 (Paper 1.21.1+ / Java 21)
    [MaceRoulette] Arena center: world 0.5/100.0/0.5 radius 15.0 (min 5.0)
    [MaceRoulette] Lobby: world 0.5/120.0/40.5 [not generated]
    [MaceRoulette] Clones: packets (fake players) [ready (...)]   <- or "mannequin (...)"
@@ -66,6 +66,21 @@ The startup line tells you exactly what happened:
    `Clientbound*` packets and the player's real skin; `mannequin (...)` is the public-API fallback
    (player-head mannequin). Both are fully playable — see
    [Known limitations](FINAL_REPORT.md#10-known-limitations).
+
+## Proxy network return (source change in this redesign branch)
+
+The source branch now has an **outbound-only** standard `BungeeCord` plugin-message transfer for `/maceroulette lobby` and match-end lobby return. This is not yet present in the checked-in `MaceRoulette-1.2.5.jar`; it must be rebuilt from source before use. It does not add a lobby-to-backend NPC/GUI add-on, multi-match allocation, a control port, a TCP service, or any new shared secret.
+
+For a Velocity network, the owner must have the usual secure forwarding already configured for the Paper backend and enable Velocity's BungeeCord plugin-message channel (`bungee-plugin-message-channel = true` in `velocity.toml`). Do not weaken modern forwarding or expose the backend to arbitrary direct clients. The proxy already needs a `servers` entry for its lobby; set that exact registered name in the backend's `plugins/MaceRoulette/config.yml`:
+
+```yaml
+network:
+  lobby-server: lobby
+```
+
+The value is a proxy server label, not an IP or `host:port`. Empty string keeps standalone local-lobby behavior. Players can use `/maceroulette lobby`; end-of-match cleanup also sends a Connect request. Plugin messaging is best effort and does not confirm that the lobby accepted the transfer. There is no additional Mace Roulette Pterodactyl port, Egg change, container DNS, or custom network secret.
+
+**Not yet provided:** the lobby-facing installer/add-on for NPC, menu, or button entry; one-JVM multi-match architecture; Play Again; and the final pair of lobby/backend release artifacts. Existing proxy-side command/NPC tools can route players to the backend, but do not provide Mace Roulette matchmaking or GUI integration by themselves.
 
 ## 3. Choose where the lobby and arena go
 
