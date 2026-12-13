@@ -45,20 +45,32 @@ public final class CloneManager {
         this.hitboxKey = new NamespacedKey(plugin, "clone_hitbox");
     }
 
+    private java.util.function.Predicate<Player> matchAudience() {
+        MatchInstance owner = plugin.currentInstance();
+        return viewer -> owner != null && owner.game().isParticipant(viewer);
+    }
+
+    private MannequinCloneRenderer mannequinRenderer() {
+        MannequinCloneRenderer mannequin = new MannequinCloneRenderer(plugin);
+        mannequin.setAudience(matchAudience());
+        return mannequin;
+    }
+
     public void prepare() {
         ConfigModel cfg = plugin.config();
         if (!cfg.clonesEnabled) {
-            renderer = new MannequinCloneRenderer(plugin);
+            renderer = mannequinRenderer();
             rendererStatus = "disabled by configuration";
             return;
         }
         String mode = cfg.cloneRenderer;
         if (mode.equals("mannequin")) {
-            renderer = new MannequinCloneRenderer(plugin);
+            renderer = mannequinRenderer();
             rendererStatus = "mannequin (forced by config)";
             return;
         }
         PacketCloneRenderer packetRenderer = new PacketCloneRenderer(plugin);
+        packetRenderer.setAudience(matchAudience());
         if (packetRenderer.initialise()) {
             renderer = packetRenderer;
             rendererStatus = "packets (fake players)";
@@ -71,7 +83,7 @@ public final class CloneManager {
             plugin.getLogger().warning("[clones] clones.renderer is 'packets' but the server classes "
                     + "are not compatible; using mannequin clones instead.");
         }
-        renderer = new MannequinCloneRenderer(plugin);
+        renderer = mannequinRenderer();
         rendererStatus = "mannequin (packet fallback)";
     }
 

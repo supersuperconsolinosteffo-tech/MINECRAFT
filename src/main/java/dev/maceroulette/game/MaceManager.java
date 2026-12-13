@@ -52,12 +52,21 @@ public final class MaceManager {
             display.setGravity(false);
             display.setInvulnerable(true);
             display.setPersistent(false);
+            display.setVisibleByDefault(false);
             display.setSilent(true);
             display.setGlowing(true);
             display.setRotation(0.0f, 0.0f);
         });
         displayEntities.add(centerDisplay.getUniqueId());
+        restrictDisplayAudience(centerDisplay);
         startIdleRotation();
+    }
+
+    private void restrictDisplayAudience(ItemDisplay display) {
+        for (Player viewer : plugin.getServer().getOnlinePlayers()) {
+            if (plugin.ui().isAudience(viewer)) viewer.showEntity(plugin, display);
+            else viewer.hideEntity(plugin, display);
+        }
     }
 
     private void startIdleRotation() {
@@ -104,10 +113,12 @@ public final class MaceManager {
             entity.setGravity(false);
             entity.setInvulnerable(true);
             entity.setPersistent(false);
+            entity.setVisibleByDefault(false);
             entity.setSilent(true);
             entity.setGlowing(true);
         });
         displayEntities.add(display.getUniqueId());
+        restrictDisplayAudience(display);
         final int totalTicks = Math.max(2, (int) Math.round(seconds * 20.0));
 
         animationTask = plugin.getServer().getScheduler().runTaskTimer(plugin, plugin.bindTask(new Runnable() {

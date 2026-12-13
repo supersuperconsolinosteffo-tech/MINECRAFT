@@ -110,10 +110,21 @@ public final class MatchInstance {
 
     public void shutdown() {
         run(() -> {
-            game.shutdown();
-            clones.clearImmediately();
-            maceManager.cleanup();
-            arena.restore();
+            shutdownStep("game", game::shutdown);
+            shutdownStep("freeze", freeze::releaseAll);
+            shutdownStep("clones", clones::clearImmediately);
+            shutdownStep("mace", maceManager::cleanup);
+            shutdownStep("arena journal", arena::restore);
         });
+    }
+
+    private void shutdownStep(String name, Runnable action) {
+        try {
+            action.run();
+        } catch (Throwable failure) {
+            plugin.getLogger().log(java.util.logging.Level.SEVERE,
+                    "[shutdown] Match #" + id + " could not clean " + name + "; its journal is retained where applicable.",
+                    failure);
+        }
     }
 }

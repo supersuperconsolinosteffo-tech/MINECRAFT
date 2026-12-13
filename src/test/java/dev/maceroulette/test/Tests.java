@@ -9,6 +9,7 @@ import dev.maceroulette.core.ClonePose;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.ConfigSource;
 import dev.maceroulette.core.GameState;
+import dev.maceroulette.core.MatchAllocationPolicy;
 import dev.maceroulette.core.MatchSession;
 import dev.maceroulette.core.PlannedBlock;
 import dev.maceroulette.core.SpawnPoint;
@@ -53,6 +54,7 @@ public final class Tests {
         stateMachineTests();
         matchSessionTests();
         startPolicyTests();
+        matchAllocationTests();
         combatRulesTests();
         configTests();
         proxyMessageTests();
@@ -792,7 +794,8 @@ public final class Tests {
         check("SHRINKING -> ROUND_INTRO allowed", machine.transitionTo(GameState.ROUND_INTRO));
         check("ROUND_INTRO -> ENDING allowed", machine.transitionTo(GameState.ENDING));
         check("ENDING -> RESETTING allowed", machine.transitionTo(GameState.RESETTING));
-        check("RESETTING -> WAITING allowed", machine.transitionTo(GameState.WAITING));
+        check("RESETTING -> COMPLETE allowed", machine.transitionTo(GameState.COMPLETE));
+        check("COMPLETE -> WAITING allowed after next-turn barrier", machine.transitionTo(GameState.WAITING));
 
         StateMachine second = new StateMachine();
         check("WAITING -> ATTACK rejected", !second.transitionTo(GameState.ATTACK));
@@ -1394,6 +1397,37 @@ public final class Tests {
         checkEquals("a full start is not flagged as forced",
                 false, StartPolicy.isBelowConfiguredMinimum(4, 4));
         checkEquals("the absolute minimum is four players", 4, StartPolicy.ABSOLUTE_MINIMUM);
+    }
+
+    private static void matchAllocationTests() {
+        group("deterministic match allocation policy");
+        MatchAllocationPolicy.Candidate low = MatchAllocationPolicy.snapshot(
+                2, GameState.WAITING, 2, 8, false, true);
+        MatchAllocationPolicy.Candidate countdown = MatchAllocationPolicy.snapshot(
+                5, GameState.COUNTDOWN, 7, 8, false, true);
+        MatchAllocationPolicy.Candidate resetting = MatchAllocationPolicy.snapshot(
+                1, GameState.RESETTING, 0, 8, false, false);
+        MatchAllocationPolicy.Candidate complete = MatchAllocationPolicy.snapshot(
+                6, GameState.COMPLETE, 0, 8, false, false);
+        MatchAllocationPolicy.Candidate full = MatchAllocationPolicy.snapshot(
+                3, GameState.COUNTDOWN, 8, 8, false, true);
+        MatchAllocationPolicy.Candidate running = MatchAllocationPolicy.snapshot(
+                4, GameState.ATTACK, 0, 8, true, true);
+        List<MatchAllocationPolicy.Candidate> candidates = List.of(countdown, resetting, full, running, low);
+        checkEquals("lowest eligible ID wins regardless of collection order", 2,
+                MatchAllocationPolicy.choose(candidates, -1).orElse(-1));
+        checkEquals("COUNTDOWN remains joinable", 5,
+                MatchAllocationPolicy.choose(List.of(countdown), -1).orElse(-1));
+        checkEquals("Play Again excludes its source if another eligible match exists", 5,
+                MatchAllocationPolicy.choose(List.of(countdown, low), 2).orElse(-1));
+        checkEquals("full queues are not allocatable", -1,
+                MatchAllocationPolicy.choose(List.of(full), -1).orElse(-1));
+        checkEquals("RESETTING is never allocatable", -1,
+                MatchAllocationPolicy.choose(List.of(resetting), -1).orElse(-1));
+        checkEquals("COMPLETE is not allocatable before its WAITING transition", -1,
+                MatchAllocationPolicy.choose(List.of(complete), -1).orElse(-1));
+        checkEquals("an active match is never allocatable", -1,
+                MatchAllocationPolicy.choose(List.of(running), -1).orElse(-1));
     }
 
     // ------------------------------------------------------------------ attack raycast

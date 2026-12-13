@@ -12,7 +12,8 @@
     "death": "node fix_death.js",
     "skin": "node fix_skin.js",
     "control": "node vanilla.js",
-    "blast": "node fix_blast.js"
+    "blast": "node fix_blast.js",
+    "multi-match": "node multi_match.js"
   },
   "dependencies": {
     "mineflayer": "^4.39.0"

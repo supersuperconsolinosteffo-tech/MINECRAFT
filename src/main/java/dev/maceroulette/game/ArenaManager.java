@@ -238,6 +238,11 @@ public final class ArenaManager {
                 floorY(), cfg.floorThickness).size();
     }
 
+    /** True only after every pending journal entry has been restored to the world. */
+    public boolean isRestored() {
+        return journal == null || journal.isEmpty();
+    }
+
     /** Restores the world to exactly the state before the arena was generated. */
     public boolean restore() {
         if (journal == null) {

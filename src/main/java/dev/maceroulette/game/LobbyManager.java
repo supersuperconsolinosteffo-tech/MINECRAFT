@@ -322,13 +322,14 @@ public final class LobbyManager {
                 return;
             }
         }
-        if (plugin.items().isGameItem(inventory.getItem(8))) {
+        int slot = config().lobbyJoinItemSlot;
+        if (plugin.items().isGameItem(inventory.getItem(slot))) {
             return;
         }
-        if (inventory.getItem(8) != null && !inventory.getItem(8).getType().isAir()) {
+        if (inventory.getItem(slot) != null && !inventory.getItem(slot).getType().isAir()) {
             inventory.addItem(plugin.items().joinCompass());
         } else {
-            inventory.setItem(8, plugin.items().joinCompass());
+            inventory.setItem(slot, plugin.items().joinCompass());
         }
         player.updateInventory();
     }

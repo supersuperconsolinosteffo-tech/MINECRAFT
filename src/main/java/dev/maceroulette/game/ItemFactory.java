@@ -124,7 +124,8 @@ public final class ItemFactory {
     }
 
     public ItemStack joinCompass() {
-        ItemStack stack = new ItemStack(Material.COMPASS);
+        Material material = Material.matchMaterial(plugin.config().lobbyJoinItemMaterial);
+        ItemStack stack = new ItemStack(material == null ? Material.COMPASS : material);
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
             Messages messages = plugin.messages();

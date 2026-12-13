@@ -23,6 +23,11 @@ dev.maceroulette
 │   ├── BukkitConfigSource      ConfigSource backed by Bukkit's FileConfiguration
 │   └── Messages                109 configurable strings + legacy colour conversion
 ├── ui/UIManager                chat, action bar, titles, boss bar, sounds, particles, swap indicator
+├── ui/MatchSelectorMenu        paged selector with live capacity/status revalidation
+├── ui/StatusBoardManager       private lobby sidebar; restores/yields scoreboard ownership
+├── integration/CitizensIntegration optional reflective NPC-to-selector binding
+├── game/MatchRegistry          deterministic membership/allocation, region recovery, lifecycle coordinator
+├── game/MatchInstance          one isolated set of mutable match services and config
 ├── game/
 │   ├── GameManager             match orchestration + state machine driving + task bookkeeping
 │   ├── ArenaManager            builds/shrinks/restores the circular arena, geometric queries
@@ -45,6 +50,12 @@ dev.maceroulette
 └── util/Text                   hand-written `&`/`§` → Adventure Component parser
 ```
 
+## Multiple matches in one Paper JVM
+
+`MatchRegistry` owns an ordered set of `MatchInstance` runtimes plus UUID membership routing. Each instance owns its own `GameManager`, player snapshots, UI audience, clone renderer, mace entities, swap/freeze/elimination handlers, arena and lobby journals. Global Bukkit events resolve the participant's owner before calling match behavior; unowned world protection scans every configured region. Match effects/visuals are restricted to the owning participant audience. The singleton plugin getters resolve through a nested `InstanceScope`, while scheduled callbacks capture their instance with `bindTask`.
+
+`MatchAllocationPolicy` deterministically chooses the lowest-ID WAITING/COUNTDOWN instance with free capacity, excluding the just-finished instance for Play Again when another is available. A new runtime is scaled out only within `network.max-instances`. Arena/lobby coordinates are offset in the configured world and journals use per-instance files. Startup recovery replays old offset journals before new instances can be allocated. During reset, the instance remains non-allocatable through RESETTING and COMPLETE; only a later scheduler turn changes it to WAITING and clears the barrier. Setup/reload operations are rejected while any runtime has queued players, a live match, or pending reset.
+
 ## State machine
 
 `GameState` + `StateMachine` are the single authority for "what phase are we in". Illegal
@@ -62,7 +73,8 @@ transitions are rejected and logged instead of silently corrupting the match:
 | `ROUND_RESOLVING` | `SHRINKING`, `ENDING`, `RESETTING` |
 | `SHRINKING` | `ROUND_INTRO`, `ENDING`, `RESETTING` |
 | `ENDING` | `RESETTING` |
-| `RESETTING` | `WAITING` |
+| `RESETTING` | `COMPLETE` |
+| `COMPLETE` | `WAITING` (next scheduler turn only) |
 
 Mapping to the requested phase list:
 

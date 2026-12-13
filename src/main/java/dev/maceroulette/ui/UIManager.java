@@ -49,6 +49,10 @@ public final class UIManager {
         this.audience = audience == null ? player -> false : audience;
     }
 
+    public boolean isAudience(Player player) {
+        return player != null && audience.test(player);
+    }
+
     // ------------------------------------------------------------------ chat
 
     public void broadcast(String key, String... placeholders) {
@@ -141,7 +145,7 @@ public final class UIManager {
             return;
         }
         for (Player player : Bukkit.getOnlinePlayers()) {
-            player.hideBossBar(bossBar);
+            if (audience.test(player)) player.hideBossBar(bossBar);
         }
     }
 
@@ -164,23 +168,30 @@ public final class UIManager {
     }
 
     public void sound(Location location, Sound sound, float volume, float pitch) {
-        if (config.soundsEnabled && location != null && location.getWorld() != null) {
-            location.getWorld().playSound(location, sound, volume, pitch);
+        if (!config.soundsEnabled || location == null || location.getWorld() == null) return;
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (audience.test(player) && player.getWorld().equals(location.getWorld())) {
+                player.playSound(location, sound, volume, pitch);
+            }
         }
     }
 
     public void particles(Location location, Particle particle, int count, double spread) {
-        if (!config.particlesEnabled || location == null || location.getWorld() == null) {
-            return;
+        if (!config.particlesEnabled || location == null || location.getWorld() == null) return;
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (audience.test(player) && player.getWorld().equals(location.getWorld())) {
+                player.spawnParticle(particle, location, count, spread, spread, spread, 0.0);
+            }
         }
-        location.getWorld().spawnParticle(particle, location, count, spread, spread, spread, 0.0);
     }
 
     public void particles(Location location, Particle particle, int count, double ox, double oy, double oz, double extra) {
-        if (!config.particlesEnabled || location == null || location.getWorld() == null) {
-            return;
+        if (!config.particlesEnabled || location == null || location.getWorld() == null) return;
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (audience.test(player) && player.getWorld().equals(location.getWorld())) {
+                player.spawnParticle(particle, location, count, ox, oy, oz, extra);
+            }
         }
-        location.getWorld().spawnParticle(particle, location, count, ox, oy, oz, extra);
     }
 
     // ------------------------------------------------------------------ helpers

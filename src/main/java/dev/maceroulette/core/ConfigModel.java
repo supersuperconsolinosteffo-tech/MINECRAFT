@@ -52,6 +52,8 @@ public final class ConfigModel {
     public final float lobbyPitch;
     public final boolean buildLobby;
     public final boolean giveLobbyCompass;
+    public final int lobbyJoinItemSlot;
+    public final String lobbyJoinItemMaterial;
 
     // network: optional proxy destination; blank keeps the standalone local-lobby behaviour
     public final String proxyLobbyServer;
@@ -119,6 +121,8 @@ public final class ConfigModel {
         this.lobbyPitch = b.lobbyPitch;
         this.buildLobby = b.buildLobby;
         this.giveLobbyCompass = b.giveLobbyCompass;
+        this.lobbyJoinItemSlot = b.lobbyJoinItemSlot;
+        this.lobbyJoinItemMaterial = b.lobbyJoinItemMaterial;
         this.proxyLobbyServer = b.proxyLobbyServer;
         this.maxInstances = b.maxInstances;
         this.roundTransitionSeconds = b.roundTransitionSeconds;
@@ -179,7 +183,8 @@ public final class ConfigModel {
         b.matCenter = matCenter; b.matCore = matCore; b.matRim = matRim; b.matUnderside = matUnderside;
         b.lobbyWorld = lobbyWorld; b.lobbyX = lobbyX; b.lobbyY = lobbyY; b.lobbyZ = lobbyZ;
         b.lobbyYaw = lobbyYaw; b.lobbyPitch = lobbyPitch; b.buildLobby = buildLobby;
-        b.giveLobbyCompass = giveLobbyCompass; b.proxyLobbyServer = proxyLobbyServer;
+        b.giveLobbyCompass = giveLobbyCompass; b.lobbyJoinItemSlot = lobbyJoinItemSlot;
+        b.lobbyJoinItemMaterial = lobbyJoinItemMaterial; b.proxyLobbyServer = proxyLobbyServer;
         b.maxInstances = maxInstances;
         b.roundTransitionSeconds = roundTransitionSeconds; b.shrinkSeconds = shrinkSeconds;
         b.announceSeconds = announceSeconds; b.maceTravelSeconds = maceTravelSeconds;
@@ -239,6 +244,8 @@ public final class ConfigModel {
         b.lobbyPitch = (float) doubleIn(src, warnings, "lobby.pitch", 0.0, -90, 90);
         b.buildLobby = bool(src, warnings, "lobby.build", true);
         b.giveLobbyCompass = bool(src, warnings, "lobby.give-join-compass", true);
+        b.lobbyJoinItemSlot = intIn(src, warnings, "lobby.join-item-slot", 8, 0, 8);
+        b.lobbyJoinItemMaterial = material(src, warnings, "lobby.join-item-material", "COMPASS");
         b.proxyLobbyServer = proxyLobbyServer(src, warnings);
         b.maxInstances = intIn(src, warnings, "network.max-instances", 8, 1, 64);
 
@@ -442,6 +449,8 @@ public final class ConfigModel {
         float lobbyPitch;
         boolean buildLobby;
         boolean giveLobbyCompass;
+        int lobbyJoinItemSlot;
+        String lobbyJoinItemMaterial;
         String proxyLobbyServer;
         int maxInstances;
         double roundTransitionSeconds;

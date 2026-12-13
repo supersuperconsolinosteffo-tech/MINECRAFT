@@ -2,8 +2,9 @@ package dev.maceroulette.game;
 
 import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.ConfigModel;
+import dev.maceroulette.core.MatchAllocationPolicy;
+import java.io.File;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +25,42 @@ public final class MatchRegistry {
     }
 
     public void initialize() {
+        recoverStaleInstanceJournals();
+        int nextSafeId = nextId;
+        nextId = 1; // the configured primary instance retains the legacy journal names
         create(plugin.configManager().model(), 0.0, 0.0);
+        nextId = Math.max(nextId, nextSafeId);
+    }
+
+    /** Restore any regions left by dynamically allocated instances during a prior process lifetime. */
+    private void recoverStaleInstanceJournals() {
+        File folder = plugin.getDataFolder();
+        File[] files = folder.listFiles();
+        if (files == null) return;
+        int highestSeen = 1;
+        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
+                "(?:arena|lobby)-journal-match-(\\d+)\\.yml");
+        for (File file : files) {
+            java.util.regex.Matcher matcher = pattern.matcher(file.getName());
+            if (!matcher.matches()) continue;
+            int id;
+            try { id = Integer.parseInt(matcher.group(1)); }
+            catch (NumberFormatException ignored) { continue; }
+            highestSeen = Math.max(highestSeen, id);
+            BlockJournal journal = BlockJournal.load(file, plugin.getLogger());
+            if (journal.isEmpty()) continue;
+            int restored = journal.restore();
+            journal.save();
+            plugin.getLogger().info("[matches] Recovered " + restored + " stale block(s) from match #" + id
+                    + (journal.isEmpty() ? "." : "; unresolved journal entries were retained."));
+            if (journal.isEmpty()) {
+                File flag = new File(folder, "lobby-built-match-" + id + ".flag");
+                if (flag.exists() && !flag.delete()) {
+                    plugin.getLogger().warning("[matches] Could not remove stale lobby marker " + flag.getName());
+                }
+            }
+        }
+        nextId = highestSeen + 1;
     }
 
     private MatchInstance create(ConfigModel base, double dx, double dz) {
@@ -46,6 +82,13 @@ public final class MatchRegistry {
 
     public MatchInstance instance(int id) {
         return instances.get(id);
+    }
+
+    public boolean retryReset(int id) {
+        MatchInstance instance = instances.get(id);
+        if (instance == null || !instance.resetting()) return false;
+        instance.run(() -> instance.game().retryCleanup());
+        return true;
     }
 
     public MatchInstance forPlayer(UUID uuid) {
@@ -75,21 +118,27 @@ public final class MatchRegistry {
 
     /** Called on the Paper main thread; synchronized as an invariant against future async callers. */
     public synchronized MatchInstance join(Player player, int excludedInstanceId) {
+        return allocate(player, excludedInstanceId, true);
+    }
+
+    private MatchInstance allocate(Player player, int excludedInstanceId, boolean allowCreate) {
         UUID uuid = player.getUniqueId();
         MatchInstance already = membership.get(uuid);
         if (already != null) {
             already.run(() -> already.game().join(player));
             return already;
         }
-        MatchInstance chosen = instances.values().stream()
-                .filter(instance -> instance.id() != excludedInstanceId)
-                .filter(MatchInstance::acceptsPlayers)
-                .min(Comparator.comparingInt(MatchInstance::id))
-                .orElse(null);
+        java.util.List<MatchAllocationPolicy.Candidate> candidates = instances.values().stream()
+                .map(instance -> MatchAllocationPolicy.snapshot(instance.id(), instance.game().state(),
+                        instance.game().queue().size(), instance.config().maxPlayers,
+                        instance.game().session() != null, instance.resetBarrierComplete()))
+                .toList();
+        int selectedId = MatchAllocationPolicy.choose(candidates, excludedInstanceId).orElse(-1);
+        MatchInstance chosen = instances.get(selectedId);
         if (chosen == null) {
             // A cleanup barrier is a hard allocation stop: wait for it to finish instead of
             // replacing a runtime whose arena/player restoration is still in flight.
-            if (instances.values().stream().anyMatch(MatchInstance::resetting)) return null;
+            if (instances.values().stream().anyMatch(MatchInstance::resetting) || !allowCreate) return null;
             ConfigModel base = plugin.configManager().model();
             if (instances.size() >= base.maxInstances) {
                 return null;
@@ -112,6 +161,22 @@ public final class MatchRegistry {
         return null;
     }
 
+    public synchronized MatchInstance joinSpecific(Player player, int instanceId) {
+        if (membership.containsKey(player.getUniqueId())) return null;
+        MatchInstance target = instances.get(instanceId);
+        if (target == null) return null;
+        MatchAllocationPolicy.Candidate candidate = MatchAllocationPolicy.snapshot(target.id(),
+                target.game().state(), target.game().queue().size(), target.config().maxPlayers,
+                target.game().session() != null, target.resetBarrierComplete());
+        if (!MatchAllocationPolicy.eligible(candidate, -1)) return null;
+        target.run(() -> target.game().join(player));
+        if (target.game().isQueued(player) || target.game().isParticipant(player)) {
+            membership.put(player.getUniqueId(), target);
+            return target;
+        }
+        return null;
+    }
+
     public synchronized void recordMembership(MatchInstance instance, UUID uuid) {
         MatchInstance current = membership.get(uuid);
         if (current == null || current == instance) {
@@ -126,7 +191,11 @@ public final class MatchRegistry {
     public synchronized MatchInstance playAgain(Player player) {
         if (membership.containsKey(player.getUniqueId())) return null;
         int excluded = lastCompletedInstance.getOrDefault(player.getUniqueId(), -1);
-        MatchInstance chosen = join(player, excluded);
+        MatchInstance chosen = allocate(player, excluded, false);
+        // If there is no eligible alternative, reuse the source only after it has passed reset.
+        if (chosen == null && excluded > 0) chosen = allocate(player, -1, false);
+        // Only scale out after trying a safe source fallback.
+        if (chosen == null) chosen = allocate(player, excluded, true);
         if (chosen != null) lastCompletedInstance.remove(player.getUniqueId());
         return chosen;
     }
@@ -176,7 +245,12 @@ public final class MatchRegistry {
 
     public void shutdown() {
         for (MatchInstance instance : instances.values()) {
-            instance.shutdown();
+            try {
+                instance.shutdown();
+            } catch (Throwable failure) {
+                plugin.getLogger().log(java.util.logging.Level.SEVERE,
+                        "[shutdown] Failed to stop match #" + instance.id(), failure);
+            }
         }
         membership.clear();
     }
@@ -184,6 +258,15 @@ public final class MatchRegistry {
     public boolean anyMatchRunning() {
         for (MatchInstance instance : instances.values()) {
             if (instance.game().isRunning()) return true;
+        }
+        return false;
+    }
+
+    /** True if changing generated world regions would interfere with a queue or live match. */
+    public boolean anyMatchBusy() {
+        for (MatchInstance instance : instances.values()) {
+            if (instance.game().isRunning() || !instance.game().queue().isEmpty()
+                    || instance.resetting()) return true;
         }
         return false;
     }

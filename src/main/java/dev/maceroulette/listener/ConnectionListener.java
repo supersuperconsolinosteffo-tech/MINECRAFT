@@ -17,6 +17,7 @@ public final class ConnectionListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent event) {
+        plugin.statusBoard().forget(event.getPlayer());
         plugin.getServer().getScheduler().runTask(plugin, () ->
                 plugin.matches().handleJoin(event.getPlayer()));
     }
@@ -24,5 +25,7 @@ public final class ConnectionListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
         plugin.matches().handleQuit(event.getPlayer());
+        plugin.selectorMenu().forget(event.getPlayer().getUniqueId());
+        plugin.statusBoard().forget(event.getPlayer());
     }
 }

@@ -19,8 +19,11 @@ import dev.maceroulette.game.PlayerStateManager;
 import dev.maceroulette.game.SwapManager;
 import dev.maceroulette.listener.ConnectionListener;
 import dev.maceroulette.listener.MatchListener;
+import dev.maceroulette.integration.CitizensIntegration;
 import dev.maceroulette.network.ProxyTransfer;
+import dev.maceroulette.ui.MatchSelectorMenu;
 import dev.maceroulette.ui.UIManager;
+import dev.maceroulette.ui.StatusBoardManager;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -29,6 +32,9 @@ public final class MaceRoulettePlugin extends JavaPlugin {
     private ConfigManager configManager;
     private Messages messages;
     private ProxyTransfer proxyTransfer;
+    private MatchSelectorMenu selectorMenu;
+    private StatusBoardManager statusBoard;
+    private CitizensIntegration citizensIntegration;
     private MatchRegistry matches;
     private final ThreadLocal<MatchInstance> activeInstance = new ThreadLocal<>();
 
@@ -78,12 +84,20 @@ public final class MaceRoulettePlugin extends JavaPlugin {
         proxyTransfer = new ProxyTransfer(this);
         matches = new MatchRegistry(this);
         matches.initialize();
+        selectorMenu = new MatchSelectorMenu(this);
+        statusBoard = new StatusBoardManager(this);
 
+        citizensIntegration = new CitizensIntegration(this);
+        citizensIntegration.start();
+        getServer().getPluginManager().registerEvents(selectorMenu, this);
         getServer().getPluginManager().registerEvents(new MatchListener(this), this);
         getServer().getPluginManager().registerEvents(new ConnectionListener(this), this);
         registerCommand("maceroulette", new MaceRouletteCommand(this));
         registerCommand("swap", new SwapCommand(this));
-        getServer().getScheduler().runTaskTimer(this, matches::tick, 10L, 10L);
+        getServer().getScheduler().runTaskTimer(this, () -> {
+            matches.tick();
+            statusBoard.tick();
+        }, 10L, 10L);
         logStartupSummary();
     }
 
@@ -137,6 +151,7 @@ public final class MaceRoulettePlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (statusBoard != null) statusBoard.restoreAll();
         if (matches != null) matches.shutdown();
         getLogger().info("Mace Roulette disabled - active match regions and players restored.");
     }
@@ -154,6 +169,9 @@ public final class MaceRoulettePlugin extends JavaPlugin {
     public ConfigManager configManager() { return configManager; }
     public Messages messages() { return messages; }
     public MatchRegistry matches() { return matches; }
+    public MatchSelectorMenu selectorMenu() { return selectorMenu; }
+    public StatusBoardManager statusBoard() { return statusBoard; }
+    public CitizensIntegration citizensIntegration() { return citizensIntegration; }
     public ProxyTransfer proxyTransfer() { return proxyTransfer; }
     public UIManager ui() { return context().ui(); }
     public PlayerStateManager playerStates() { return context().playerStates(); }

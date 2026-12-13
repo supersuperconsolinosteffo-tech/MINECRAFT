@@ -150,8 +150,15 @@ public final class MatchListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDamageByEntity(EntityDamageByEntityEvent event) {
-        Player actor = event.getDamager() instanceof Player attacker ? attacker
-                : event.getEntity() instanceof Player victim ? victim : null;
+        Player attackerPlayer = event.getDamager() instanceof Player attackerCandidate ? attackerCandidate : null;
+        Player victimPlayer = event.getEntity() instanceof Player victimCandidate ? victimCandidate : null;
+        var attackerMatch = attackerPlayer == null ? null : plugin.matches().forPlayer(attackerPlayer);
+        var victimMatch = victimPlayer == null ? null : plugin.matches().forPlayer(victimPlayer);
+        if (attackerMatch != null && victimMatch != null && attackerMatch != victimMatch) {
+            event.setCancelled(true);
+            return;
+        }
+        Player actor = attackerPlayer != null ? attackerPlayer : victimPlayer;
         if (route(actor, () -> onDamageByEntity(event))) return;
         GameManager game = plugin.game();
         if (event.getEntity() instanceof ArmorStand stand && plugin.clones().isCloneHitbox(stand)) {
@@ -345,16 +352,16 @@ public final class MatchListener implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onCraft(PrepareItemCraftEvent event) {
-        if (!plugin.matches().anyMatchRunning()) {
-            return;
-        }
-        ItemStack result = event.getInventory().getResult();
-        if (result == null) {
-            return;
-        }
-        if (result.getType() == Material.MACE || result.getType() == Material.WIND_CHARGE) {
-            event.getInventory().setResult(null);
-        }
+        if (!(event.getView().getPlayer() instanceof Player player)) return;
+        var owner = plugin.matches().forPlayer(player);
+        if (owner == null || !owner.game().isRunning()) return;
+        owner.run(() -> {
+            ItemStack result = event.getInventory().getResult();
+            if (result != null && (result.getType() == Material.MACE
+                    || result.getType() == Material.WIND_CHARGE)) {
+                event.getInventory().setResult(null);
+            }
+        });
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -394,8 +401,11 @@ public final class MatchListener implements Listener {
         if (item != null && plugin.items().isJoinCompass(item)) {
             if (event.getAction() == Action.RIGHT_CLICK_AIR || event.getAction() == Action.RIGHT_CLICK_BLOCK) {
                 event.setCancelled(true);
-                plugin.ui().send(player, "lobby.joined-via-compass");
-                plugin.matches().join(player, -1);
+                if (!player.hasPermission("maceroulette.play")) {
+                    plugin.ui().send(player, "admin.no-permission");
+                } else {
+                    plugin.selectorMenu().open(player);
+                }
             }
             return;
         }

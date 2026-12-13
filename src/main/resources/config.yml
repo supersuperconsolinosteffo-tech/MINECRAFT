@@ -59,8 +59,11 @@ lobby:
   pitch: 0.0
   # Generate the plaza (floor, pillars, instruction signs) when /maceroulette setup is used.
   build: true
-  # Give a "Join Mace Roulette" compass to players standing in the lobby.
+  # Give the configured join item to players standing in the lobby.
   give-join-compass: true
+  join-item-material: COMPASS
+  # Hotbar slot (0-8) to use when it is free. If occupied, the item is added to inventory.
+  join-item-slot: 8
 
 network:
   # Optional registered server name on a BungeeCord-compatible proxy (Velocity can enable its

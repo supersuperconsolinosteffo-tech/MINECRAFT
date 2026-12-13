@@ -593,7 +593,7 @@ public final class GameManager {
         }
         Player assassin = Bukkit.getPlayer(picked.get());
         plugin.ui().broadcast("round.choosing");
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        for (Player player : onlineParticipants()) {
             plugin.ui().sound(player, Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, 0.7f, 0.8f);
         }
         updateBossBar();
@@ -692,9 +692,6 @@ public final class GameManager {
             Location location = victim.getLocation();
             plugin.ui().sound(location, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 1.0f, 1.0f);
             plugin.ui().particles(location, Particle.EXPLOSION_EMITTER, 1, 0.1);
-            if (location.getWorld() != null) {
-                location.getWorld().strikeLightningEffect(location);
-            }
             plugin.eliminations().eliminate(victim, null, false);
         } else {
             switch (outcome) {
@@ -714,7 +711,7 @@ public final class GameManager {
                 }
                 default -> plugin.ui().broadcast("round.failed");
             }
-            for (Player player : Bukkit.getOnlinePlayers()) {
+            for (Player player : onlineParticipants()) {
                 plugin.ui().sound(player, Sound.BLOCK_ANVIL_LAND, 0.5f, 0.7f);
             }
         }
@@ -749,7 +746,7 @@ public final class GameManager {
         double after = Math.max(cfg.minRadius, before - cfg.shrinkPerRound);
         if (after < before - 1.0E-4) {
             plugin.ui().broadcast("arena.shrinking");
-            for (Player player : Bukkit.getOnlinePlayers()) {
+            for (Player player : onlineParticipants()) {
                 plugin.ui().sound(player, Sound.BLOCK_BEACON_DEACTIVATE, 0.6f, 0.7f);
             }
             plugin.arena().shrink(after);
@@ -798,7 +795,7 @@ public final class GameManager {
         Player winner = Bukkit.getPlayer(winnerId);
         String name = winner != null ? winner.getName() : "A player";
         plugin.ui().broadcast("win.broadcast", "player", name);
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        for (Player player : onlineParticipants()) {
             plugin.ui().title(player, "win.title", "win.subtitle", "player", name);
             plugin.ui().sound(player, Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
             plugin.ui().particles(player.getLocation().add(0, 1, 0), Particle.FIREWORK, 40, 0.8);
@@ -851,6 +848,13 @@ public final class GameManager {
 
     // ------------------------------------------------------------------ cleanup
 
+    /** Explicit operator retry for a match held behind a failed cleanup barrier. */
+    public boolean retryCleanup() {
+        if (owner == null || !owner.resetting()) return false;
+        cleanupAndReset();
+        return true;
+    }
+
     private void cleanupAndReset() {
         if (cleaningUp) {
             return;
@@ -869,13 +873,19 @@ public final class GameManager {
             plugin.items().purgeAll();
             restoreParticipants();
             plugin.arena().restore();
+            if (!plugin.arena().isRestored()) {
+                plugin.getLogger().severe("[game] Arena #" + (owner == null ? 0 : owner.id())
+                        + " still has pending journal entries; keeping the match RESETTING and retrying cleanup.");
+                scheduleResetRetry();
+                return;
+            }
             if (session != null) {
                 session.close();
                 session = null;
             }
             queue.clear();
             roundFinalised = true;
-            state.transitionTo(GameState.WAITING);
+            state.transitionTo(GameState.COMPLETE);
             if (!plugin.config().proxyLobbyServer.isEmpty()) {
                 // Lobby inventory items belong to the remote lobby integration, not this backend.
             } else {
@@ -885,18 +895,31 @@ public final class GameManager {
                 }
             }
             updateBossBar();
+        } catch (Throwable failure) {
+            plugin.getLogger().log(java.util.logging.Level.SEVERE,
+                    "[game] Cleanup for match #" + (owner == null ? 0 : owner.id())
+                            + " failed; match remains non-allocatable and cleanup will retry.", failure);
+            scheduleResetRetry();
+            return;
         } finally {
             cleaningUp = false;
         }
         if (owner == null) {
+            state.transitionTo(GameState.WAITING);
             tryStartCountdown();
             return;
         }
         Bukkit.getScheduler().runTask(plugin, plugin.bindTask(() -> {
+            if (!state.transitionTo(GameState.WAITING)) return;
             owner.finishReset();
             plugin.matches().clearMembership(owner);
             tryStartCountdown();
         }));
+    }
+
+    private void scheduleResetRetry() {
+        if (owner != null) owner.markResetting();
+        Bukkit.getScheduler().runTaskLater(plugin, plugin.bindTask(this::cleanupAndReset), 200L);
     }
 
     /**
@@ -1151,6 +1174,16 @@ public final class GameManager {
 
     public List<UUID> livingPlayers() {
         return session == null ? List.of() : session.livingPlayers();
+    }
+
+    private List<Player> onlineParticipants() {
+        if (session == null) return List.of();
+        List<Player> online = new ArrayList<>();
+        for (UUID uuid : session.participants()) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null && player.isOnline()) online.add(player);
+        }
+        return online;
     }
 
     /** Safety tick: keeps the boss bar in sync and detects players who left the arena. */

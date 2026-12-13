@@ -3,6 +3,7 @@ package dev.maceroulette.game.clone;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Predicate;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.entity.ArmorStand;
@@ -28,6 +29,7 @@ public final class MannequinCloneRenderer implements CloneRenderer {
     private final Map<UUID, ArmorStand> entities = new HashMap<>();
     private final Map<UUID, String> equipmentSignatures = new HashMap<>();
     private final NamespacedKey hitboxKey;
+    private Predicate<Player> audience = player -> true;
     private boolean active;
 
     public MannequinCloneRenderer(JavaPlugin plugin) {
@@ -40,6 +42,11 @@ public final class MannequinCloneRenderer implements CloneRenderer {
         // The mannequin is a normal, damageable armour stand that carries the clone hitbox key,
         // so it is the hitbox: a mace swing on it is reported as "you hit a mirror image".
         return true;
+    }
+
+    @Override
+    public void setAudience(Predicate<Player> audience) {
+        this.audience = audience == null ? player -> false : audience;
     }
 
     @Override
@@ -64,6 +71,7 @@ public final class MannequinCloneRenderer implements CloneRenderer {
             entity.setInvulnerable(false);
             entity.setSilent(true);
             entity.setPersistent(false);
+            entity.setVisibleByDefault(false);
             entity.setCollidable(false);
             entity.setCanPickupItems(false);
             entity.setSmall(false);
@@ -82,6 +90,10 @@ public final class MannequinCloneRenderer implements CloneRenderer {
         }
         equipmentSignatures.remove(owner.getUniqueId());
         applyEquipment(owner, stand);
+        for (Player viewer : plugin.getServer().getOnlinePlayers()) {
+            if (audience.test(viewer)) viewer.showEntity(plugin, stand);
+            else viewer.hideEntity(plugin, stand);
+        }
         return stand;
     }
 
