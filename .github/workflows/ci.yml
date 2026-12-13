@@ -166,28 +166,32 @@ jobs:
           test -s "$MR_PLUGIN_DIR/messages.yml"
           grep -q 'max-instances: 8' "$MR_PLUGIN_DIR/config.yml"
           echo 'Clean first boot created config.yml/messages.yml; Citizens absent and core plugin enabled.'
-      - name: Increase test-only attack window and reload while idle
+          pid=$(cat "$SERVER_PID_FILE")
+          kill -TERM "$pid"
+          for _ in $(seq 1 90); do
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if kill -0 "$pid" 2>/dev/null; then echo 'Paper did not stop after clean-install validation'; exit 1; fi
+          cp "$MR_LOG" "$MR_SERVER_DIR/logs/clean-first-boot.log"
+      - name: Apply disposable test settings and restart clean Paper
         shell: bash
         run: |
           set -euo pipefail
           sed -i 's/attack-seconds: 30.0/attack-seconds: 120.0/' "$MR_PLUGIN_DIR/config.yml"
-          node - <<'NODE'
-          const L = require('./tools/live/lib');
-          (async () => {
-            const rcon = L.rcon();
-            const reply = L.clean(await rcon.cmd('maceroulette reload'));
-            rcon.close();
-            const safe = reply.replace(/[\\r\\n]/g, ' ').replace(/%/g, '%25');
-            console.log(`::notice title=RCON reload response::${safe || '<empty>'}`);
-            if (!/reloaded/i.test(reply)) {
-              console.log(`::error title=RCON reload assertion failed::${safe || '<empty>'}`);
-              process.exit(1);
-            }
-          })().catch((error) => {
-            console.log(`::error title=RCON reload failed::${String(error).replace(/[\\r\\n]/g, ' ').replace(/%/g, '%25')}`);
-            process.exit(2);
-          });
-          NODE
+          : > "$MR_LOG"
+          cd "$MR_SERVER_DIR"
+          nohup java -Xms1G -Xmx3G -jar "$PAPER_TEST_JAR" --nogui > "$MR_LOG" 2>&1 < /dev/null &
+          echo $! > "$SERVER_PID_FILE"
+          ready=false
+          for _ in $(seq 1 240); do
+            if ! kill -0 "$(cat "$SERVER_PID_FILE")" 2>/dev/null; then tail -160 "$MR_LOG"; exit 1; fi
+            if grep -q 'Done (' "$MR_LOG"; then ready=true; break; fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then tail -160 "$MR_LOG"; exit 1; fi
+          grep -q 'Starting Mace Roulette 1.3.1' "$MR_LOG"
+          echo 'Restarted disposable Paper with an extended attack window for deterministic multi-match checks.'
       - name: Install live client dependencies
         run: npm ci --prefix tools/live --no-audit --no-fund
       - name: Run real-client multi-match acceptance suite
