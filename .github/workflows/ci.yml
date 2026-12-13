@@ -78,7 +78,7 @@ jobs:
           build=128
           api="https://fill.papermc.io/v3/projects/paper/versions/${version}/builds"
           user_agent="MaceRoulette-Paper-Integration/1.0 (https://github.com/supersuperconsolinosteffo-tech/MINECRAFT)"
-          curl --fail --retry 3 --retry-delay 2 --silent --show-error \\
+          curl --fail --retry 3 --retry-delay 2 --silent --show-error \
             -H "User-Agent: $user_agent" "$api" -o "$RUNNER_TEMP/paper-builds.json"
           readarray -t fields < <(python3 - "$RUNNER_TEMP/paper-builds.json" "$build" <<'PY'
           import json, sys
