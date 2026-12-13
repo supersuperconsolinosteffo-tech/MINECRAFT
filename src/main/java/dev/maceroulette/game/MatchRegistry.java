@@ -2,14 +2,13 @@ package dev.maceroulette.game;
 
 import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.ConfigModel;
-import dev.maceroulette.core.GameState;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
-import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 /** Ordered match ownership, player membership, allocation and process-wide lifecycle coordinator. */
