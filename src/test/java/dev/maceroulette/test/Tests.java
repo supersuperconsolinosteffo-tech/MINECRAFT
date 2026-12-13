@@ -9,9 +9,7 @@ import dev.maceroulette.core.ClonePose;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.ConfigSource;
 import dev.maceroulette.core.GameState;
-import dev.maceroulette.core.HubDestination;
-import dev.maceroulette.core.HubReturnPolicy;
-import dev.maceroulette.core.SelectorLeavePolicy;
+import dev.maceroulette.core.MatchAllocationPolicy;
 import dev.maceroulette.core.MatchSession;
 import dev.maceroulette.core.MatchAllocationPolicy;
 import dev.maceroulette.network.ProxyMessageCodec;
@@ -21,6 +19,8 @@ import dev.maceroulette.core.SpawnPoint;
 import dev.maceroulette.core.StartPolicy;
 import dev.maceroulette.core.StateMachine;
 import dev.maceroulette.core.Vec2;
+import dev.maceroulette.network.ProxyMessageCodec;
+import dev.maceroulette.network.ProxyServerName;
 import dev.maceroulette.util.RayCast;
 import dev.maceroulette.util.Text;
 import org.bukkit.util.Vector;
@@ -60,7 +60,6 @@ public final class Tests {
         matchAllocationTests();
         combatRulesTests();
         configTests();
-        hubAndSelectorPolicyTests();
         proxyMessageTests();
         messageTests();
         swapReflectionTests();
@@ -825,8 +824,8 @@ public final class Tests {
         check("SHRINKING -> ROUND_INTRO allowed", machine.transitionTo(GameState.ROUND_INTRO));
         check("ROUND_INTRO -> ENDING allowed", machine.transitionTo(GameState.ENDING));
         check("ENDING -> RESETTING allowed", machine.transitionTo(GameState.RESETTING));
-        check("RESETTING -> COMPLETE cleanup barrier allowed", machine.transitionTo(GameState.COMPLETE));
-        check("COMPLETE -> WAITING allowed after cleanup barrier", machine.transitionTo(GameState.WAITING));
+        check("RESETTING -> COMPLETE allowed", machine.transitionTo(GameState.COMPLETE));
+        check("COMPLETE -> WAITING allowed after next-turn barrier", machine.transitionTo(GameState.WAITING));
 
         StateMachine second = new StateMachine();
         check("WAITING -> ATTACK rejected", !second.transitionTo(GameState.ATTACK));
@@ -983,13 +982,6 @@ public final class Tests {
         checkNear("instance offset moves arena center", defaults.centerX + 160.0, shifted.centerX, 1e-9);
         checkNear("instance offset moves local lobby with its match", defaults.lobbyZ - 160.0, shifted.lobbyZ, 1e-9);
         checkEquals("instance offset preserves player cap", defaults.maxPlayers, shifted.maxPlayers);
-        check("automatic central plaza generation remains compatibility-enabled by default", defaults.buildCentralLobby);
-        Map<String, Object> lobbySettings = new HashMap<>();
-        lobbySettings.put("lobby.build", true);
-        lobbySettings.put("lobby.build-central", false);
-        ConfigModel noCentralPlaza = ConfigModel.load(new MapSource(lobbySettings), new ArrayList<>());
-        check("central plaza generation can be disabled independently", !noCentralPlaza.buildCentralLobby);
-        check("per-instance waiting-area generation remains enabled", noCentralPlaza.buildLobby);
         checkNear("default starting radius", 15.0, defaults.startingRadius, 1e-9);
         checkNear("default shrink per round", 1.0, defaults.shrinkPerRound, 1e-9);
         checkNear("default spawn radius is inset", 13.0, defaults.spawnRadiusFor(15.0), 1e-9);
@@ -1005,7 +997,7 @@ public final class Tests {
         ConfigModel broken = ConfigModel.load(new MapSource(values), warnings);
         check("invalid values produce warnings", warnings.size() >= 5);
         check("min players falls back to the default", broken.minPlayers == 4);
-        check("max players is clamped to the supported range", broken.maxPlayers >= 2 && broken.maxPlayers <= 8);
+        check("max players is clamped to the supported range", broken.maxPlayers >= 4 && broken.maxPlayers <= 8);
         check("starting radius is clamped", broken.startingRadius <= 96 && broken.startingRadius >= 4);
         check("min radius never exceeds the starting radius", broken.minRadius <= broken.startingRadius);
         check("attack time is clamped to a positive value", broken.attackSeconds >= 5);
@@ -1041,12 +1033,35 @@ public final class Tests {
         checkEquals("proxy address/port is rejected, not treated as a network destination", "",
                 invalidProxy.proxyLobbyServer);
         check("invalid proxy destination produces an actionable warning", warnings.size() == 1);
+        check("conservative proxy labels accept hyphenated server IDs",
+                ProxyServerName.isValid("mace-lobby-01"));
+        check("proxy labels reject address syntax", !ProxyServerName.isValid("127.0.0.1:25565"));
 
         ConfigModel radius = ConfigModel.load(new MapSource(new HashMap<>()), new ArrayList<>());
         checkNear("round 1 radius", 15.0, radius.radiusForRound(1), 1e-9);
         checkNear("round 3 radius", 13.0, radius.radiusForRound(3), 1e-9);
         checkNear("radius never drops below the minimum", 5.0, radius.radiusForRound(500), 1e-9);
         checkNear("spawn radius shrinks with the arena", 11.0, radius.spawnRadiusFor(13.0), 1e-9);
+    }
+
+    private static void proxyMessageTests() {
+        group("standard proxy transfer message");
+        try (DataInputStream input = new DataInputStream(
+                new ByteArrayInputStream(ProxyMessageCodec.connect("lobby-1")))) {
+            checkEquals("standard proxy message uses the Connect subchannel", "Connect", input.readUTF());
+            checkEquals("standard proxy Connect carries only the configured server label", "lobby-1",
+                    input.readUTF());
+            checkEquals("Connect message has no unexpected trailing fields", 0, input.available());
+        } catch (IOException e) {
+            check("proxy message must decode as two standard UTF fields", false);
+        }
+        boolean rejected = false;
+        try {
+            ProxyMessageCodec.connect("127.0.0.1:25565");
+        } catch (IllegalArgumentException expected) {
+            rejected = true;
+        }
+        check("proxy wire encoder rejects host/port and arbitrary destinations", rejected);
     }
 
     private static final class MapSource implements ConfigSource {
@@ -1443,11 +1458,11 @@ public final class Tests {
         checkEquals("a normal start refuses an empty queue", StartPolicy.Decision.NO_PLAYERS,
                 StartPolicy.evaluate(0, 4, 8, false));
 
-        checkEquals("forcestart still enforces the four-player floor for 3 queued", StartPolicy.Decision.NEEDS_FOUR,
+        checkEquals("forcestart refuses 3 queued: minimum four is absolute", StartPolicy.Decision.NEEDS_FOUR,
                 StartPolicy.evaluate(3, 4, 8, true));
-        checkEquals("forcestart still enforces the four-player floor for 2 queued",
-                StartPolicy.Decision.NEEDS_FOUR, StartPolicy.evaluate(2, 4, 8, true));
-        checkEquals("forcestart enforces the four-player floor", StartPolicy.Decision.NEEDS_FOUR,
+        checkEquals("forcestart refuses 2 queued: minimum four is absolute", StartPolicy.Decision.NEEDS_FOUR,
+                StartPolicy.evaluate(2, 4, 8, true));
+        checkEquals("forcestart refuses a single player", StartPolicy.Decision.NEEDS_FOUR,
                 StartPolicy.evaluate(1, 4, 8, true));
         checkEquals("forcestart never starts an empty match", StartPolicy.Decision.NO_PLAYERS,
                 StartPolicy.evaluate(0, 8, 8, true));
@@ -1470,6 +1485,37 @@ public final class Tests {
         checkEquals("a full start is not flagged as forced",
                 false, StartPolicy.isBelowConfiguredMinimum(4, 4));
         checkEquals("the absolute minimum is four players", 4, StartPolicy.ABSOLUTE_MINIMUM);
+    }
+
+    private static void matchAllocationTests() {
+        group("deterministic match allocation policy");
+        MatchAllocationPolicy.Candidate low = MatchAllocationPolicy.snapshot(
+                2, GameState.WAITING, 2, 8, false, true);
+        MatchAllocationPolicy.Candidate countdown = MatchAllocationPolicy.snapshot(
+                5, GameState.COUNTDOWN, 7, 8, false, true);
+        MatchAllocationPolicy.Candidate resetting = MatchAllocationPolicy.snapshot(
+                1, GameState.RESETTING, 0, 8, false, false);
+        MatchAllocationPolicy.Candidate complete = MatchAllocationPolicy.snapshot(
+                6, GameState.COMPLETE, 0, 8, false, false);
+        MatchAllocationPolicy.Candidate full = MatchAllocationPolicy.snapshot(
+                3, GameState.COUNTDOWN, 8, 8, false, true);
+        MatchAllocationPolicy.Candidate running = MatchAllocationPolicy.snapshot(
+                4, GameState.ATTACK, 0, 8, true, true);
+        List<MatchAllocationPolicy.Candidate> candidates = List.of(countdown, resetting, full, running, low);
+        checkEquals("lowest eligible ID wins regardless of collection order", 2,
+                MatchAllocationPolicy.choose(candidates, -1).orElse(-1));
+        checkEquals("COUNTDOWN remains joinable", 5,
+                MatchAllocationPolicy.choose(List.of(countdown), -1).orElse(-1));
+        checkEquals("Play Again excludes its source if another eligible match exists", 5,
+                MatchAllocationPolicy.choose(List.of(countdown, low), 2).orElse(-1));
+        checkEquals("full queues are not allocatable", -1,
+                MatchAllocationPolicy.choose(List.of(full), -1).orElse(-1));
+        checkEquals("RESETTING is never allocatable", -1,
+                MatchAllocationPolicy.choose(List.of(resetting), -1).orElse(-1));
+        checkEquals("COMPLETE is not allocatable before its WAITING transition", -1,
+                MatchAllocationPolicy.choose(List.of(complete), -1).orElse(-1));
+        checkEquals("an active match is never allocatable", -1,
+                MatchAllocationPolicy.choose(List.of(running), -1).orElse(-1));
     }
 
     // ------------------------------------------------------------------ attack raycast

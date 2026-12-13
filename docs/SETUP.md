@@ -25,9 +25,9 @@ Use an existing Paper 1.21+ egg/container with Java 21. Upload the JAR using the
 
 ## First-time in-game setup
 
-1. Join as an operator (or grant `maceroulette.admin.setup`). Choose a protected-free local waiting-area point, face the direction players should look, then run `/mr setlobby`. Optionally stand at the exact central return destination and run `/mr sethub`; its world, XYZ, yaw and pitch are saved exactly.
+1. Join as an operator (or grant `maceroulette.admin.setup`). Choose a protected-free lobby point, face the direction players should look, then run `/mr setlobby`.
 2. Stand on the **arena floor block** where the primary arena center belongs and run `/mr setcenter`. The command sets the center's floor Y to the block under your feet. The configured world must be loaded.
-3. Run `/mr setup`. It generates waiting areas (if `lobby.build` is enabled) and the primary arena preview. Set `lobby.build-central: false` to skip the full central plaza while keeping per-instance waiting areas (the primary keeps a compact queue pad). It never deletes existing world content. Review locations first.
+3. Run `/mr setup`. It generates the local lobby (if enabled) and primary arena preview. It may modify blocks in these managed regions; review the configured locations first.
 4. Check `/mr info`, `/mr matches`, and `/mr arenas`. Make sure the primary arena/lobby are where you expect and that the world has sufficient space for scaled-out matches.
 5. Invite four players and have them use `/mr join` or the lobby compass. The fourth player triggers the configured countdown (default 30 seconds); players can still join during COUNTDOWN, up to eight. Admin `/mr start` skips the timer but still requires the configured four-player minimum; `/mr forcestart` skips the timer/minimum but never starts with fewer than four.
 

@@ -186,7 +186,7 @@ public final class ConfigModel {
         b.matCenter = matCenter; b.matCore = matCore; b.matRim = matRim; b.matUnderside = matUnderside;
         b.lobbyWorld = lobbyWorld; b.lobbyX = lobbyX; b.lobbyY = lobbyY; b.lobbyZ = lobbyZ;
         b.lobbyYaw = lobbyYaw; b.lobbyPitch = lobbyPitch; b.buildLobby = buildLobby;
-        b.buildCentralLobby = buildCentralLobby; b.giveLobbyCompass = giveLobbyCompass; b.lobbyJoinItemSlot = lobbyJoinItemSlot;
+        b.giveLobbyCompass = giveLobbyCompass; b.lobbyJoinItemSlot = lobbyJoinItemSlot;
         b.lobbyJoinItemMaterial = lobbyJoinItemMaterial; b.proxyLobbyServer = proxyLobbyServer;
         b.maxInstances = maxInstances;
         b.roundTransitionSeconds = roundTransitionSeconds; b.shrinkSeconds = shrinkSeconds;

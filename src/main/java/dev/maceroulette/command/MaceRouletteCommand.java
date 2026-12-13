@@ -19,7 +19,7 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
 
     private static final List<String> PLAYER_SUBCOMMANDS = List.of("help", "join", "leave", "lobby", "playagain", "menu", "info", "matches");
     private static final List<String> ADMIN_SUBCOMMANDS = List.of("start", "forcestart", "stop", "reload",
-            "setcenter", "setlobby", "sethub", "setup", "buildarena", "resetarena", "buildlobby", "removelobby",
+            "setcenter", "setlobby", "setup", "buildarena", "resetarena", "buildlobby", "removelobby",
             "npc", "repair", "arenas", "skindiag");
 
     private final MaceRoulettePlugin plugin;
@@ -135,17 +135,24 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             sender.sendMessage(plugin.messages().prefixed("admin.no-permission"));
             return;
         }
-        // Queue departure returns immediately; a live participant follows the existing forfeit
-        // pathway and is returned only after snapshot + arena cleanup have succeeded.
-        if (plugin.matches().isQueued(player)) {
+        // Leaving a live match is treated as a normal forfeit/elimination before transfer.
+        if (plugin.game().isQueued(player) || plugin.game().isParticipant(player)) {
             plugin.matches().leave(player);
-            return;
         }
-        if (plugin.matches().isParticipant(player)) {
-            plugin.matches().leave(player);
-            return;
+        if (plugin.proxyTransfer().isConfigured()) {
+            // Tell the player before sending the transfer request; the connection may close
+            // immediately after the proxy processes it.
+            plugin.ui().send(player, "network.returning", "server", plugin.config().proxyLobbyServer);
+            if (plugin.proxyTransfer().connectToLobby(player)) {
+                return;
+            }
         }
-        if (!plugin.returnPlayer(player)) plugin.ui().send(player, "hub.fallback-unavailable");
+        if (plugin.lobby().isBuilt()) {
+            plugin.lobby().teleport(player);
+            plugin.ui().send(player, "network.local-return");
+        } else {
+            plugin.ui().send(player, "network.not-configured");
+        }
     }
 
     private void swap(CommandSender sender) {
@@ -542,7 +549,7 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
 
     private static String adminPermission(String subcommand) {
         return switch (subcommand) {
-            case "setup", "setcenter", "setlobby", "sethub", "buildarena", "resetarena", "buildlobby",
+            case "setup", "setcenter", "setlobby", "buildarena", "resetarena", "buildlobby",
                     "removelobby", "npc", "repair", "arenas" -> "maceroulette.admin.setup";
             default -> "maceroulette.admin." + subcommand;
         };

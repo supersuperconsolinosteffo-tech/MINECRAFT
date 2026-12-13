@@ -27,9 +27,6 @@ import dev.maceroulette.network.ProxyTransfer;
 import dev.maceroulette.ui.MatchSelectorMenu;
 import dev.maceroulette.ui.UIManager;
 import dev.maceroulette.ui.StatusBoardManager;
-import org.bukkit.Bukkit;
-import org.bukkit.Location;
-import org.bukkit.World;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -88,12 +85,6 @@ public final class MaceRoulettePlugin extends JavaPlugin {
         messages.load();
         configManager = new ConfigManager(this);
         configManager.load();
-        HubDestination configuredHub = HubDestination.from(new BukkitConfigSource(getConfig()));
-        if (configuredHub.isConfigured() && !configuredHub.isAvailable(name -> Bukkit.getWorld(name) != null)) {
-            getLogger().severe("Invalid hub configuration: hub.world '" + configuredHub.world()
-                    + "' is not loaded. Queue/match exits will use the documented local/proxy fallback; "
-                    + "correct the value or run /mr sethub in the desired world.");
-        }
         proxyTransfer = new ProxyTransfer(this);
         matches = new MatchRegistry(this);
         matches.initialize();
@@ -177,46 +168,6 @@ public final class MaceRoulettePlugin extends JavaPlugin {
     public ConfigModel config() {
         MatchInstance instance = context();
         return instance == null ? configManager.model() : instance.config();
-    }
-
-    /** Returns the persisted custom hub, or null when unset or its world is not loaded. */
-    public Location hubLocation() {
-        HubDestination destination = HubDestination.from(new BukkitConfigSource(getConfig()));
-        if (!destination.isConfigured()) return null;
-        World world = Bukkit.getWorld(destination.world());
-        if (world == null) return null;
-        return new Location(world, destination.x(), destination.y(), destination.z(),
-                destination.yaw(), destination.pitch());
-    }
-
-    /** Custom hub first; otherwise use configured proxy/local waiting-area fallback, never build worlds. */
-    public boolean returnPlayer(Player player) {
-        Location hub = hubLocation();
-        boolean proxyAvailable = proxyTransfer != null && proxyTransfer.isConfigured();
-        boolean localAvailable = context() != null && context().lobby().isUsable();
-        HubReturnPolicy.Destination destination = HubReturnPolicy.choose(hub != null, proxyAvailable,
-                localAvailable);
-        if (destination == HubReturnPolicy.Destination.CUSTOM_HUB && player.teleport(hub)) return true;
-        if (destination == HubReturnPolicy.Destination.CUSTOM_HUB) {
-            getLogger().warning("Could not teleport " + player.getName() + " to the configured hub; using fallback.");
-            destination = HubReturnPolicy.choose(false, proxyAvailable, localAvailable);
-        }
-        if (!getConfig().getString("hub.world", "").isBlank()) {
-            getLogger().warning("Configured hub world '" + getConfig().getString("hub.world")
-                    + "' is not loaded; using the documented fallback.");
-        }
-        if (destination == HubReturnPolicy.Destination.PROXY_LOBBY && proxyTransfer.connectToLobby(player)) {
-            ui().send(player, "hub.fallback-used", "destination", "the configured proxy lobby");
-            ui().send(player, "network.returning", "server", config().proxyLobbyServer);
-            return true;
-        }
-        if (destination == HubReturnPolicy.Destination.LOCAL_WAITING_AREA
-                || destination == HubReturnPolicy.Destination.PROXY_LOBBY && localAvailable) {
-            context().lobby().teleport(player);
-            ui().send(player, "hub.fallback-used", "destination", "this match instance's local waiting area");
-            return true;
-        }
-        return false;
     }
 
     public ConfigManager configManager() { return configManager; }

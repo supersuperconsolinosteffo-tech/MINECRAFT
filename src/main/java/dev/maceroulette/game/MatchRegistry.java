@@ -104,16 +104,6 @@ public final class MatchRegistry {
         return a != null && a == forPlayer(second);
     }
 
-    public boolean isQueued(Player player) {
-        MatchInstance instance = forPlayer(player);
-        return instance != null && instance.game().isQueued(player);
-    }
-
-    public boolean isParticipant(Player player) {
-        MatchInstance instance = forPlayer(player);
-        return instance != null && instance.game().isParticipant(player);
-    }
-
     public void leave(Player player) {
         MatchInstance instance = forPlayer(player);
         if (instance == null) instance = primary();

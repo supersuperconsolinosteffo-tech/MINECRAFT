@@ -2,7 +2,6 @@ package dev.maceroulette.ui;
 
 import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.GameState;
-import dev.maceroulette.core.SelectorLeavePolicy;
 import dev.maceroulette.game.MatchInstance;
 import dev.maceroulette.util.Text;
 import java.util.HashMap;
@@ -70,8 +69,6 @@ public final class MatchSelectorMenu implements Listener {
         for (int index = start; index < Math.min(matches.size(), start + PAGE_SIZE); index++) {
             inventory.setItem(MATCH_SLOTS.get(index - start), matchItem(matches.get(index)));
         }
-        inventory.setItem(4, tagged(Material.BARRIER, -2, "&c&lLEAVE QUEUE",
-                List.of("&7Leave your current waiting queue.", "&cDoes not forfeit an active match.")));
         inventory.setItem(45, pane(page > 0 ? Material.ARROW : Material.GRAY_DYE, "&ePrevious page"));
         inventory.setItem(47, pane(Material.PAPER, "&7Page &f" + (page + 1) + "&7/&f" + pagesTotal));
         inventory.setItem(49, tagged(Material.NETHER_STAR, -1,
@@ -154,17 +151,6 @@ public final class MatchSelectorMenu implements Listener {
         if (meta == null) return;
         Integer id = meta.getPersistentDataContainer().get(matchKey, PersistentDataType.INTEGER);
         if (id == null) return;
-        if (id == -2) {
-            SelectorLeavePolicy.Action action = SelectorLeavePolicy.decide(
-                    plugin.matches().isQueued(player), plugin.matches().isParticipant(player));
-            switch (action) {
-                case LEAVE_QUEUE -> plugin.matches().leave(player);
-                case ACTIVE_MATCH_NOTICE -> player.sendMessage(plugin.messages().prefixed("leave.running"));
-                case NOT_QUEUED -> player.sendMessage(plugin.messages().prefixed("leave.not-in"));
-            }
-            player.closeInventory();
-            return;
-        }
         MatchInstance joined = id < 0 ? plugin.matches().join(player, -1)
                 : plugin.matches().joinSpecific(player, id);
         if (joined == null) {

@@ -63,27 +63,13 @@ async function selectMenuItem(bot, slot, expectedName) {
     const centerSet = await L.waitChat(/Arena center set to/, 8000);
     bots.Mra.chat('/mr setup');
     const setupDone = await L.waitChat(/Setup complete: arena and lobby generated/, 15000);
-    bots.Mra.chat('/mr join');
-    await L.sleep(400);
-    await rcon.cmd('tp Mra 15 130 55');
-    bots.Mra.chat('/mr leave');
-    const fallbackNotice = await L.waitChat(/custom hub is unset or unavailable/, 8000);
-    await L.sleep(350);
-    const localFallback = bots.Mra.entity && Math.abs(bots.Mra.entity.position.x - 0.5) < 1
-      && Math.abs(bots.Mra.entity.position.y - 120) < 1 && Math.abs(bots.Mra.entity.position.z - 40.5) < 1;
-    record('no-hub queue departure falls back to the generated local waiting area with an explanation',
-      !!fallbackNotice && localFallback,
-      `notice=${!!fallbackNotice}; local=${localFallback}; pos=${bots.Mra.entity?.position}`);
-    await rcon.cmd('tp Mra 4.5 120 40.5 45 10');
-    bots.Mra.chat('/mr sethub');
-    const hubSet = await L.waitChat(/Central return hub set in/, 8000);
     const generated = process.env.MR_PLUGIN_DIR
       ? require('fs').existsSync(`${process.env.MR_PLUGIN_DIR}/config.yml`)
         && require('fs').existsSync(`${process.env.MR_PLUGIN_DIR}/messages.yml`)
       : true;
     record('clean install generated config and setup works using the documented owner flow',
-      !!lobbySet && !!centerSet && !!setupDone && !!hubSet && generated,
-      `lobby=${!!lobbySet} center=${!!centerSet} setup=${!!setupDone} hub=${!!hubSet} config=${generated}`);
+      !!lobbySet && !!centerSet && !!setupDone && generated,
+      `lobby=${!!lobbySet} center=${!!centerSet} setup=${!!setupDone} config=${generated}`);
 
     // Existing connected clients are not the representative new-player experience: move the
     // operator into the generated lobby and reconnect, then join the remaining clients after setup.
@@ -116,25 +102,16 @@ async function selectMenuItem(bot, slot, expectedName) {
     const noticesBefore = countdownNotices();
     await selectMenuItem(bots.Mre, 10, 'yellow_concrete');
     current = await online(rcon, (text) => /#1 COUNTDOWN.*5\/8/.test(text), 6000);
-    await rcon.cmd('tp Mre 15 130 55');
-    await selectMenuItem(bots.Mre, 4, 'barrier');
+    bots.Mre.chat('/mr leave');
     await L.sleep(500);
     current = await status(rcon);
-    const queueLeaveHub = bots.Mre.entity && Math.abs(bots.Mre.entity.position.x - 4.5) < 1
-      && Math.abs(bots.Mre.entity.position.y - 120) < 1 && Math.abs(bots.Mre.entity.position.z - 40.5) < 1;
-    record('selector Leave Queue is state-revalidated, removes the queued player, and returns to exact custom hub',
-      /#1 COUNTDOWN.*4\/8/.test(current) && countdownNotices() === noticesBefore && queueLeaveHub,
-      `${row(current, 1)}; hub=${queueLeaveHub}; pos=${bots.Mre.entity?.position}; countdown notices ${noticesBefore}->${countdownNotices()}`);
+    record('COUNTDOWN admits a fifth player without restarting and safely returns to four',
+      /#1 COUNTDOWN.*4\/8/.test(current) && countdownNotices() === noticesBefore,
+      `${row(current, 1)}; countdown notices ${noticesBefore}->${countdownNotices()}`);
 
     bots.Mra.chat('/mr start');
     const firstStart = await L.waitChat(/MACE ROULETTE - 4 players/, 12000);
     record('Match A starts immediately with four players', !!firstStart, firstStart?.[0] || 'no start message');
-    await selectMenuItem(bots.Mra, 4, 'barrier');
-    current = await status(rcon);
-    const stillInMatch = /#1 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK).*4\/4/.test(current)
-      && bots.Mra.game.gameMode === 'survival' && bots.Mra.entity && bots.Mra.entity.position.y < 110;
-    record('selector Leave Queue does not forfeit or teleport an active participant', stillInMatch,
-      `${row(current, 1)}; mode=${bots.Mra.game.gameMode}; y=${bots.Mra.entity?.position.y}`);
 
     // Use Quick Join for the first B member (which creates a new runtime), then select Match #2
     // explicitly for the remaining three, proving both selector admission paths.
@@ -197,16 +174,12 @@ async function selectMenuItem(bot, slot, expectedName) {
     await L.sleep(1200);
     current = await status(rcon);
     const restoredA = GROUP_A.every((name) => count(bots[name], 'diamond') === 1);
-    const returnedA = GROUP_A.every((name) => bots[name].entity
-      && Math.abs(bots[name].entity.position.x - 4.5) < 1
-      && Math.abs(bots[name].entity.position.y - 120) < 1
-      && Math.abs(bots[name].entity.position.z - 40.5) < 1);
     const untouchedB = GROUP_B.every((name) => count(bots[name], 'diamond') === 0)
       && GROUP_B.map((name) => count(bots[name], 'echo_shard')).join(',') === bInventoryBefore;
     record('Match A restores its players while Match B inventories remain isolated',
       /#1 WAITING.*0\/8/.test(current) && /#2 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(current)
-        && restoredA && returnedA && untouchedB,
-      `${row(current, 1)} | ${row(current, 2)}; A restored=${restoredA}, returned=${returnedA} B untouched=${untouchedB}`);
+        && restoredA && untouchedB,
+      `${row(current, 1)} | ${row(current, 2)}; A restored=${restoredA} B untouched=${untouchedB}`);
     record('Match B state/timer remains live after Match A cleanup',
       /#2 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(current)
         && matchBStateBefore !== 'WAITING', row(current, 2));

@@ -873,8 +873,7 @@ public final class GameManager {
         cancelResetRetry();
         cleaningUp = true;
         if (owner != null) owner.markResetting();
-        cleanupReturnPlayers.addAll(plugin.playerStates().tracked());
-        Set<UUID> returningPlayers = Set.copyOf(cleanupReturnPlayers);
+        Set<UUID> returningPlayers = new LinkedHashSet<>(plugin.playerStates().tracked());
         if (owner != null) plugin.matches().rememberCompleted(owner, returningPlayers);
         try {
             state.forceReset();
@@ -897,14 +896,6 @@ public final class GameManager {
                 scheduleResetRetry();
                 return;
             }
-            // Return only after both player snapshots and the arena journal are fully restored.
-            for (UUID uuid : returningPlayers) {
-                Player player = Bukkit.getPlayer(uuid);
-                if (player != null && !plugin.returnPlayer(player)) {
-                    plugin.ui().send(player, "hub.fallback-unavailable");
-                }
-            }
-            cleanupReturnPlayers.clear();
             if (session != null) {
                 session.close();
                 session = null;
@@ -1005,7 +996,17 @@ public final class GameManager {
             if (player == null) {
                 continue; // stays pending and is restored when the player rejoins
             }
-            if (!plugin.playerStates().restore(player)) complete = false;
+            plugin.playerStates().restore(player);
+            if (plugin.proxyTransfer().isConfigured()) {
+                // Outbound-only transfer of this authenticated player; no client/proxy message is
+                // accepted by the plugin.
+                if (!plugin.proxyTransfer().connectToLobby(player) && plugin.lobby().isBuilt()) {
+                    plugin.lobby().teleport(player);
+                }
+            } else if (plugin.lobby().isBuilt()) {
+                // Standalone fallback: the generated local lobby remains authoritative.
+                plugin.lobby().teleport(player);
+            }
         }
         return complete;
     }
@@ -1083,8 +1084,14 @@ public final class GameManager {
         }
         if (plugin.playerStates().has(uuid)) {
             // The player was part of an earlier match and left before it ended.
-            if (plugin.playerStates().restore(player) && !plugin.returnPlayer(player)) {
-                plugin.ui().send(player, "hub.fallback-unavailable");
+            plugin.playerStates().restore(player);
+            if (plugin.proxyTransfer().isConfigured()) {
+                if (!plugin.proxyTransfer().connectToLobby(player) && plugin.lobby().isBuilt()) {
+                    plugin.lobby().teleport(player);
+                }
+            } else if (plugin.lobby().isBuilt()) {
+                // Standalone fallback: the generated local lobby remains authoritative.
+                plugin.lobby().teleport(player);
             }
         } else if (plugin.config().giveLobbyCompass) {
             plugin.lobby().giveCompass(player);

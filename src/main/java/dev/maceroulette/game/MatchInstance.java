@@ -54,10 +54,7 @@ public final class MatchInstance {
             this.ui.setAudience(player -> game.isQueued(player) || game.isParticipant(player));
             arena.prepare();
             lobby.prepare();
-            if (config.buildLobby && !lobby.isBuilt()) {
-                if (id == 1 && !config.buildCentralLobby) lobby.buildWaitingArea();
-                else lobby.build();
-            }
+            if (config.buildLobby && !lobby.isBuilt()) lobby.build();
             clones.prepare();
             plugin.getServer().getPluginManager().registerEvents(freeze, plugin);
         }

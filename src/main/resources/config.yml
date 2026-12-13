@@ -69,9 +69,6 @@ lobby:
   pitch: 0.0
   # Auto-generate waiting areas. When false, do not generate any lobby structures.
   build: true
-  # Auto-generate the full central plaza for instance 1. When false, a compact queue pad is kept
-  # for instance 1, while other instances still receive their normal waiting areas (if build=true).
-  build-central: true
   # Give the configured join item to players standing in the lobby.
   give-join-compass: true
   join-item-material: COMPASS

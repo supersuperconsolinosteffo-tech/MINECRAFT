@@ -273,8 +273,17 @@ public final class LobbyManager {
 
         journal.save();
         built = true;
-        waitingPadOnly = false;
-        writeBuiltMarker(cfg, false);
+        File flag = flagFile();
+        YamlConfiguration marker = new YamlConfiguration();
+        marker.set("world", cfg.lobbyWorld);
+        marker.set("x", cfg.lobbyX);
+        marker.set("y", cfg.lobbyY);
+        marker.set("z", cfg.lobbyZ);
+        try {
+            marker.save(flag);
+        } catch (IOException ex) {
+            logger.warning("[lobby] Could not write lobby-built.flag: " + ex.getMessage());
+        }
         logger.info("[lobby] Lobby plaza generated at " + cfg.lobbyX + "," + cfg.lobbyY + "," + cfg.lobbyZ);
         return true;
     }

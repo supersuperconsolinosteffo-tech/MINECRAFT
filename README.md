@@ -7,8 +7,8 @@ A standalone Paper minigame: mirrored clones, a flying mace, one attempt per rou
 1. Download `release/MaceRoulette-1.3.2.zip` and extract it.
 2. Copy `MaceRoulette-1.3.2.jar` into `plugins/` on Paper 1.21.1+ (Java 21).
 3. Start the server once. The plugin creates `plugins/MaceRoulette/config.yml` and `messages.yml`.
-4. Stand where players should wait between matches and run `/mr setlobby`; optionally stand at the central return point and run `/mr sethub`. Stand on the arena floor center and run `/mr setcenter`.
-5. Run `/mr setup`, check `/mr info`, then invite four players to use `/mr join`. To skip the full central plaza while retaining generated waiting areas, set `lobby.build-central: false` (leave `lobby.build: true`).
+4. Stand where you want the lobby and run `/mr setlobby`; stand on the arena floor center and run `/mr setcenter`.
+5. Run `/mr setup`, check `/mr info`, then invite four players to use `/mr join`.
 
 The plugin provides a per-player lobby/status sidebar, a live selector menu, join compass, queue action bar/boss bar, and match status messages. It restores the previous scoreboard on quit/disable and yields if another plugin replaces it. Full first-start steps, Pterodactyl panel notes, troubleshooting and rollback: [`docs/SETUP.md`](docs/SETUP.md). The ZIP includes an owner-oriented copy of the guides and the exact default configs.
 
@@ -18,7 +18,7 @@ The plugin provides a per-player lobby/status sidebar, a live selector menu, joi
 |---|---|
 | `/mr join` or `/mr menu` | Join the best eligible instance or open the live arena selector. |
 | `/mr leave` | Leave queue or forfeit the current match safely. |
-| `/mr lobby` | Return to the custom hub, otherwise the optional proxy/local waiting-area fallback. A live participant follows the normal forfeit/cleanup path first. |
+| `/mr lobby` | Return to the configured local lobby, or request an optional proxy transfer. |
 | `/mr playagain` | Join another eligible match; avoids the previous instance where possible. |
 | `/mr matches` | View match states and occupancy. |
 | `/swap` | Use the once-per-match clone swap (also available via the tagged item). |
@@ -28,7 +28,7 @@ The plugin provides a per-player lobby/status sidebar, a live selector menu, joi
 | Command | Permission | Purpose |
 |---|---|---|
 | `/mr setup` | `maceroulette.admin.setup` | Build configured arena preview and lobby. |
-| `/mr setcenter`, `/mr setlobby`, `/mr sethub` | `maceroulette.admin.setup` | Point-and-click arena, waiting-area, and exact central-hub location setup. |
+| `/mr setcenter`, `/mr setlobby` | `maceroulette.admin.setup` | Point-and-click location setup. |
 | `/mr buildarena`, `/mr resetarena`, `/mr buildlobby`, `/mr removelobby` | `maceroulette.admin.setup` | Build or restore managed regions. |
 | `/mr start`, `/mr forcestart` | `maceroulette.admin.start`, `.forcestart` | Start now; forced start still requires at least four players. |
 | `/mr stop` | `maceroulette.admin.stop` | Stop the primary match and clean it up. |
@@ -49,7 +49,7 @@ No optional JAR is needed for core operation. Details and limits: [`docs/OPTIONA
 
 ## Multi-match behavior and safety
 
-A single Paper process hosts independent match runtimes. Join allocation prefers the lowest eligible instance ID. A COUNTDOWN match remains joinable until capacity; when full, the allocator uses another eligible match or safely scales to the configured `network.max-instances`. Maximum occupancy is eight per match; a configured capacity of eight is not eight pre-generated instances. Secondary instances are created lazily as needed, up to `network.max-instances` (default 8), and the selector shows only allocated instances. RESETTING and COMPLETE are non-allocatable; player restoration and arena cleanup finish before hub return or region reuse. Regions are offset in the configured world and restoration journals are kept per instance. On restart, stale instance journals are replayed before the primary runtime is prepared.
+A single Paper process hosts independent match runtimes. Join allocation prefers the lowest eligible instance ID. A COUNTDOWN match remains joinable until capacity; when full, the allocator uses another eligible match or safely scales to the configured `network.max-instances`. Maximum occupancy is eight per match. RESETTING and COMPLETE are non-allocatable; arena restoration and player cleanup finish before the next scheduler turn can reopen a region. Regions are offset in the configured world and restoration journals are kept per instance. On restart, stale instance journals are replayed before the primary runtime is prepared.
 
 The game remains the existing Mace Roulette ruleset; no BedWars code or assets were copied. See [`docs/REFERENCE_REVIEW.md`](docs/REFERENCE_REVIEW.md) for the source architecture study and GPL-3.0 boundary.
 
