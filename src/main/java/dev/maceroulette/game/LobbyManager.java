@@ -305,15 +305,12 @@ public final class LobbyManager {
         return List.of(cfg.lobbyWorld, String.format("%.1f, %.1f, %.1f", cfg.lobbyX, cfg.lobbyY, cfg.lobbyZ));
     }
 
-    /** Gives the join compass to a player standing in the lobby (never inside a match). */
+    /** Gives an eligible nonparticipant the lobby selector; vanilla spawn spread may place them outside the plaza. */
     public void giveCompass(Player player) {
         if (!config().giveLobbyCompass || player == null) {
             return;
         }
         if (plugin.game().isParticipant(player)) {
-            return;
-        }
-        if (!isInLobby(player.getLocation())) {
             return;
         }
         org.bukkit.inventory.PlayerInventory inventory = player.getInventory();

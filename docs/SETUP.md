@@ -1,4 +1,4 @@
-# Owner setup guide — Mace Roulette 1.3.1
+# Owner setup guide — Mace Roulette 1.3.2
 
 This guide assumes one ordinary Paper server. **No proxy, second backend, companion plugin, database, extra port, Docker network, or source changes are needed.** The plugin creates its config and message files itself. Use a disposable test server before installing on a busy production world.
 
@@ -11,8 +11,8 @@ This guide assumes one ordinary Paper server. **No proxy, second backend, compan
 
 ## Install from the release ZIP
 
-1. Download and extract `MaceRoulette-1.3.1.zip`.
-2. Upload **only** `MaceRoulette-1.3.1.jar` to `<server-root>/plugins/`.
+1. Download and extract `MaceRoulette-1.3.2.zip`.
+2. Upload **only** `MaceRoulette-1.3.2.jar` to `<server-root>/plugins/`.
 3. Start Paper normally. On first startup, let it finish and stop normally once if you want to edit the generated defaults before enabling play.
 4. Inspect `plugins/MaceRoulette/config.yml`. The server has not been made online-safe by this guide; back up the world before arena setup.
 5. Start the server again. Check the plugin startup lines and `/mr info`.
@@ -21,7 +21,7 @@ The ZIP keeps `defaults/config.yml` and `defaults/messages.yml` for reference. T
 
 ### Pterodactyl
 
-Use an existing Paper 1.21+ egg/container with Java 21. Upload the JAR using the panel's **Files** page to `plugins/MaceRoulette-1.3.1.jar` (create the `plugins` folder if necessary), then restart. Do not create or expose extra allocations/ports for Mace Roulette. Keep the normal server port and any RCON allocation private; RCON is only used by the optional disposable test suite, not by the plugin. Follow the same in-game setup below. If you cannot edit files through the panel, use SFTP and the same destination path.
+Use an existing Paper 1.21+ egg/container with Java 21. Upload the JAR using the panel's **Files** page to `plugins/MaceRoulette-1.3.2.jar` (create the `plugins` folder if necessary), then restart. Do not create or expose extra allocations/ports for Mace Roulette. Keep the normal server port and any RCON allocation private; RCON is only used by the optional disposable test suite, not by the plugin. Follow the same in-game setup below. If you cannot edit files through the panel, use SFTP and the same destination path.
 
 ## First-time in-game setup
 
@@ -75,4 +75,4 @@ Core play works with no optional plugins. Refer to [`OPTIONAL_INTEGRATIONS.md`](
 
 ## Testing caveat
 
-This repository includes headless tests and a disposable Paper integration workflow that provisions its own server and clients. Mace Roulette 1.3.1 passed its headless suite and core real-client Paper 1.21.1 build 128 acceptance suites; optional Citizens runtime validation was skipped. See [`TESTING.md`](TESTING.md) for run details. Never use a live production world just to test the plugin.
+This repository includes headless tests and a disposable Paper integration workflow that provisions its own server and clients. Version 1.3.1 passed the core Paper suites in an earlier run, but a later live-client rerun exposed an intermittent fresh-join compass miss; the 1.3.2 fix is pending its full rerun. See [`TESTING.md`](TESTING.md) for exact results. Never use a live production world just to test the plugin.

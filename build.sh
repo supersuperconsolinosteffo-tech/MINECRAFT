@@ -12,7 +12,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-VERSION="1.3.1"
+VERSION="1.3.2"
 OUT="$ROOT/build"
 CLASSES="$OUT/classes"
 JAR="$ROOT/dist/MaceRoulette-$VERSION.jar"

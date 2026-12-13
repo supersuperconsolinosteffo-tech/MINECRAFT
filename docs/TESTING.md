@@ -1,6 +1,8 @@
 # Testing
 
-## Mace Roulette 1.3.1 validation status (2026-12-13)
+## Mace Roulette 1.3.2 validation status (2026-12-13)
+
+The compass delivery fix is built and the full workflow is being rerun. No 1.3.2 build/live result is claimed until the current disposable Paper workflow completes.
 
 ## 1.3.1 executed validation — 2026-12-13
 
@@ -17,7 +19,9 @@ GitHub Actions run [49102248008](https://github.com/supersuperconsolinosteffo-te
 - Active-match shutdown, actual Paper restart, inventory recovery, game-item cleanup, and WAITING reallocation: **passed** with protocol clients.
 - Optional Citizens: **not validated**. The best-effort Citizens artifact acquisition step did not succeed; the install/runtime tests were skipped, and the core-only Paper suites remained green. Citizens stays optional and no compatibility claim is made.
 
-Run logs and Paper metadata were uploaded to the workflow run. The historical 1.3.0 release ZIP and its checksum file were not overwritten.
+A later rerun of the 1.3.1 packaging commit failed the fresh-join compass assertion for one player under Paper's spawn spread (`Mrd` received no compass); the other jobs/suites did not complete in that run. This exposed that the lobby-only location guard could exclude players spawned just outside the plaza. Version 1.3.2 removes that location restriction for eligible nonparticipants and adds the regression to the pending full rerun.
+
+Run logs and Paper metadata were uploaded to the successful 1.3.1 workflow run. The historical 1.3.0 release ZIP and its checksum file were not overwritten.
 
 ## Mace Roulette 1.3.0 release verification (2026-12-13)
 

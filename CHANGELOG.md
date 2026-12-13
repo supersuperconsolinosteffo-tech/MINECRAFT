@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.2 — Spawn-spread compass delivery and final Paper acceptance (2026-12-13)
+
+- Give the selector compass to every eligible nonparticipant on join, even if Paper's vanilla spawn spread places them just outside the generated lobby plaza. Keep the plaza geometry check for lobby pad and region behavior.
+- Add the real-client regression assertion for all eight clean-install lobby joins under the default Paper spawn spread.
+- Validation status: pending the 1.3.2 GitHub Actions run; no result is claimed until it finishes.
+
 ## 1.3.1 — Reset retry lifecycle and expanded integration acceptance (2026-12-13)
 
 - Track the delayed match-reset retry task and cancel it when cleanup is retried, completes, or the plugin shuts down. This prevents a stale retry from resetting an already recovered/reused match.

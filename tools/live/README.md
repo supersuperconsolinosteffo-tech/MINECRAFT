@@ -17,7 +17,7 @@ The GitHub-hosted runner can reach Paper's download API even though the local Ar
 
 ## Run manually
 
-Requirements: Java 21, Paper build `1.21.1-128`, Node.js 20, `npm ci` in `tools/live/`, a disposable offline-mode server with RCON enabled, Mace Roulette 1.3.1 installed, plugin data generated, `/mr setup` completed, eight simultaneous match participants plus a ninth capacity-probe username, and enough empty world space for at least three offset regions. Set `MR_HOST`, `MR_PORT`, `MR_RCON_PORT`, `MR_RCON_PASS`, `MR_LOG`; optional `MR_PLUGIN_DIR` points to the plugin data folder.
+Requirements: Java 21, Paper build `1.21.1-128`, Node.js 20, `npm ci` in `tools/live/`, a disposable offline-mode server with RCON enabled, Mace Roulette 1.3.2 installed, plugin data generated, `/mr setup` completed, eight simultaneous match participants plus a ninth capacity-probe username, and enough empty world space for at least three offset regions. Set `MR_HOST`, `MR_PORT`, `MR_RCON_PORT`, `MR_RCON_PASS`, `MR_LOG`; optional `MR_PLUGIN_DIR` points to the plugin data folder.
 
 The multi-match suite now follows the owner setup steps itself (`/mr setlobby`, `/mr setcenter`, `/mr setup`) after a clean server start. The shutdown pair must run against the same Paper world across process restart. Do not use these scripts on a server whose world or player data you need.
 

@@ -27,25 +27,25 @@ jobs:
       - name: Check bundled resources and permissions
         run: python3 tools/consistency_check.py
       - name: Verify plugin jar
-        run: python3 tools/verify_jar.py dist/MaceRoulette-1.3.1.jar dev.maceroulette.MaceRoulettePlugin
+        run: python3 tools/verify_jar.py dist/MaceRoulette-1.3.2.jar dev.maceroulette.MaceRoulettePlugin
       - name: Package release archive and verify reproducibility
         run: |
           python3 tools/package_release.py
-          sha256sum release/MaceRoulette-1.3.1.zip dist/MaceRoulette-1.3.1.jar > release/SHA256SUMS-1.3.1.txt
+          sha256sum release/MaceRoulette-1.3.2.zip dist/MaceRoulette-1.3.2.jar > release/SHA256SUMS-1.3.2.txt
           ./build.sh
           python3 tools/package_release.py
-          sha256sum --check release/SHA256SUMS-1.3.1.txt
+          sha256sum --check release/SHA256SUMS-1.3.2.txt
       - name: Upload versioned release candidate
         uses: actions/upload-artifact@v4
         with:
-          name: mace-roulette-1.3.1-candidate
+          name: mace-roulette-1.3.2-candidate
           path: |
-            release/MaceRoulette-1.3.1.zip
-            release/SHA256SUMS-1.3.1.txt
-            dist/MaceRoulette-1.3.1.jar
+            release/MaceRoulette-1.3.2.zip
+            release/SHA256SUMS-1.3.2.txt
+            dist/MaceRoulette-1.3.2.jar
       - name: Verify reproducible output checksum
         run: |
-          sha256sum dist/MaceRoulette-1.3.1.jar | tee dist/SHA256SUMS
+          sha256sum dist/MaceRoulette-1.3.2.jar | tee dist/SHA256SUMS
           ./build.sh
           sha256sum --check dist/SHA256SUMS
 
@@ -67,9 +67,9 @@ jobs:
           ./build.sh
           python3 tools/package_release.py
           mkdir -p "$RUNNER_TEMP/mr-clean-install"
-          unzip -q release/MaceRoulette-1.3.1.zip -d "$RUNNER_TEMP/mr-clean-install"
-          test -s "$RUNNER_TEMP/mr-clean-install/MaceRoulette-1.3.1/MaceRoulette-1.3.1.jar"
-          echo "MR_CLEAN_INSTALL_JAR=$RUNNER_TEMP/mr-clean-install/MaceRoulette-1.3.1/MaceRoulette-1.3.1.jar" >> "$GITHUB_ENV"
+          unzip -q release/MaceRoulette-1.3.2.zip -d "$RUNNER_TEMP/mr-clean-install"
+          test -s "$RUNNER_TEMP/mr-clean-install/MaceRoulette-1.3.2/MaceRoulette-1.3.2.jar"
+          echo "MR_CLEAN_INSTALL_JAR=$RUNNER_TEMP/mr-clean-install/MaceRoulette-1.3.2/MaceRoulette-1.3.2.jar" >> "$GITHUB_ENV"
       - name: Fetch pinned Paper 1.21.1 build 128 and verify its official SHA-256
         shell: bash
         run: |
@@ -114,7 +114,7 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/mr-paper-probe/classes"
           mkdir -p "$out"
-          cp="dist/MaceRoulette-1.3.1.jar:$(printf '%s:' libs/*.jar)"
+          cp="dist/MaceRoulette-1.3.2.jar:$(printf '%s:' libs/*.jar)"
           javac -cp "$cp" -d "$out" tools/live/paper-probe/PaperProbePlugin.java
           cp tools/live/paper-probe/plugin.yml "$out/plugin.yml"
           jar --create --file "$RUNNER_TEMP/mr-paper-probe.jar" -C "$out" .
@@ -160,7 +160,7 @@ jobs:
             sleep 1
           done
           if [ "$ready" != true ]; then tail -160 "$MR_LOG"; exit 1; fi
-          grep -q 'Starting Mace Roulette 1.3.1' "$MR_LOG"
+          grep -q 'Starting Mace Roulette 1.3.2' "$MR_LOG"
           grep -q '\[citizens\] Optional integration inactive' "$MR_LOG"
           test -s "$MR_PLUGIN_DIR/config.yml"
           test -s "$MR_PLUGIN_DIR/messages.yml"
@@ -190,7 +190,7 @@ jobs:
             sleep 1
           done
           if [ "$ready" != true ]; then tail -160 "$MR_LOG"; exit 1; fi
-          grep -q 'Starting Mace Roulette 1.3.1' "$MR_LOG"
+          grep -q 'Starting Mace Roulette 1.3.2' "$MR_LOG"
           echo 'Restarted disposable Paper with an extended attack window for deterministic multi-match checks.'
       - name: Install live client dependencies
         run: npm ci --prefix tools/live --no-audit --no-fund
@@ -226,7 +226,7 @@ jobs:
             sleep 1
           done
           if [ "$ready" != true ]; then tail -160 "$MR_LOG"; exit 1; fi
-          grep -q 'Starting Mace Roulette 1.3.1' "$MR_LOG"
+          grep -q 'Starting Mace Roulette 1.3.2' "$MR_LOG"
       - name: Verify saved inventory after restart on real clients
         run: node tools/live/shutdown_verify.js
       - name: Stop Paper before optional Citizens compatibility test

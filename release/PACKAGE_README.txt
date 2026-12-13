@@ -1,7 +1,7 @@
-MACE ROULETTE 1.3.1 — PAPER PLUGIN
+MACE ROULETTE 1.3.2 — PAPER PLUGIN
 
 Quick install
-1. Copy MaceRoulette-1.3.1.jar to the Paper server's plugins/ folder.
+1. Copy MaceRoulette-1.3.2.jar to the Paper server's plugins/ folder.
 2. Start Paper once. Edit plugins/MaceRoulette/config.yml if needed.
 3. Start again. In game, /mr setlobby; then stand on the arena floor center and /mr setcenter.
 4. Run /mr setup. Check /mr info and /mr matches.

@@ -83,7 +83,7 @@ async function selectMenuItem(bot, slot, expectedName) {
     await L.sleep(1000);
     const compasses = ALL.every((name) => count(bots[name], 'compass') > 0);
     record('fresh lobby joins after documented setup receive the selector compass', compasses,
-      ALL.map((name) => `${name}:${count(bots[name], 'compass')}`).join(' '));
+      ALL.map((name) => `${name}:${count(bots[name], 'compass')}@${bots[name].entity.position.x.toFixed(1)},${bots[name].entity.position.z.toFixed(1)}`).join(' '));
 
     // Capture ordinary survival inventory before entering the game, so Match A cleanup must
     // restore only A's snapshots while Match B keeps its own match inventory.
