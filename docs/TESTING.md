@@ -1,4 +1,16 @@
-# Testing report
+# Testing
+
+## Mace Roulette 1.3.0 release verification (2026-12-13)
+
+- Java 21/ECJ build: **passed**, 75 classes packaged, plugin descriptor verified (`1.3.0`); 12 compile warnings, no errors.
+- Headless test suite after current source edits: **364 passed, 0 failed**.
+- `tools/consistency_check.py`: **passed** (54 config keys used / 66 declared, 113 message keys used / 114 declared, 4 permissions used / 8 declared).
+- `git diff --check`: passed in the final source/documentation verification run.
+- Live multi-match suite `tools/live/multi_match.js`: **not run**. No Paper server JAR/runtime is present in the workspace. The sandbox outbound allowlist does not include Paper's download host, and eight protocol clients require a live server. Therefore no live evidence is claimed for simultaneous match isolation, reset barrier, rejoin, selector/sidebar rendering, Citizens, clone audience, or lifecycle cleanup.
+
+The multi-match suite is a reproducible test harness, not a record of a passing live test. Run only on a disposable Paper server. See `tools/live/README.md` for exact prerequisites and environment variables.
+
+--- report
 
 This document records **what was actually executed**, with the observed output, and what was not.
 
