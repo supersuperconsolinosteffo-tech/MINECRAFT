@@ -76,21 +76,28 @@ jobs:
           set -euo pipefail
           version=1.21.1
           build=128
-          api="https://api.papermc.io/v2/projects/paper/versions/${version}/builds/${build}"
-          curl --fail --retry 3 --retry-delay 2 --silent --show-error "$api" -o "$RUNNER_TEMP/paper-build.json"
-          readarray -t fields < <(python3 - "$RUNNER_TEMP/paper-build.json" <<'PY'
+          api="https://fill.papermc.io/v3/projects/paper/versions/${version}/builds"
+          user_agent="MaceRoulette-Paper-Integration/1.0 (https://github.com/supersuperconsolinosteffo-tech/MINECRAFT)"
+          curl --fail --retry 3 --retry-delay 2 --silent --show-error \\
+            -H "User-Agent: $user_agent" "$api" -o "$RUNNER_TEMP/paper-builds.json"
+          readarray -t fields < <(python3 - "$RUNNER_TEMP/paper-builds.json" "$build" <<'PY'
           import json, sys
-          data = json.load(open(sys.argv[1], encoding="utf-8"))
-          app = data["downloads"]["application"]
+          builds = json.load(open(sys.argv[1], encoding="utf-8"))
+          target = [item for item in builds if item.get("id") == int(sys.argv[2])]
+          if len(target) != 1 or target[0].get("channel") != "STABLE":
+              raise SystemExit(f"Pinned Paper build {sys.argv[2]} is missing or not stable")
+          app = target[0]["downloads"]["server:default"]
           print(app["name"])
-          print(app["sha256"])
+          print(app["url"])
+          print(app["checksums"]["sha256"])
           PY
           )
           name="${fields[0]}"
-          expected="${fields[1]}"
+          download_url="${fields[1]}"
+          expected="${fields[2]}"
           mkdir -p "$RUNNER_TEMP/mr-paper/plugins" "$RUNNER_TEMP/mr-paper/logs"
           curl --fail --retry 3 --retry-delay 2 --location --silent --show-error \
-            "$api/downloads/$name" -o "$RUNNER_TEMP/mr-paper/$name"
+            -H "User-Agent: $user_agent" "$download_url" -o "$RUNNER_TEMP/mr-paper/$name"
           printf '%s  %s\n' "$expected" "$RUNNER_TEMP/mr-paper/$name" | sha256sum --check
           echo "PAPER_TEST_JAR=$RUNNER_TEMP/mr-paper/$name" >> "$GITHUB_ENV"
           echo "MR_SERVER_DIR=$RUNNER_TEMP/mr-paper" >> "$GITHUB_ENV"
@@ -284,7 +291,7 @@ jobs:
           name: mace-roulette-paper-integration-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/mr-paper/logs/*.log
-            ${{ runner.temp }}/paper-build.json
+            ${{ runner.temp }}/paper-builds.json
             ${{ runner.temp }}/citizens.sha256
           if-no-files-found: warn
       - name: Ensure no test server remains running

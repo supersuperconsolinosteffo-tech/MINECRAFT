@@ -4,7 +4,7 @@ These suites use Mineflayer offline clients and RCON against a **throw-away Pape
 
 ## One-command GitHub Actions run
 
-Pushes to `arena/8d4c7760-minecraft` run `.github/workflows/ci.yml`. The workflow pins Paper `1.21.1-128`, downloads it through Paper's official v2 build/download API, validates the exact SHA-256 in that build's signed-over-TLS metadata, starts an isolated offline-mode Paper server, and runs the real-client acceptance suites. The Paper JAR is not stored in Git. The workflow validates a clean first boot and generated config before it modifies only the disposable test server's attack duration to keep concurrent-match assertions stable. Logs and runtime metadata are uploaded as a workflow artifact.
+Pushes to `arena/8d4c7760-minecraft` run `.github/workflows/ci.yml`. The workflow pins Paper `1.21.1-128`, downloads it through Paper's official Fill v3 API, selects stable build 128 by exact build ID, and validates the exact SHA-256 in the API metadata, starts an isolated offline-mode Paper server, and runs the real-client acceptance suites. The Paper JAR is not stored in Git. The workflow validates a clean first boot and generated config before it modifies only the disposable test server's attack duration to keep concurrent-match assertions stable. Logs and runtime metadata are uploaded as a workflow artifact.
 
 The GitHub-hosted runner can reach Paper's download API even though the local Arena sandbox cannot. The test never uses an owner production server, proxy, credentials, or custom networking. The offline Paper server and RCON listener are bound to runner loopback.
 
