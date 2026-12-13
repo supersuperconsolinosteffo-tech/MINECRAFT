@@ -176,10 +176,17 @@ jobs:
           (async () => {
             const rcon = L.rcon();
             const reply = L.clean(await rcon.cmd('maceroulette reload'));
-            console.log(reply);
             rcon.close();
-            if (!/reloaded/i.test(reply)) process.exit(1);
-          })().catch((error) => { console.error(error); process.exit(2); });
+            const safe = reply.replace(/[\\r\\n]/g, ' ').replace(/%/g, '%25');
+            console.log(`::notice title=RCON reload response::${safe || '<empty>'}`);
+            if (!/reloaded/i.test(reply)) {
+              console.log(`::error title=RCON reload assertion failed::${safe || '<empty>'}`);
+              process.exit(1);
+            }
+          })().catch((error) => {
+            console.log(`::error title=RCON reload failed::${String(error).replace(/[\\r\\n]/g, ' ').replace(/%/g, '%25')}`);
+            process.exit(2);
+          });
           NODE
       - name: Install live client dependencies
         run: npm ci --prefix tools/live --no-audit --no-fund
