@@ -2,6 +2,7 @@ package dev.maceroulette.game;
 
 import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.ConfigModel;
+import dev.maceroulette.core.ArenaSlot;
 import dev.maceroulette.ui.UIManager;
 import java.io.File;
 import java.util.LinkedHashSet;
@@ -17,8 +18,7 @@ public final class MatchInstance {
     private final MaceRoulettePlugin plugin;
     private final int id;
     private ConfigModel config;
-    private final double offsetX;
-    private final double offsetZ;
+    private ArenaSlot slot;
     private final UIManager ui;
     private final PlayerStateManager playerStates;
     private final ItemFactory items;
@@ -32,12 +32,11 @@ public final class MatchInstance {
     private final GameManager game;
     private boolean resetBarrierComplete = true;
 
-    public MatchInstance(MaceRoulettePlugin plugin, int id, ConfigModel base, double offsetX, double offsetZ) {
+    public MatchInstance(MaceRoulettePlugin plugin, ArenaSlot slot, ConfigModel base) {
         this.plugin = plugin;
-        this.id = id;
-        this.offsetX = offsetX;
-        this.offsetZ = offsetZ;
-        this.config = base.withInstanceOffset(offsetX, offsetZ);
+        this.id = slot.id();
+        this.slot = slot;
+        this.config = base.withArenaSlot(slot);
         try (MaceRoulettePlugin.InstanceScope ignored = plugin.enterInstance(this)) {
             this.ui = new UIManager(plugin, plugin.messages(), config);
             this.playerStates = new PlayerStateManager(new File(plugin.getDataFolder(),
@@ -54,7 +53,6 @@ public final class MatchInstance {
             this.ui.setAudience(player -> game.isQueued(player) || game.isParticipant(player));
             arena.prepare();
             lobby.prepare();
-            if (config.buildLobby && !lobby.isBuilt()) lobby.build();
             clones.prepare();
             plugin.getServer().getPluginManager().registerEvents(freeze, plugin);
         }
@@ -62,7 +60,18 @@ public final class MatchInstance {
 
     public int id() { return id; }
     public ConfigModel config() { return config; }
-    public void reconfigure(ConfigModel base) { this.config = base.withInstanceOffset(offsetX, offsetZ); }
+    public ArenaSlot slot() { return slot; }
+    public boolean ready() {
+        if (!slot.ready() || org.bukkit.Bukkit.getWorld(slot.world()) == null
+                || org.bukkit.Bukkit.getWorld(slot.lobbyWorld()) == null) return false;
+        final boolean[] lobbyAvailable = {false};
+        run(() -> lobbyAvailable[0] = lobby.isUsable());
+        return lobbyAvailable[0];
+    }
+    public void reconfigure(ConfigModel base, ArenaSlot nextSlot) {
+        this.slot = nextSlot;
+        this.config = base.withArenaSlot(nextSlot);
+    }
     public UIManager ui() { return ui; }
     public PlayerStateManager playerStates() { return playerStates; }
     public ItemFactory items() { return items; }
@@ -78,7 +87,7 @@ public final class MatchInstance {
     public boolean resetting() { return !resetBarrierComplete; }
 
     public boolean acceptsPlayers() {
-        return resetBarrierComplete && game.canAccept();
+        return ready() && resetBarrierComplete && game.canAccept();
     }
 
     public Set<UUID> members() {

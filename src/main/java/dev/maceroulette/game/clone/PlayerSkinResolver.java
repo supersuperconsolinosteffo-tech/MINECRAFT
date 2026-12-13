@@ -103,11 +103,13 @@ public final class PlayerSkinResolver {
                 integrationStatus = "installed but PlayerStorage is unavailable (native profile fallback)";
                 return;
             }
-            Object version = api.getClass().getMethod("getVersionProvider").invoke(api);
-            String versionText = String.valueOf(version);
-            Object compatible = version == null ? null
-                    : version.getClass().getMethod("isCompatibleWith", String.class)
-                            .invoke(version, "15");
+            // API 15 exposes version checks as static helpers on VersionProvider; it is not
+            // an instance returned from SkinsRestorer. Keep this reflective so the API stays optional.
+            Class<?> versionProvider = Class.forName("net.skinsrestorer.api.VersionProvider", true,
+                    provider.getClassLoader());
+            String versionText = String.valueOf(versionProvider.getMethod("getVersion").invoke(null));
+            Object compatible = versionProvider.getMethod("isCompatibleWith", String.class)
+                    .invoke(null, "15");
             if (Boolean.FALSE.equals(compatible)) {
                 integrationStatus = "installed but API " + versionText
                         + " is not compatible with API 15 (native profile fallback)";
@@ -135,6 +137,43 @@ public final class PlayerSkinResolver {
         }
         if (!skinsRestorerEnabled) {
             plugin.getLogger().info("[clones] SkinsRestorer: " + integrationStatus);
+        }
+    }
+
+    /** Whether the optional, version-checked SkinRestorer API is available. */
+    public boolean skinRestorerAvailable() {
+        discover();
+        return skinsRestorerEnabled;
+    }
+
+    /**
+     * Resolve a premium Minecraft username or UUID through SkinRestorer API 15's supported
+     * {@code MojangAPI#getSkin(String)} method. This method may perform network I/O and must be
+     * called off the server thread. Its signed property can then be persisted for NPC rendering.
+     */
+    public synchronized Optional<SkinProperty> lookupNamedSkin(String usernameOrUuid) throws Exception {
+        discover();
+        if (!skinsRestorerEnabled || skinsRestorer == null) return Optional.empty();
+        try {
+            ClassLoader loader = skinsRestorer.getClass().getClassLoader();
+            Class<?> apiType = Class.forName("net.skinsrestorer.api.SkinsRestorer", true, loader);
+            Object mojang = apiType.getMethod("getMojangAPI").invoke(skinsRestorer);
+            if (mojang == null) return Optional.empty();
+            Class<?> mojangType = Class.forName("net.skinsrestorer.api.connections.MojangAPI", true, loader);
+            Object result = mojangType.getMethod("getSkin", String.class).invoke(mojang, usernameOrUuid);
+            if (!(result instanceof Optional<?> optional) || optional.isEmpty()) return Optional.empty();
+            Object data = optional.get();
+            Object property = data.getClass().getMethod("getSkinProperty").invoke(data);
+            if (property == null) return Optional.empty();
+            Class<?> propertyType = Class.forName("net.skinsrestorer.api.property.SkinProperty", true, loader);
+            String value = String.valueOf(propertyType.getMethod("getValue").invoke(property));
+            String signature = String.valueOf(propertyType.getMethod("getSignature").invoke(property));
+            SkinProperty resolved = new SkinProperty("textures", value, signature, SkinSource.PLUGIN_API);
+            return resolved.usable() ? Optional.of(resolved) : Optional.empty();
+        } catch (java.lang.reflect.InvocationTargetException invocation) {
+            Throwable cause = invocation.getCause();
+            if (cause instanceof Exception exception) throw exception;
+            throw invocation;
         }
     }
 

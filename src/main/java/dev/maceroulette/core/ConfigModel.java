@@ -13,6 +13,7 @@ import java.util.Set;
  */
 public final class ConfigModel {
 
+    public static final int JOIN_COMPASS_INVENTORY_SLOT = 0;
     public static final Set<String> RENDERERS = Set.of("auto", "packets", "mannequin");
 
     // match
@@ -163,13 +164,23 @@ public final class ConfigModel {
         return Math.max(2.0, radius);
     }
 
-    /** Returns the same validated settings positioned in a distinct arena/lobby region. */
-    public ConfigModel withInstanceOffset(double dx, double dz) {
+    /** Applies one administrator-configured arena slot without positional offsets. */
+    public ConfigModel withArenaSlot(ArenaSlot slot) {
         Builder b = copyBuilder();
-        b.centerX += dx;
-        b.centerZ += dz;
-        b.lobbyX += dx;
-        b.lobbyZ += dz;
+        if (slot.centerConfigured()) {
+            b.arenaWorld = slot.world();
+            b.centerX = slot.centerX();
+            b.centerY = slot.centerY();
+            b.centerZ = slot.centerZ();
+        }
+        if (slot.lobbyConfigured()) {
+            b.lobbyWorld = slot.lobbyWorld();
+            b.lobbyX = slot.lobbyX();
+            b.lobbyY = slot.lobbyY();
+            b.lobbyZ = slot.lobbyZ();
+            b.lobbyYaw = slot.lobbyYaw();
+            b.lobbyPitch = slot.lobbyPitch();
+        }
         return new ConfigModel(b);
     }
 
@@ -186,7 +197,7 @@ public final class ConfigModel {
         b.matCenter = matCenter; b.matCore = matCore; b.matRim = matRim; b.matUnderside = matUnderside;
         b.lobbyWorld = lobbyWorld; b.lobbyX = lobbyX; b.lobbyY = lobbyY; b.lobbyZ = lobbyZ;
         b.lobbyYaw = lobbyYaw; b.lobbyPitch = lobbyPitch; b.buildLobby = buildLobby;
-        b.giveLobbyCompass = giveLobbyCompass; b.lobbyJoinItemSlot = lobbyJoinItemSlot;
+        b.buildCentralLobby = buildCentralLobby; b.giveLobbyCompass = giveLobbyCompass; b.lobbyJoinItemSlot = lobbyJoinItemSlot;
         b.lobbyJoinItemMaterial = lobbyJoinItemMaterial; b.proxyLobbyServer = proxyLobbyServer;
         b.maxInstances = maxInstances;
         b.roundTransitionSeconds = roundTransitionSeconds; b.shrinkSeconds = shrinkSeconds;
@@ -248,7 +259,10 @@ public final class ConfigModel {
         b.buildLobby = bool(src, warnings, "lobby.build", true);
         b.buildCentralLobby = bool(src, warnings, "lobby.build-central", true);
         b.giveLobbyCompass = bool(src, warnings, "lobby.give-join-compass", true);
-        b.lobbyJoinItemSlot = intIn(src, warnings, "lobby.join-item-slot", 8, 0, 8);
+        int legacyCompassSlot = intIn(src, warnings, "lobby.join-item-slot", JOIN_COMPASS_INVENTORY_SLOT, 0, 8);
+        if (legacyCompassSlot != JOIN_COMPASS_INVENTORY_SLOT) warnings.add("lobby.join-item-slot is now fixed at inventory slot 0; configured value "
+                + legacyCompassSlot + " is ignored");
+        b.lobbyJoinItemSlot = JOIN_COMPASS_INVENTORY_SLOT;
         b.lobbyJoinItemMaterial = material(src, warnings, "lobby.join-item-material", "COMPASS");
         b.proxyLobbyServer = proxyLobbyServer(src, warnings);
         b.maxInstances = intIn(src, warnings, "network.max-instances", 8, 1, 64);

@@ -1,6 +1,8 @@
 package dev.maceroulette.game;
 
 import dev.maceroulette.MaceRoulettePlugin;
+import dev.maceroulette.core.ArenaSlot;
+import dev.maceroulette.core.ArenaRegionPolicy;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.MatchAllocationPolicy;
 import java.io.File;
@@ -18,7 +20,7 @@ public final class MatchRegistry {
     private final Map<Integer, MatchInstance> instances = new LinkedHashMap<>();
     private final Map<UUID, MatchInstance> membership = new LinkedHashMap<>();
     private final Map<UUID, Integer> lastCompletedInstance = new LinkedHashMap<>();
-    private int nextId = 1;
+    private ArenaSlotStore slotStore;
 
     public MatchRegistry(MaceRoulettePlugin plugin) {
         this.plugin = plugin;
@@ -26,10 +28,12 @@ public final class MatchRegistry {
 
     public void initialize() {
         recoverStaleInstanceJournals();
-        int nextSafeId = nextId;
-        nextId = 1; // the configured primary instance retains the legacy journal names
-        create(plugin.configManager().model(), 0.0, 0.0);
-        nextId = Math.max(nextId, nextSafeId);
+        slotStore = new ArenaSlotStore(plugin);
+        slotStore.migrateLegacyPrimary();
+        ConfigModel base = plugin.configManager().load();
+        for (ArenaSlot slot : slotStore.all()) {
+            if (slot.id() == 1 || slot.centerConfigured() || slot.lobbyConfigured()) create(slot, base);
+        }
     }
 
     /** Restore any regions left by dynamically allocated instances during a prior process lifetime. */
@@ -37,7 +41,6 @@ public final class MatchRegistry {
         File folder = plugin.getDataFolder();
         File[] files = folder.listFiles();
         if (files == null) return;
-        int highestSeen = 1;
         java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
                 "(?:arena|lobby)-journal-match-(\\d+)\\.yml");
         for (File file : files) {
@@ -46,7 +49,6 @@ public final class MatchRegistry {
             int id;
             try { id = Integer.parseInt(matcher.group(1)); }
             catch (NumberFormatException ignored) { continue; }
-            highestSeen = Math.max(highestSeen, id);
             BlockJournal journal = BlockJournal.load(file, plugin.getLogger());
             if (journal.isEmpty()) continue;
             int restored = journal.restore();
@@ -60,15 +62,18 @@ public final class MatchRegistry {
                 }
             }
         }
-        nextId = highestSeen + 1;
     }
 
-    private MatchInstance create(ConfigModel base, double dx, double dz) {
-        int id = nextId++;
-        MatchInstance match = new MatchInstance(plugin, id, base, dx, dz);
-        instances.put(id, match);
-        plugin.getLogger().info("[matches] Prepared instance #" + id + " at "
-                + match.config().arenaWorld + " " + match.config().centerX + "/" + match.config().centerZ);
+    private MatchInstance create(ArenaSlot slot, ConfigModel base) {
+        MatchInstance existing = instances.get(slot.id());
+        if (existing != null) {
+            existing.run(() -> existing.reconfigure(base, slot));
+            return existing;
+        }
+        MatchInstance match = new MatchInstance(plugin, slot, base);
+        instances.put(slot.id(), match);
+        plugin.getLogger().info("[arenas] Prepared slot #" + slot.id() + " (configured=" + slot.configured()
+                + ", generated=" + slot.generated() + ")");
         return match;
     }
 
@@ -78,6 +83,41 @@ public final class MatchRegistry {
 
     public List<MatchInstance> instances() {
         return List.copyOf(instances.values());
+    }
+
+    /** Only manually configured and successfully generated slots are exposed to matchmaking UI. */
+    public List<MatchInstance> selectableInstances() {
+        return instances.values().stream().filter(MatchInstance::ready).toList();
+    }
+
+    public ArenaSlot slot(int id) {
+        if (!ArenaSlot.validId(id)) return null;
+        return slotStore.get(id);
+    }
+
+    public List<ArenaSlot> slots() {
+        return slotStore.all();
+    }
+
+    public MatchInstance saveSlot(ArenaSlot slot) {
+        slotStore.save(slot);
+        MatchInstance instance = create(slot, plugin.configManager().model());
+        if (slot.generated()) instance.finishReset();
+        return instance;
+    }
+
+    public boolean markGenerated(int id) {
+        ArenaSlot slot = slot(id);
+        if (slot == null || !slot.configured()) return false;
+        ArenaSlot ready = slot.withGenerated(true);
+        slotStore.save(ready);
+        create(ready, plugin.configManager().model());
+        return true;
+    }
+
+    public java.util.OptionalInt overlappingSlot(ArenaSlot candidate) {
+        return ArenaRegionPolicy.overlappingSlot(candidate, slotStore.all(),
+                plugin.configManager().model().startingRadius, 11.0);
     }
 
     public MatchInstance instance(int id) {
@@ -104,6 +144,16 @@ public final class MatchRegistry {
         return a != null && a == forPlayer(second);
     }
 
+    public boolean isQueued(Player player) {
+        MatchInstance instance = forPlayer(player);
+        return instance != null && instance.game().isQueued(player);
+    }
+
+    public boolean isParticipant(Player player) {
+        MatchInstance instance = forPlayer(player);
+        return instance != null && instance.game().isParticipant(player);
+    }
+
     public void leave(Player player) {
         MatchInstance instance = forPlayer(player);
         if (instance == null) instance = primary();
@@ -118,10 +168,10 @@ public final class MatchRegistry {
 
     /** Called on the Paper main thread; synchronized as an invariant against future async callers. */
     public synchronized MatchInstance join(Player player, int excludedInstanceId) {
-        return allocate(player, excludedInstanceId, true);
+        return allocate(player, excludedInstanceId);
     }
 
-    private MatchInstance allocate(Player player, int excludedInstanceId, boolean allowCreate) {
+    private MatchInstance allocate(Player player, int excludedInstanceId) {
         UUID uuid = player.getUniqueId();
         MatchInstance already = membership.get(uuid);
         if (already != null) {
@@ -129,29 +179,14 @@ public final class MatchRegistry {
             return already;
         }
         java.util.List<MatchAllocationPolicy.Candidate> candidates = instances.values().stream()
+                .filter(MatchInstance::ready)
                 .map(instance -> MatchAllocationPolicy.snapshot(instance.id(), instance.game().state(),
                         instance.game().queue().size(), instance.config().maxPlayers,
                         instance.game().session() != null, instance.resetBarrierComplete()))
                 .toList();
         int selectedId = MatchAllocationPolicy.choose(candidates, excludedInstanceId).orElse(-1);
         MatchInstance chosen = instances.get(selectedId);
-        if (chosen == null) {
-            // A cleanup barrier is a hard allocation stop: wait for it to finish instead of
-            // replacing a runtime whose arena/player restoration is still in flight.
-            if (instances.values().stream().anyMatch(MatchInstance::resetting) || !allowCreate) return null;
-            ConfigModel base = plugin.configManager().model();
-            if (instances.size() >= base.maxInstances) {
-                return null;
-            }
-            double spacing = Math.max(160.0, base.startingRadius * 4.0 + 64.0);
-            int slot = nextId - 1;
-            int columns = Math.max(1, (int) Math.ceil(Math.sqrt(base.maxInstances)));
-            int col = slot % columns;
-            int row = slot / columns;
-            double dx = (col + 1) * spacing;
-            double dz = row * spacing;
-            chosen = create(base, dx, dz);
-        }
+        if (chosen == null) return null; // all eligible manual slots are full or unavailable
         MatchInstance target = chosen;
         target.run(() -> target.game().join(player));
         if (target.game().isQueued(player) || target.game().isParticipant(player)) {
@@ -164,7 +199,7 @@ public final class MatchRegistry {
     public synchronized MatchInstance joinSpecific(Player player, int instanceId) {
         if (membership.containsKey(player.getUniqueId())) return null;
         MatchInstance target = instances.get(instanceId);
-        if (target == null) return null;
+        if (target == null || !target.ready()) return null;
         MatchAllocationPolicy.Candidate candidate = MatchAllocationPolicy.snapshot(target.id(),
                 target.game().state(), target.game().queue().size(), target.config().maxPlayers,
                 target.game().session() != null, target.resetBarrierComplete());
@@ -191,11 +226,9 @@ public final class MatchRegistry {
     public synchronized MatchInstance playAgain(Player player) {
         if (membership.containsKey(player.getUniqueId())) return null;
         int excluded = lastCompletedInstance.getOrDefault(player.getUniqueId(), -1);
-        MatchInstance chosen = allocate(player, excluded, false);
+        MatchInstance chosen = allocate(player, excluded);
         // If there is no eligible alternative, reuse the source only after it has passed reset.
-        if (chosen == null && excluded > 0) chosen = allocate(player, -1, false);
-        // Only scale out after trying a safe source fallback.
-        if (chosen == null) chosen = allocate(player, excluded, true);
+        if (chosen == null && excluded > 0) chosen = allocate(player, -1);
         if (chosen != null) lastCompletedInstance.remove(player.getUniqueId());
         return chosen;
     }
@@ -285,6 +318,7 @@ public final class MatchRegistry {
 
     public boolean isInsideAnyArena(org.bukkit.Location location, boolean columns) {
         for (MatchInstance instance : instances.values()) {
+            if (!instance.slot().centerConfigured()) continue;
             final boolean[] inside = {false};
             instance.run(() -> inside[0] = columns
                     ? instance.arena().isInsideArenaColumns(location)
@@ -303,12 +337,13 @@ public final class MatchRegistry {
 
     public boolean isProtected(org.bukkit.Location location) {
         for (MatchInstance instance : instances.values()) {
+            if (!instance.slot().centerConfigured() && !instance.slot().lobbyConfigured()) continue;
             final boolean[] protectedRegion = {false};
             instance.run(() -> {
                 if (!instance.config().protectArena) return;
-                protectedRegion[0] = (instance.game().isRunning()
+                protectedRegion[0] = (instance.slot().centerConfigured() && instance.game().isRunning()
                         && instance.arena().isInsideArenaColumns(location))
-                        || instance.lobby().isInLobby(location);
+                        || (instance.slot().lobbyConfigured() && instance.lobby().isInLobby(location));
             });
             if (protectedRegion[0]) return true;
         }

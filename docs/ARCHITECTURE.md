@@ -21,12 +21,14 @@ dev.maceroulette
 ├── config/
 │   ├── ConfigManager           saveDefaultConfig + reloadConfig + validation warnings
 │   ├── BukkitConfigSource      ConfigSource backed by Bukkit's FileConfiguration
-│   └── Messages                109 configurable strings + legacy colour conversion
+│   └── Messages                configurable player strings + legacy colour conversion
 ├── ui/UIManager                chat, action bar, titles, boss bar, sounds, particles, swap indicator
 ├── ui/MatchSelectorMenu        paged selector with live capacity/status revalidation
 ├── ui/StatusBoardManager       private lobby sidebar; restores/yields scoreboard ownership
-├── integration/CitizensIntegration optional reflective NPC-to-selector binding
-├── game/MatchRegistry          deterministic membership/allocation, region recovery, lifecycle coordinator
+├── game/npc/NativeNpcManager   persistent Mace Roulette-owned NPC hitbox, click listener, skin lookup lifecycle
+├── game/clone/NativeNpcRenderer reflective native player-model packets (not an Armor Stand/Citizens NPC)
+├── game/ArenaSlotStore         one-way legacy slot-1 migration and independent slot persistence
+├── game/MatchRegistry          ready-slot membership/allocation, journal recovery, lifecycle coordinator
 ├── game/MatchInstance          one isolated set of mutable match services and config
 ├── game/
 │   ├── GameManager             match orchestration + state machine driving + task bookkeeping
@@ -54,7 +56,13 @@ dev.maceroulette
 
 `MatchRegistry` owns an ordered set of `MatchInstance` runtimes plus UUID membership routing. Each instance owns its own `GameManager`, player snapshots, UI audience, clone renderer, mace entities, swap/freeze/elimination handlers, arena and lobby journals. Global Bukkit events resolve the participant's owner before calling match behavior; unowned world protection scans every configured region. Match effects/visuals are restricted to the owning participant audience. The singleton plugin getters resolve through a nested `InstanceScope`, while scheduled callbacks capture their instance with `bindTask`.
 
-`MatchAllocationPolicy` deterministically chooses the lowest-ID WAITING/COUNTDOWN instance with free capacity, excluding the just-finished instance for Play Again when another is available. A new runtime is scaled out only within `network.max-instances`. Arena/lobby coordinates are offset in the configured world and journals use per-instance files. Startup recovery replays old offset journals before new instances can be allocated. During reset, the instance remains non-allocatable through RESETTING and COMPLETE; only a later scheduler turn changes it to WAITING and clears the barrier. Setup/reload operations are rejected while any runtime has queued players, a live match, or pending reset.
+Each runtime is backed by one persisted manual `ArenaSlot` (ID 1–8). `ArenaSlotStore` migrates legacy primary coordinates to slot 1 only and never sets its generated flag. No region is allocated with offsets. `MatchRegistry` and the selector filter to slots with both locations configured, explicit setup completion, loaded worlds, free capacity, and completed reset barriers. Each slot owns its own arena/lobby journals and queue/session runtime. `/mr setup <id>` validates the loaded worlds, configured positions, overlap buffer, and idle/reset state before generating. If `lobby.build-central: false`, every configured slot still receives a compact per-slot waiting pad when `lobby.build: true`; disabling lobby generation prevents slot readiness. During reset, an instance remains non-allocatable through RESETTING and COMPLETE; only a later scheduler turn changes it to WAITING and clears the barrier.
+
+## Manual slots, selector, and NPC
+
+`ArenaSlotStore` stores a distinct center world/XYZ, waiting world/XYZ/yaw/pitch, and generated flag for each ID. `ArenaRegionPolicy` rejects arena-to-arena, lobby-to-lobby, and cross-type region overlaps in the same world using an 8-block clearance buffer. Setup writes only after this preflight and retains per-slot block journals for restoration. The selector and Quick Join use ready runtimes only; an in-memory slot-1 object can exist while unconfigured, but startup/info paths do not expose its example defaults and setup has no implicit-region fallback.
+
+The plugin-owned NPC persists exact world and `Location` doubles/floats, with a UUID profile. A Bukkit `Interaction` entity is the server interaction target; `NativeNpcRenderer` hides that target from each viewer and sends a native player-profile entity using reflective Paper/NMS packet access. Signed SkinRestorer API 15 skin lookup is optional and performed before scheduling NPC creation back onto the main thread; the returned property is attached to the rendered Authlib profile. This API retrieves Mojang skin data; it does not claim to apply skins to arbitrary NPC entities. Packet/mapping behavior still requires runtime validation on the target Paper build.
 
 ## State machine
 

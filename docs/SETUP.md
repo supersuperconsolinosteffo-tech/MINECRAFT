@@ -1,78 +1,58 @@
-# Owner setup guide — Mace Roulette 1.3.2
+# Setup guide — Mace Roulette
 
-This guide assumes one ordinary Paper server. **No proxy, second backend, companion plugin, database, extra port, Docker network, or source changes are needed.** The plugin creates its config and message files itself. Use a disposable test server before installing on a busy production world.
+For one ordinary Paper server. Mace Roulette does not need a proxy, database, extra port, companion plugin, or third-party NPC plugin. Use a disposable test server first; this guide does not authorize or perform any production change.
 
-## Requirements
+## Requirements and install
 
-- Paper **1.21.1 or newer**, Java **21**. Folia is not supported.
-- Four to eight players per match. The plugin can host several independent match areas in the same Paper world/JVM.
-- No required dependencies. Citizens and SkinsRestorer are optional.
-- Enough free space in the configured world for offset match regions. Keep the configured center and lobby away from existing builds and protected land.
+- Paper 1.21.4 and Java 21. Folia is not supported.
+- Four to eight players per match, up to eight manual slots.
+- SkinsRestorer is optional. Citizens is neither required nor used for NPCs.
 
-## Install from the release ZIP
+Copy the plugin JAR into `plugins/`, start Paper once to create `plugins/MaceRoulette/config.yml` and `messages.yml`, then stop normally before editing config. Back up both the target world and plugin data before arena setup. Existing worlds and structures are not moved or deleted by migration; setup writes only inside the configured journaled region and checks slot overlaps first.
 
-1. Download and extract `MaceRoulette-1.3.2.zip`.
-2. Upload **only** `MaceRoulette-1.3.2.jar` to `<server-root>/plugins/`.
-3. Start Paper normally. On first startup, let it finish and stop normally once if you want to edit the generated defaults before enabling play.
-4. Inspect `plugins/MaceRoulette/config.yml`. The server has not been made online-safe by this guide; back up the world before arena setup.
-5. Start the server again. Check the plugin startup lines and `/mr info`.
+## Manually configure each slot
 
-The ZIP keeps `defaults/config.yml` and `defaults/messages.yml` for reference. The plugin's data-folder files are authoritative after install; don't upload the `defaults/` folder as another plugin.
+There are eight slot IDs, 1 through 8. Each slot has its own arena world/center, waiting-lobby world/location/orientation, generated readiness, queue, match state, and cleanup barrier. No slot is built automatically from another slot's coordinates.
 
-### Pterodactyl
-
-Use an existing Paper 1.21+ egg/container with Java 21. Upload the JAR using the panel's **Files** page to `plugins/MaceRoulette-1.3.2.jar` (create the `plugins` folder if necessary), then restart. Do not create or expose extra allocations/ports for Mace Roulette. Keep the normal server port and any RCON allocation private; RCON is only used by the optional disposable test suite, not by the plugin. Follow the same in-game setup below. If you cannot edit files through the panel, use SFTP and the same destination path.
-
-## First-time in-game setup
-
-1. Join as an operator (or grant `maceroulette.admin.setup`). Choose a protected-free lobby point, face the direction players should look, then run `/mr setlobby`.
-2. Stand on the **arena floor block** where the primary arena center belongs and run `/mr setcenter`. The command sets the center's floor Y to the block under your feet. The configured world must be loaded.
-3. Run `/mr setup`. It generates the local lobby (if enabled) and primary arena preview. It may modify blocks in these managed regions; review the configured locations first.
-4. Check `/mr info`, `/mr matches`, and `/mr arenas`. Make sure the primary arena/lobby are where you expect and that the world has sufficient space for scaled-out matches.
-5. Invite four players and have them use `/mr join` or the lobby compass. The fourth player triggers the configured countdown (default 30 seconds); players can still join during COUNTDOWN, up to eight. Admin `/mr start` skips the timer but still requires the configured four-player minimum; `/mr forcestart` skips the timer/minimum but never starts with fewer than four.
-
-The settings `network.max-instances` (default 8) and `arena.starting-radius` determine region spacing. The plugin uses offset regions in the configured world. Reserve a quiet area with adequate clearance for all configured instances; don't assume that an existing protected-region plugin will automatically understand this plugin's offset regions.
-
-## Commands and permissions
-
-Use `/mr help` in game or see [`COMMANDS_PERMISSIONS.md`](COMMANDS_PERMISSIONS.md). Essentials include `/mr join`, `/mr menu`, `/mr leave`, `/mr lobby`, `/mr playagain`, `/mr matches`, `/mr setup`, `/mr stop`, and `/mr repair <match-id>`.
-
-For LuckPerms, example grants:
+For each slot, stand at the desired location and run:
 
 ```text
-/lp group default permission set maceroulette.play true
-/lp group default permission set maceroulette.swap true
-/lp group admin permission set maceroulette.admin true
+/mr setcenter 1
+/mr setlobby 1
+/mr setup 1
 ```
 
-Never grant setup/repair or stop permissions to untrusted players.
+Use the chosen ID for each command; repeat for every slot you want to make selectable. The center command sets the center to the block under the operator's feet (centered in X/Z, floor block below). The lobby command records the exact position and yaw/pitch. Both worlds must already be loaded. `/mr setup <id>` rejects incomplete configuration, unloaded worlds, any arena/lobby overlap with an 8-block buffer, and active match/reset state before writing blocks. Check `/mr arenas` and `/mr matches` after setup.
 
-## Backups, updates, and rollback
+**Slot 1 is not automatically ready.** On upgrade, the old primary configuration is copied to slot 1 only, with `generated: false`. This migration does not generate blocks or change coordinates/worlds. Run `/mr setup 1` after reviewing it. Slots 2–8 stay unconfigured until explicitly set. A fresh install also requires manual setcenter/setlobby/setup for slot 1; defaults are never selected as an arena.
 
-- Before first `/mr setup`, back up the configured world and `plugins/MaceRoulette/`.
-- Let a running match finish before replacing the plugin. For planned maintenance, use `/mr stop`, wait for `/mr matches` to show the primary instance as `WAITING`, then stop Paper normally. A reset barrier may take time if the world cannot accept restoration writes; do not delete its journal.
-- To update, stop Paper, preserve the whole plugin data folder, replace the JAR, start, and inspect console warnings. Do not use `/reload` or hot-swap the JAR in a live match.
-- To rollback, stop Paper, restore the previous JAR **and** matching plugin data backup, start and verify. Keep the release ZIP and SHA-256 file.
-- If you uninstall, stop the server cleanly first. The plugin attempts to restore managed block journals on shutdown; retain the data folder and world backup until you have confirmed the area.
+Quick Join and the selector show only configured, generated slots with loaded worlds, free capacity, and a completed cleanup barrier. A new match is not created by allocating an offset, and incomplete slots do not appear as choices.
 
-## Troubleshooting
+## Lobby and hub behavior
 
-| Symptom | Checks / recovery |
-|---|---|
-| Plugin is not enabled | Confirm Paper (not CraftBukkit/Spigot) and Java 21; read the first exception in `logs/latest.log`; verify the JAR was uploaded intact with SHA-256. |
-| `world` / location error | Set `arena.world` and `lobby.world` to exact loaded world names, run `/mr reload`, then `/mr setcenter`, `/mr setlobby`, `/mr setup`. |
-| Players cannot join | Check `maceroulette.play`, `/mr matches`, match capacity, and whether the instance is `RESETTING`/behind a recovery barrier. Wait for recovery; an operator may use `/mr repair <id>` to request another cleanup pass. |
-| Arena/lobby location is wrong | Stop play, correct point with `/mr setcenter` or `/mr setlobby`, then rebuild. Back up the world before running block restore commands. |
-| A lobby compass is missing | Check `lobby.give-join-compass`, `lobby.join-item-material`, `lobby.join-item-slot`; players can still use `/mr menu`. |
-| Citizens NPC does nothing | Citizens is optional; confirm it loaded before Mace Roulette and use `/mr npc bind` while selecting the intended NPC. Without Citizens, use `/mr menu`. |
-| Clone skins are defaults | Check online-mode/profile behavior. SkinsRestorer is optional for offline/custom skins; inspect the plugin startup integration line. |
-| Proxy lobby transfer does nothing | Leave `network.lobby-server: ""` for local standalone operation, or set the exact registered proxy server name and enable the proxy's normal BungeeCord plugin-message channel. This is best-effort outbound Connect only. |
-| Recovery journal remains | Don't delete `arena-journal-match-*.yml` or `lobby-journal-match-*.yml`; confirm the world is loaded/writable, inspect console errors, then use `/mr repair <id>`. Preserve a world backup. |
+`/mr setlobby <id>` is the independent waiting spawn for that arena. `/mr sethub` separately saves the central return destination's world, XYZ, yaw, and pitch. Set `lobby.build: true` to generate waiting areas. With `lobby.build-central: false`, `/mr setup <id>` still creates a compact waiting pad for **each** slot and skips full plaza generation. If `lobby.build: false`, setup refuses to make a slot selectable without a generated waiting area.
 
-## Optional integrations
+Players are restored and arena cleanup must finish before they are returned. Return order is custom hub, configured proxy lobby, then a usable local generated waiting area. If none is available, players remain at their restored location. No hub or missing arena is created implicitly.
 
-Core play works with no optional plugins. Refer to [`OPTIONAL_INTEGRATIONS.md`](OPTIONAL_INTEGRATIONS.md). Citizens, SkinsRestorer, and a proxy are never a prerequisite to boot or play standalone.
+## Compass and native selector NPC
 
-## Testing caveat
+The compass is protected in hotbar slot 1 (inventory index 0), including from moving, dropping, offhand swapping, and inventory automation. If occupied, its current item is moved only to an available inventory slot or empty offhand; if there is no safe space, the plugin leaves all items alone. `/mr menu` remains available.
 
-This repository includes headless tests and a disposable Paper integration workflow that provisions its own server and clients. Mace Roulette 1.3.2 passed the build, release packaging, real-client compass/multi-match/smash, and shutdown/restart restoration suites on disposable Paper 1.21.1 build 128 (GitHub Actions run [49110346122](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/49110346122)). Optional Citizens runtime validation was skipped, so no Citizens compatibility is claimed. See [`TESTING.md`](TESTING.md) for exact results. Never use a live production world just to test the plugin.
+Operators may use `/mr npc create [profile-name] [skin-username-or-uuid]` and `/mr npc remove`. Mace Roulette owns one persistent NPC location/orientation, uses a native packet-rendered player model with a Bukkit `Interaction` click target, and opens the same selector on right-click. It is not an Armor Stand and does not use Citizens. If SkinsRestorer is installed, the plugin checks API compatibility and resolves a signed skin via its supported lookup API; missing/unsupported skin lookup falls back to a default skin. Packet mappings and API behavior must be confirmed on the exact Paper/SkinRestorer versions in a disposable server.
+
+## Helpful commands
+
+`/mr join`, `/mr menu`, `/mr leave`, `/mr lobby`, `/mr playagain`, `/mr matches`, `/mr arenas`, `/mr info`, `/mr setcenter <id>`, `/mr setlobby <id>`, `/mr setup <id>`, `/mr sethub`, `/mr npc create`, `/mr npc remove`, `/mr repair <id>`, `/mr reload`, `/mr stop`.
+
+See [`COMMANDS_PERMISSIONS.md`](COMMANDS_PERMISSIONS.md) for permission nodes and [`CONFIGURATION.md`](CONFIGURATION.md) for settings.
+
+## Recovery and rollback
+
+- Keep the world backup, all `arena-journal*.yml` / `lobby-journal*.yml` files, and the plugin data directory. Do not delete a journal while cleanup is incomplete.
+- Let matches finish before changing arena settings. If a reset barrier is waiting, load the relevant world and use `/mr repair <id>` only after reviewing server logs.
+- Stop Paper normally before replacing or rolling back the JAR. Restore the matching plugin-data backup as well as the prior JAR. Do not hot-reload during a match.
+- Setup restores journaled blocks when its waiting-area generation fails after arena generation; retain journals for recovery.
+
+## Validation status
+
+Headless tests and Java 21 compilation exercise source-level policies. A real Paper 1.21.4 plus SkinRestorer NPC runtime test was **NOT RUN** for this work. Do not interpret mocks or successful compilation as proof of packet/API runtime compatibility. See [`TESTING.md`](TESTING.md) for the current test results and limits.

@@ -1,6 +1,7 @@
 package dev.maceroulette.listener;
 
 import dev.maceroulette.MaceRoulettePlugin;
+import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.game.GameManager;
 import org.bukkit.Material;
 import org.bukkit.entity.ArmorStand;
@@ -17,13 +18,16 @@ import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
+import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import java.util.Map;
 import java.util.UUID;
 import org.bukkit.Bukkit;
@@ -317,7 +321,8 @@ public final class MatchListener implements Listener {
         if (route(event.getEntity(), () -> onDeath(event))) return;
         Player player = event.getEntity();
         GameManager game = plugin.game();
-        event.getDrops().removeIf(plugin.items()::isGameItem);
+        event.getDrops().removeIf(stack -> plugin.items().isGameItem(stack)
+                || plugin.items().isJoinCompass(stack));
         if (game.isInMatch() && game.isParticipant(player)) {
             // Only a verified mace smash eliminates a living player. A death during a match can
             // therefore only be something external (/kill, another plugin); the player is put back
@@ -334,9 +339,11 @@ public final class MatchListener implements Listener {
     public void onDrop(PlayerDropItemEvent event) {
         if (route(event.getPlayer(), () -> onDrop(event))) return;
         ItemStack stack = event.getItemDrop().getItemStack();
-        if (!plugin.items().isGameItem(stack)) {
+        if (plugin.items().isJoinCompass(stack)) {
+            event.setCancelled(true);
             return;
         }
+        if (!plugin.items().isGameItem(stack)) return;
         event.setCancelled(true);
         plugin.ui().send(event.getPlayer(),
                 plugin.items().isGameSwap(stack) ? "item.swap.drop-denied" : "round.drop-denied");
@@ -345,7 +352,8 @@ public final class MatchListener implements Listener {
     @EventHandler(ignoreCancelled = true)
     public void onPickup(EntityPickupItemEvent event) {
         if (event.getEntity() instanceof Player player && route(player, () -> onPickup(event))) return;
-        if (plugin.items().isGameItem(event.getItem().getItemStack())) {
+        if (plugin.items().isGameItem(event.getItem().getItemStack())
+                || plugin.items().isJoinCompass(event.getItem().getItemStack())) {
             event.setCancelled(true);
         }
     }
@@ -375,18 +383,50 @@ public final class MatchListener implements Listener {
                 && type != InventoryType.WORKBENCH;
         ItemStack current = event.getCurrentItem();
         ItemStack cursor = event.getCursor();
-        boolean involvesGameItem = plugin.items().isGameItem(current) || plugin.items().isGameItem(cursor);
-        if (external && involvesGameItem) {
+        boolean compassInvolved = plugin.items().isJoinCompass(current) || plugin.items().isJoinCompass(cursor)
+                || event.getHotbarButton() >= 0
+                && plugin.items().isJoinCompass(player.getInventory().getItem(event.getHotbarButton()));
+        boolean gameItemInvolved = plugin.items().isGameItem(current) || plugin.items().isGameItem(cursor);
+        boolean triesToReplaceSlotOne = event.getClickedInventory() == player.getInventory()
+                && event.getSlot() == ConfigModel.JOIN_COMPASS_INVENTORY_SLOT
+                && plugin.items().isJoinCompass(player.getInventory().getItem(ConfigModel.JOIN_COMPASS_INVENTORY_SLOT));
+        if (compassInvolved || triesToReplaceSlotOne || external && gameItemInvolved) {
             event.setCancelled(true);
             player.updateInventory();
         }
     }
 
     @EventHandler(ignoreCancelled = true)
+    public void onInventoryDrag(InventoryDragEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        boolean dragCompass = plugin.items().isJoinCompass(event.getOldCursor());
+        boolean touchesFirstSlot = event.getRawSlots().stream().anyMatch(raw -> raw >= event.getView().getTopInventory().getSize()
+                && event.getView().convertSlot(raw) == ConfigModel.JOIN_COMPASS_INVENTORY_SLOT);
+        if (dragCompass || touchesFirstSlot && plugin.items().isJoinCompass(player.getInventory().getItem(ConfigModel.JOIN_COMPASS_INVENTORY_SLOT))) {
+            event.setCancelled(true);
+            player.updateInventory();
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onSwapHandItems(PlayerSwapHandItemsEvent event) {
+        if (plugin.items().isJoinCompass(event.getMainHandItem())
+                || plugin.items().isJoinCompass(event.getOffHandItem())) {
+            event.setCancelled(true);
+            event.getPlayer().updateInventory();
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
     public void onInventoryMove(InventoryMoveItemEvent event) {
-        if (plugin.matches().hasGameItem(event.getItem())) {
+        if (plugin.matches().hasGameItem(event.getItem()) || plugin.items().isJoinCompass(event.getItem())) {
             event.setCancelled(true);
         }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onInventoryPickup(InventoryPickupItemEvent event) {
+        if (plugin.items().isJoinCompass(event.getItem().getItemStack())) event.setCancelled(true);
     }
 
     // ------------------------------------------------------------------ interaction & world protection
@@ -549,8 +589,25 @@ public final class MatchListener implements Listener {
             if (location != null) {
                 event.setRespawnLocation(location);
             }
-        } else if (plugin.lobby().isBuilt()) {
-            event.setRespawnLocation(plugin.lobby().lobbyLocation());
+        } else {
+            var instance = plugin.matches().forPlayer(event.getPlayer());
+            if (instance == null) instance = plugin.matches().primary();
+            if (instance != null) {
+                dev.maceroulette.game.MatchInstance owner = instance;
+                owner.run(() -> {
+                    if (owner.slot().lobbyConfigured() && owner.lobby().isUsable()) {
+                        event.setRespawnLocation(owner.lobby().lobbyLocation());
+                    }
+                });
+            }
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                var current = plugin.matches().forPlayer(event.getPlayer());
+                if (current == null) current = plugin.matches().primary();
+                if (current != null) {
+                    dev.maceroulette.game.MatchInstance owner = current;
+                    owner.run(() -> owner.lobby().giveCompass(event.getPlayer()));
+                }
+            });
         }
     }
 

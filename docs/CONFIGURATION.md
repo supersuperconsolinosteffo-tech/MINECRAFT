@@ -2,7 +2,7 @@
 
 Two files, both generated on first start in `plugins/MaceRoulette/`:
 
-* `config.yml` — gameplay, arena, lobby, network/match scaling, timings, items and UI toggles (see `config.yml` for the authoritative full defaults).
+* `config.yml` — gameplay defaults, legacy primary coordinates, hub, lobby build toggles, timings, items and UI settings. The manual per-slot locations and generated states are persisted under `arenas.1` through `arenas.8`.
 * `messages.yml` — every player-facing string, grouped with comments.
 
 Reload both with `/maceroulette reload`. Every value is validated when it is loaded: an invalid /
@@ -50,6 +50,10 @@ covered by the headless test suite (18 validation assertions).
 Material names are case-insensitive; unknown or non-block materials fall back to the built-in
 default and log a warning.
 
+### Manual arena slots
+
+IDs 1–8 persist independent arena world/center, waiting world/location/yaw/pitch, configured flags, and a generated flag. Configure them only with `/mr setcenter <id>`, `/mr setlobby <id>`, then `/mr setup <id>`. Legacy `arena.*` / `lobby.*` primary coordinates are migrated to slot 1 only, with `generated: false`; there are no offsets, implicit slot creation, or automatic arena generation. On a fresh install slot 1 must also be manually configured. A slot is not eligible until both locations are configured, setup completed, both worlds are loaded, and the local waiting-area region is usable.
+
 ## `hub`
 
 | Key | Default | Meaning |
@@ -69,19 +73,19 @@ A custom hub takes priority after queue departure and successful match cleanup. 
 | `y` | `120.0` | −512–512 | **feet** Y of the lobby spawn (the plaza floor is one block below) |
 | `yaw` / `pitch` | `180.0` / `0.0` | ±3600 / −90–90 | view direction at the lobby spawn |
 | `build` | `true` | boolean | generate the per-instance waiting areas automatically; setting false disables lobby structure generation |
-| `build-central` | `true` | boolean | automatically generate the full central plaza at instance 1. When false, a small journaled queue pad remains at the primary waiting-area spawn and other instances still generate waiting areas (if `build` is true). No existing world structures are removed. |
+| `build-central` | `true` | boolean | with `build: true`, generate the full plaza at each configured slot's waiting point. When false, each slot still gets a compact journaled waiting pad. No central plaza is generated. |
 | `give-join-compass` | `true` | boolean | give the "Join Mace Roulette" compass to players standing in the lobby |
 | `join-item-material` | `COMPASS` | item material | material used for the lobby selector item |
-| `join-item-slot` | `8` | 0–8 | preferred hotbar slot; falls back to inventory if occupied |
+| `join-item-slot` | `0` | compatibility key | fixed at Bukkit inventory index 0 (hotbar slot 1); legacy nonzero values are ignored with a warning. The plugin preserves unrelated items when making room and protects the compass from moving/storing/dropping. |
 
 ## `network`
 
 | Key | Default | Valid range | Meaning |
 |---|---|---|---|
 | `lobby-server` | `""` | string | Optional registered BungeeCord-compatible proxy destination. Empty means standalone local lobby; only an outbound standard Connect request is sent. |
-| `max-instances` | `8` | 1–64 | Maximum independent match areas in this Paper JVM. More instances require additional clear space in the configured world. |
+| `max-instances` | `8` | compatibility key | Eight manually configured slots are the hard maximum. This legacy key does not create runtimes, place coordinates, or enable offset-based scaling. |
 
-The primary instance uses the configured center. Allocated instances are offset deterministically; their journals are per-instance. A failed reset is not eligible for allocation until cleanup succeeds.
+Only persisted manual slots are eligible. Configured and generated state, world readiness, queue capacity, and each slot's reset barrier are checked before allocation. No runtime is generated from a coordinate offset.
 
 ## `timings` (seconds)
 

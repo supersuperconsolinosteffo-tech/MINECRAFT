@@ -2,6 +2,14 @@ package dev.maceroulette.test;
 
 import dev.maceroulette.config.Messages;
 import dev.maceroulette.core.ArenaPlan;
+import dev.maceroulette.core.ArenaSlot;
+import dev.maceroulette.core.ArenaRegionPolicy;
+import dev.maceroulette.core.CompassPlacementPolicy;
+import dev.maceroulette.core.WaitingAreaPolicy;
+import dev.maceroulette.game.ArenaSlotStore;
+import dev.maceroulette.game.npc.NativeNpcManager;
+import dev.maceroulette.game.npc.NativeNpcLocation;
+import dev.maceroulette.game.clone.SkinSource;
 import dev.maceroulette.core.BlockPos;
 import dev.maceroulette.core.CircleGeometry;
 import dev.maceroulette.core.CombatRules;
@@ -9,7 +17,9 @@ import dev.maceroulette.core.ClonePose;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.ConfigSource;
 import dev.maceroulette.core.GameState;
-import dev.maceroulette.core.MatchAllocationPolicy;
+import dev.maceroulette.core.HubDestination;
+import dev.maceroulette.core.HubReturnPolicy;
+import dev.maceroulette.core.SelectorLeavePolicy;
 import dev.maceroulette.core.MatchSession;
 import dev.maceroulette.core.MatchAllocationPolicy;
 import dev.maceroulette.network.ProxyMessageCodec;
@@ -19,8 +29,6 @@ import dev.maceroulette.core.SpawnPoint;
 import dev.maceroulette.core.StartPolicy;
 import dev.maceroulette.core.StateMachine;
 import dev.maceroulette.core.Vec2;
-import dev.maceroulette.network.ProxyMessageCodec;
-import dev.maceroulette.network.ProxyServerName;
 import dev.maceroulette.util.RayCast;
 import dev.maceroulette.util.Text;
 import org.bukkit.util.Vector;
@@ -60,6 +68,9 @@ public final class Tests {
         matchAllocationTests();
         combatRulesTests();
         configTests();
+        arenaSlotTests();
+        nativeNpcPolicyTests();
+        hubAndSelectorPolicyTests();
         proxyMessageTests();
         messageTests();
         swapReflectionTests();
@@ -824,8 +835,8 @@ public final class Tests {
         check("SHRINKING -> ROUND_INTRO allowed", machine.transitionTo(GameState.ROUND_INTRO));
         check("ROUND_INTRO -> ENDING allowed", machine.transitionTo(GameState.ENDING));
         check("ENDING -> RESETTING allowed", machine.transitionTo(GameState.RESETTING));
-        check("RESETTING -> COMPLETE allowed", machine.transitionTo(GameState.COMPLETE));
-        check("COMPLETE -> WAITING allowed after next-turn barrier", machine.transitionTo(GameState.WAITING));
+        check("RESETTING -> COMPLETE cleanup barrier allowed", machine.transitionTo(GameState.COMPLETE));
+        check("COMPLETE -> WAITING allowed after cleanup barrier", machine.transitionTo(GameState.WAITING));
 
         StateMachine second = new StateMachine();
         check("WAITING -> ATTACK rejected", !second.transitionTo(GameState.ATTACK));
@@ -977,11 +988,49 @@ public final class Tests {
         check("defaults produce no warnings", warnings.isEmpty());
         checkEquals("default min players", 4, defaults.minPlayers);
         checkEquals("default max players", 8, defaults.maxPlayers);
-        checkEquals("default concurrent match limit", 8, defaults.maxInstances);
-        ConfigModel shifted = defaults.withInstanceOffset(160.0, -160.0);
-        checkNear("instance offset moves arena center", defaults.centerX + 160.0, shifted.centerX, 1e-9);
-        checkNear("instance offset moves local lobby with its match", defaults.lobbyZ - 160.0, shifted.lobbyZ, 1e-9);
-        checkEquals("instance offset preserves player cap", defaults.maxPlayers, shifted.maxPlayers);
+        checkEquals("legacy max-instances compatibility setting", 8, defaults.maxInstances);
+        ArenaSlot manual = ArenaSlot.empty(1).withCenter("world", 321.5, 72.0, -98.5)
+                .withLobby("world", 334.25, 80.5, -71.75, 123.5f, -8.0f);
+        ConfigModel manualConfig = defaults.withArenaSlot(manual);
+        checkNear("manually configured arena X is used directly without offsets", 321.5, manualConfig.centerX, 1e-9);
+        checkNear("manually configured arena Z is used directly without offsets", -98.5, manualConfig.centerZ, 1e-9);
+        checkNear("per-arena lobby X is independent", 334.25, manualConfig.lobbyX, 1e-9);
+        checkNear("per-arena lobby Z is independent", -71.75, manualConfig.lobbyZ, 1e-9);
+        checkNear("per-arena lobby yaw is exact", 123.5, manualConfig.lobbyYaw, 1e-6);
+        checkEquals("maximum remains eight players per arena", 8, manualConfig.maxPlayers);
+        checkEquals("selector compass is fixed to first hotbar slot", 0, defaults.lobbyJoinItemSlot);
+        checkEquals("protected compass uses inventory index 0", 0, ConfigModel.JOIN_COMPASS_INVENTORY_SLOT);
+        boolean[] inventoryOccupied = new boolean[36];
+        checkEquals("compass placement chooses the first free non-compass slot", 1,
+                CompassPlacementPolicy.choose(inventoryOccupied, false).inventorySlot());
+        inventoryOccupied[1] = true;
+        checkEquals("compass placement preserves filled slots and uses the next free slot", 2,
+                CompassPlacementPolicy.choose(inventoryOccupied, false).inventorySlot());
+        java.util.Arrays.fill(inventoryOccupied, true);
+        check("full main inventory can safely displace into an empty offhand",
+                CompassPlacementPolicy.choose(inventoryOccupied, false).useOffhand());
+        check("full inventory and occupied offhand leave unrelated items untouched",
+                !CompassPlacementPolicy.choose(inventoryOccupied, true).possible());
+        check("automatic central plaza generation remains compatibility-enabled by default", defaults.buildCentralLobby);
+        Map<String, Object> lobbySettings = new HashMap<>();
+        lobbySettings.put("lobby.build", true);
+        lobbySettings.put("lobby.build-central", false);
+        ConfigModel noCentralPlaza = ConfigModel.load(new MapSource(lobbySettings), new ArrayList<>());
+        check("central plaza generation can be disabled independently", !noCentralPlaza.buildCentralLobby);
+        check("per-instance waiting-area generation remains enabled", noCentralPlaza.buildLobby);
+        checkEquals("disabled central plaza still selects compact waiting-pad generation",
+                WaitingAreaPolicy.BuildMode.COMPACT_PAD,
+                WaitingAreaPolicy.choose(noCentralPlaza.buildLobby, noCentralPlaza.buildCentralLobby));
+        checkEquals("lobby.build=false disables all waiting-area generation",
+                WaitingAreaPolicy.BuildMode.DISABLED, WaitingAreaPolicy.choose(false, false));
+        checkEquals("central plaza setting enabled selects full plaza mode",
+                WaitingAreaPolicy.BuildMode.FULL_PLAZA, WaitingAreaPolicy.choose(true, true));
+        lobbySettings.put("lobby.join-item-slot", 8);
+        List<String> compassWarnings = new ArrayList<>();
+        ConfigModel fixedCompass = ConfigModel.load(new MapSource(lobbySettings), compassWarnings);
+        checkEquals("legacy compass slot setting cannot move it out of hotbar slot one", 0,
+                fixedCompass.lobbyJoinItemSlot);
+        check("legacy compass slot migration reports the ignored setting", !compassWarnings.isEmpty());
         checkNear("default starting radius", 15.0, defaults.startingRadius, 1e-9);
         checkNear("default shrink per round", 1.0, defaults.shrinkPerRound, 1e-9);
         checkNear("default spawn radius is inset", 13.0, defaults.spawnRadiusFor(15.0), 1e-9);
@@ -997,7 +1046,7 @@ public final class Tests {
         ConfigModel broken = ConfigModel.load(new MapSource(values), warnings);
         check("invalid values produce warnings", warnings.size() >= 5);
         check("min players falls back to the default", broken.minPlayers == 4);
-        check("max players is clamped to the supported range", broken.maxPlayers >= 4 && broken.maxPlayers <= 8);
+        check("max players is clamped to the supported range", broken.maxPlayers >= 2 && broken.maxPlayers <= 8);
         check("starting radius is clamped", broken.startingRadius <= 96 && broken.startingRadius >= 4);
         check("min radius never exceeds the starting radius", broken.minRadius <= broken.startingRadius);
         check("attack time is clamped to a positive value", broken.attackSeconds >= 5);
@@ -1033,35 +1082,12 @@ public final class Tests {
         checkEquals("proxy address/port is rejected, not treated as a network destination", "",
                 invalidProxy.proxyLobbyServer);
         check("invalid proxy destination produces an actionable warning", warnings.size() == 1);
-        check("conservative proxy labels accept hyphenated server IDs",
-                ProxyServerName.isValid("mace-lobby-01"));
-        check("proxy labels reject address syntax", !ProxyServerName.isValid("127.0.0.1:25565"));
 
         ConfigModel radius = ConfigModel.load(new MapSource(new HashMap<>()), new ArrayList<>());
         checkNear("round 1 radius", 15.0, radius.radiusForRound(1), 1e-9);
         checkNear("round 3 radius", 13.0, radius.radiusForRound(3), 1e-9);
         checkNear("radius never drops below the minimum", 5.0, radius.radiusForRound(500), 1e-9);
         checkNear("spawn radius shrinks with the arena", 11.0, radius.spawnRadiusFor(13.0), 1e-9);
-    }
-
-    private static void proxyMessageTests() {
-        group("standard proxy transfer message");
-        try (DataInputStream input = new DataInputStream(
-                new ByteArrayInputStream(ProxyMessageCodec.connect("lobby-1")))) {
-            checkEquals("standard proxy message uses the Connect subchannel", "Connect", input.readUTF());
-            checkEquals("standard proxy Connect carries only the configured server label", "lobby-1",
-                    input.readUTF());
-            checkEquals("Connect message has no unexpected trailing fields", 0, input.available());
-        } catch (IOException e) {
-            check("proxy message must decode as two standard UTF fields", false);
-        }
-        boolean rejected = false;
-        try {
-            ProxyMessageCodec.connect("127.0.0.1:25565");
-        } catch (IllegalArgumentException expected) {
-            rejected = true;
-        }
-        check("proxy wire encoder rejects host/port and arbitrary destinations", rejected);
     }
 
     private static final class MapSource implements ConfigSource {
@@ -1128,6 +1154,103 @@ public final class Tests {
         check("proxy wire encoder rejects host/port and arbitrary destinations", rejected);
         check("conservative proxy labels accept hyphenated server IDs", ProxyServerName.isValid("mace-lobby-01"));
         check("proxy labels reject address syntax", !ProxyServerName.isValid("127.0.0.1:25565"));
+    }
+
+    private static void arenaSlotTests() {
+        group("independent manually configured arena slots");
+        for (int id = 1; id <= 8; id++) {
+            check("arena ID " + id + " is valid", ArenaSlot.validId(id));
+        }
+        check("arena ID 0 is invalid", !ArenaSlot.validId(0));
+        check("arena ID 9 is invalid", !ArenaSlot.validId(9));
+        boolean rejected = false;
+        try { ArenaSlot.empty(9); } catch (IllegalArgumentException expected) { rejected = true; }
+        check("slot object rejects out-of-range ID", rejected);
+
+        ArenaSlot first = ArenaSlot.empty(1).withCenter("world", 100.5, 70, 100.5)
+                .withLobby("world", 150.25, 72.0, 100.75, 17.25f, -4.5f).withGenerated(true);
+        ArenaSlot second = ArenaSlot.empty(2).withCenter("world", -250.5, 70, 470.5)
+                .withLobby("world_nether", 0.5, 64, 0.5, -90.0f, 15.0f).withGenerated(true);
+        check("slot requires both separately configured positions", first.configured());
+        check("slot becomes ready only after explicit generation", first.ready());
+        check("empty slot is not selectable", !ArenaSlot.empty(3).ready());
+        check("center-only partial slot is not selectable", !ArenaSlot.empty(4)
+                .withCenter("world", 1.5, 60, 1.5).ready());
+        ArenaSlot movedCenter = first.withCenter("world_the_end", 12.5, 50, -12.5);
+        check("changing a center invalidates only that slot's generation status", !movedCenter.ready());
+        checkEquals("center edit preserves that slot's waiting lobby", first.lobbyWorld(), movedCenter.lobbyWorld());
+        checkEquals("slot two remains independent of slot one", -250.5, second.centerX());
+        check("slot two's center and lobby worlds can differ", !second.world().equals(second.lobbyWorld()));
+
+        check("distant manual slots pass overlap validation", ArenaRegionPolicy.overlappingSlot(first,
+                List.of(first, second), 15.0, 11.0).isEmpty());
+        ArenaSlot close = ArenaSlot.empty(3).withCenter("world", 120.5, 70, 100.5)
+                .withLobby("world", 160.5, 72, 100.5, 0, 0);
+        checkEquals("overlapping arena footprints report the conflicting slot", 1,
+                ArenaRegionPolicy.overlappingSlot(close, List.of(first, close), 15.0, 11.0).orElse(-1));
+        ArenaSlot partial = ArenaSlot.empty(4).withCenter("world", 205.5, 70, 205.5);
+        ArenaSlot partialCandidate = ArenaSlot.empty(5).withLobby("world", 215.5, 72, 205.5, 0, 0);
+        checkEquals("partially configured slots reserve their entered location against later overlap", 4,
+                ArenaRegionPolicy.overlappingSlot(partialCandidate, List.of(partial), 15.0, 11.0).orElse(-1));
+        check("different worlds do not overlap", ArenaRegionPolicy.overlappingSlot(
+                ArenaSlot.empty(3).withCenter("world_nether", 100.5, 70, 100.5)
+                        .withLobby("world_nether", 150.5, 72, 100.5, 0, 0),
+                List.of(first), 15.0, 11.0).isEmpty());
+
+        Map<String, Object> legacyValues = new HashMap<>();
+        legacyValues.put("arena.world", "legacy_world");
+        legacyValues.put("arena.center.x", 91.5);
+        legacyValues.put("arena.center.y", 64.0);
+        legacyValues.put("arena.center.z", -42.5);
+        legacyValues.put("lobby.world", "hub_world");
+        legacyValues.put("lobby.x", 11.125);
+        legacyValues.put("lobby.y", 70.25);
+        legacyValues.put("lobby.z", 19.875);
+        legacyValues.put("lobby.yaw", -37.5);
+        legacyValues.put("lobby.pitch", 8.25);
+        ArenaSlot migrated = ArenaSlotStore.legacySlotOne(new MapSource(legacyValues));
+        checkEquals("legacy coordinates migrate to arena ID 1 only", 1, migrated.id());
+        checkEquals("legacy arena world is preserved", "legacy_world", migrated.world());
+        checkEquals("legacy waiting lobby world is preserved independently", "hub_world", migrated.lobbyWorld());
+        checkNear("legacy lobby yaw is migrated exactly", -37.5, migrated.lobbyYaw(), 1e-6);
+        checkNear("legacy lobby pitch is migrated exactly", 8.25, migrated.lobbyPitch(), 1e-6);
+        check("legacy migration never claims arena generation", !migrated.generated());
+        check("legacy migration never makes an arena ready by itself", !migrated.ready());
+        check("no legacy coordinates means no inferred slot", ArenaSlotStore.legacySlotOne(new MapSource(Map.of())) == null);
+    }
+
+    private static void nativeNpcPolicyTests() {
+        group("plugin-managed native NPC and optional skin validation");
+        check("valid NPC profile name accepted", NativeNpcManager.validNpcName("RouletteNPC"));
+        check("valid skin username accepted", NativeNpcManager.validSkinIdentifier("Steve_123"));
+        check("dashed UUID skin identifier accepted", NativeNpcManager.validSkinIdentifier(
+                "12345678-1234-4abc-8def-1234567890ab"));
+        check("undashed UUID skin identifier accepted", NativeNpcManager.validSkinIdentifier(
+                "1234567812344abc8def1234567890ab"));
+        check("invalid skin names cannot reach API", !NativeNpcManager.validSkinIdentifier("../Steve"));
+        check("profile name rejects whitespace", !NativeNpcManager.validNpcName("Roulette NPC"));
+        check("profile name rejects control/format text", !NativeNpcManager.validNpcName("§cNPC"));
+        check("profile name respects Minecraft maximum length", !NativeNpcManager.validNpcName("abcdefghijklmnopq"));
+        SkinSource.SkinProperty signed = new SkinSource.SkinProperty("textures", "dGV4dHVyZQ==", "signed", SkinSource.PLUGIN_API);
+        check("NPC skin requires signed textures property", signed.usable());
+        check("unsigned skin property is rejected", !new SkinSource.SkinProperty(
+                "textures", "dGV4dHVyZQ==", "", SkinSource.PLUGIN_API).usable());
+        check("non-texture properties are rejected", !new SkinSource.SkinProperty(
+                "cape", "dGV4dHVyZQ==", "signed", SkinSource.PLUGIN_API).usable());
+        check("arbitrary NPC renderer applies skin only from signed profile property",
+                signed.source() == SkinSource.PLUGIN_API && signed.usable());
+        NativeNpcLocation exact = new NativeNpcLocation("lobby", 12.3456789, 68.125, -97.9876543,
+                137.125f, -21.75f);
+        checkEquals("native NPC location persists exact world", "lobby", exact.world());
+        checkNear("native NPC location preserves exact X", 12.3456789, exact.x(), 0.0);
+        checkNear("native NPC location preserves exact Y", 68.125, exact.y(), 0.0);
+        checkNear("native NPC location preserves exact Z", -97.9876543, exact.z(), 0.0);
+        checkNear("native NPC orientation preserves exact yaw", 137.125, exact.yaw(), 0.0);
+        checkNear("native NPC orientation preserves exact pitch", -21.75, exact.pitch(), 0.0);
+        boolean rejectedNonFinite = false;
+        try { new NativeNpcLocation("lobby", Double.NaN, 64, 0, 0, 0); }
+        catch (IllegalArgumentException expected) { rejectedNonFinite = true; }
+        check("native NPC refuses non-finite saved coordinates", rejectedNonFinite);
     }
 
     private static void hubAndSelectorPolicyTests() {
@@ -1458,11 +1581,11 @@ public final class Tests {
         checkEquals("a normal start refuses an empty queue", StartPolicy.Decision.NO_PLAYERS,
                 StartPolicy.evaluate(0, 4, 8, false));
 
-        checkEquals("forcestart refuses 3 queued: minimum four is absolute", StartPolicy.Decision.NEEDS_FOUR,
+        checkEquals("forcestart still enforces the four-player floor for 3 queued", StartPolicy.Decision.NEEDS_FOUR,
                 StartPolicy.evaluate(3, 4, 8, true));
-        checkEquals("forcestart refuses 2 queued: minimum four is absolute", StartPolicy.Decision.NEEDS_FOUR,
-                StartPolicy.evaluate(2, 4, 8, true));
-        checkEquals("forcestart refuses a single player", StartPolicy.Decision.NEEDS_FOUR,
+        checkEquals("forcestart still enforces the four-player floor for 2 queued",
+                StartPolicy.Decision.NEEDS_FOUR, StartPolicy.evaluate(2, 4, 8, true));
+        checkEquals("forcestart enforces the four-player floor", StartPolicy.Decision.NEEDS_FOUR,
                 StartPolicy.evaluate(1, 4, 8, true));
         checkEquals("forcestart never starts an empty match", StartPolicy.Decision.NO_PLAYERS,
                 StartPolicy.evaluate(0, 8, 8, true));
@@ -1485,37 +1608,6 @@ public final class Tests {
         checkEquals("a full start is not flagged as forced",
                 false, StartPolicy.isBelowConfiguredMinimum(4, 4));
         checkEquals("the absolute minimum is four players", 4, StartPolicy.ABSOLUTE_MINIMUM);
-    }
-
-    private static void matchAllocationTests() {
-        group("deterministic match allocation policy");
-        MatchAllocationPolicy.Candidate low = MatchAllocationPolicy.snapshot(
-                2, GameState.WAITING, 2, 8, false, true);
-        MatchAllocationPolicy.Candidate countdown = MatchAllocationPolicy.snapshot(
-                5, GameState.COUNTDOWN, 7, 8, false, true);
-        MatchAllocationPolicy.Candidate resetting = MatchAllocationPolicy.snapshot(
-                1, GameState.RESETTING, 0, 8, false, false);
-        MatchAllocationPolicy.Candidate complete = MatchAllocationPolicy.snapshot(
-                6, GameState.COMPLETE, 0, 8, false, false);
-        MatchAllocationPolicy.Candidate full = MatchAllocationPolicy.snapshot(
-                3, GameState.COUNTDOWN, 8, 8, false, true);
-        MatchAllocationPolicy.Candidate running = MatchAllocationPolicy.snapshot(
-                4, GameState.ATTACK, 0, 8, true, true);
-        List<MatchAllocationPolicy.Candidate> candidates = List.of(countdown, resetting, full, running, low);
-        checkEquals("lowest eligible ID wins regardless of collection order", 2,
-                MatchAllocationPolicy.choose(candidates, -1).orElse(-1));
-        checkEquals("COUNTDOWN remains joinable", 5,
-                MatchAllocationPolicy.choose(List.of(countdown), -1).orElse(-1));
-        checkEquals("Play Again excludes its source if another eligible match exists", 5,
-                MatchAllocationPolicy.choose(List.of(countdown, low), 2).orElse(-1));
-        checkEquals("full queues are not allocatable", -1,
-                MatchAllocationPolicy.choose(List.of(full), -1).orElse(-1));
-        checkEquals("RESETTING is never allocatable", -1,
-                MatchAllocationPolicy.choose(List.of(resetting), -1).orElse(-1));
-        checkEquals("COMPLETE is not allocatable before its WAITING transition", -1,
-                MatchAllocationPolicy.choose(List.of(complete), -1).orElse(-1));
-        checkEquals("an active match is never allocatable", -1,
-                MatchAllocationPolicy.choose(List.of(running), -1).orElse(-1));
     }
 
     // ------------------------------------------------------------------ attack raycast

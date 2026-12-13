@@ -2,6 +2,7 @@ package dev.maceroulette.ui;
 
 import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.GameState;
+import dev.maceroulette.core.SelectorLeavePolicy;
 import dev.maceroulette.game.MatchInstance;
 import dev.maceroulette.util.Text;
 import java.util.HashMap;
@@ -61,7 +62,11 @@ public final class MatchSelectorMenu implements Listener {
         for (int slot = 0; slot < SIZE; slot++) {
             inventory.setItem(slot, pane(Material.GRAY_STAINED_GLASS_PANE, " "));
         }
-        List<MatchInstance> matches = plugin.matches().instances();
+        List<MatchInstance> matches = plugin.matches().selectableInstances();
+        if (matches.isEmpty()) {
+            inventory.setItem(22, pane(Material.BARRIER,
+                    "&cNo configured arena is ready. Ask an operator to run /mr setup <id>."));
+        }
         int pagesTotal = Math.max(1, (matches.size() + PAGE_SIZE - 1) / PAGE_SIZE);
         int page = Math.max(0, Math.min(requestedPage, pagesTotal - 1));
         pages.put(player.getUniqueId(), page);
@@ -69,11 +74,13 @@ public final class MatchSelectorMenu implements Listener {
         for (int index = start; index < Math.min(matches.size(), start + PAGE_SIZE); index++) {
             inventory.setItem(MATCH_SLOTS.get(index - start), matchItem(matches.get(index)));
         }
+        inventory.setItem(4, tagged(Material.BARRIER, -2, "&c&lLEAVE QUEUE",
+                List.of("&7Leave your current waiting queue.", "&cDoes not forfeit an active match.")));
         inventory.setItem(45, pane(page > 0 ? Material.ARROW : Material.GRAY_DYE, "&ePrevious page"));
         inventory.setItem(47, pane(Material.PAPER, "&7Page &f" + (page + 1) + "&7/&f" + pagesTotal));
         inventory.setItem(49, tagged(Material.NETHER_STAR, -1,
-                "&a&lQUICK JOIN", List.of("&7Join the lowest-ID match with room.",
-                        "&7A new match is prepared if capacity allows.")));
+                "&a&lQUICK JOIN", List.of("&7Join the lowest-ID manually configured, ready slot with room.",
+                        "&7No arena is generated automatically.")));
         inventory.setItem(51, pane(page + 1 < pagesTotal ? Material.ARROW : Material.GRAY_DYE, "&eNext page"));
         inventory.setItem(53, pane(Material.BARRIER, "&cClose"));
         player.openInventory(inventory);
@@ -142,7 +149,7 @@ public final class MatchSelectorMenu implements Listener {
             open(player, page - 1);
             return;
         }
-        int pageCount = Math.max(1, (plugin.matches().instances().size() + PAGE_SIZE - 1) / PAGE_SIZE);
+        int pageCount = Math.max(1, (plugin.matches().selectableInstances().size() + PAGE_SIZE - 1) / PAGE_SIZE);
         if (event.getRawSlot() == 51 && page + 1 < pageCount) {
             open(player, page + 1);
             return;
@@ -151,10 +158,23 @@ public final class MatchSelectorMenu implements Listener {
         if (meta == null) return;
         Integer id = meta.getPersistentDataContainer().get(matchKey, PersistentDataType.INTEGER);
         if (id == null) return;
+        if (id == -2) {
+            SelectorLeavePolicy.Action action = SelectorLeavePolicy.decide(
+                    plugin.matches().isQueued(player), plugin.matches().isParticipant(player));
+            switch (action) {
+                case LEAVE_QUEUE -> plugin.matches().leave(player);
+                case ACTIVE_MATCH_NOTICE -> player.sendMessage(plugin.messages().prefixed("leave.running"));
+                case NOT_QUEUED -> player.sendMessage(plugin.messages().prefixed("leave.not-in"));
+            }
+            player.closeInventory();
+            return;
+        }
         MatchInstance joined = id < 0 ? plugin.matches().join(player, -1)
                 : plugin.matches().joinSpecific(player, id);
         if (joined == null) {
-            player.sendMessage(plugin.messages().prefixed("join.full"));
+            String key = plugin.matches().selectableInstances().isEmpty()
+                    ? "join.no-ready-arenas" : "join.full";
+            player.sendMessage(plugin.messages().prefixed(key));
         }
         player.closeInventory();
     }

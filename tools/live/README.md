@@ -13,14 +13,14 @@ The GitHub-hosted runner can reach Paper's download API even though the local Ar
 - `multi_match.js`: documented lobby/arena setup, compass/sidebar, selector clicks, countdown admission, two independent matches, cross-match damage, per-match swap inventory, disconnect/rejoin spectator, independent reset/restoration, arena reuse, Play Again, Back to Lobby, exact eight-player capacity and rejected ninth selector entry.
 - `fix_match.js`: real mace-smash elimination through normal gameplay, victory/spectator/return lifecycle, cleanup and an immediately subsequent match.
 - `shutdown_prepare.js` + `shutdown_verify.js`: stage two live matches with unique player inventory markers, shut Paper down while both are active, restart the same server/world, reconnect real clients and check the saved marker inventories, tagged-item cleanup and WAITING recovery.
-- `citizens_optional.js`: when the official Citizens CI artifact can be fetched, verifies startup with Citizens, real NPC creation/selection, stable numeric ID + UUID binding, NPC click into the regular selector and unbinding. Citizens is absent in the first clean boot, proving standalone core startup first.
+- Native NPC packet rendering and SkinRestorer lookup are not covered by this legacy live-client harness; validate them separately on the exact target Paper/API versions. Citizens integration was retired and is not a supported runtime path.
 
 ## Run manually
 
-Requirements: Java 21, Paper build `1.21.1-128`, Node.js 20, `npm ci` in `tools/live/`, a disposable offline-mode server with RCON enabled, Mace Roulette 1.3.2 installed, plugin data generated, `/mr setup` completed, eight simultaneous match participants plus a ninth capacity-probe username, and enough empty world space for at least three offset regions. Set `MR_HOST`, `MR_PORT`, `MR_RCON_PORT`, `MR_RCON_PASS`, `MR_LOG`; optional `MR_PLUGIN_DIR` points to the plugin data folder.
+Requirements: Java 21, Paper build `1.21.1-128`, Node.js 20, `npm ci` in `tools/live/`, a disposable offline-mode server with RCON enabled, Mace Roulette 1.3.3 installed, plugin data generated, `/mr setup` completed, eight simultaneous match participants plus a ninth capacity-probe username, and enough empty world space for at least three offset regions. Set `MR_HOST`, `MR_PORT`, `MR_RCON_PORT`, `MR_RCON_PASS`, `MR_LOG`; optional `MR_PLUGIN_DIR` points to the plugin data folder.
 
 The multi-match suite now follows the owner setup steps itself (`/mr setlobby`, `/mr setcenter`, `/mr setup`) after a clean server start. The shutdown pair must run against the same Paper world across process restart. Do not use these scripts on a server whose world or player data you need.
 
 ## What CI does not silently claim
 
-A job is only marked green when its executed core tests pass. Citizens artifact acquisition and integration are optional: if acquisition does not complete, runtime tests are skipped and the summary makes no compatibility claim. Logs identify whether the integration was active. Test output artifacts retain the Paper logs and Paper API metadata.
+A job is only marked green when its executed core tests pass. These legacy live-client suites target Paper 1.21.1 and do not establish Paper 1.21.4 native-NPC or SkinRestorer compatibility. Test output artifacts retain Paper logs and runtime metadata.

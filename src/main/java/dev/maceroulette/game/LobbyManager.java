@@ -2,6 +2,7 @@ package dev.maceroulette.game;
 
 import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.CircleGeometry;
+import dev.maceroulette.core.CompassPlacementPolicy;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.Vec2;
 import java.io.File;
@@ -18,6 +19,7 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Rotatable;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 
 /**
  * Builds and manages the public lobby: a small plaza with instruction signs and a safe spawn,
@@ -137,7 +139,7 @@ public final class LobbyManager {
     }
 
     /**
-     * Builds only a compact, journaled spawn pad for the primary queue when automatic central-plaza
+     * Builds only a compact, journaled spawn pad for this arena slot when automatic central-plaza
      * construction is disabled. It deliberately leaves surrounding world content untouched.
      */
     public boolean buildWaitingArea() {
@@ -273,17 +275,8 @@ public final class LobbyManager {
 
         journal.save();
         built = true;
-        File flag = flagFile();
-        YamlConfiguration marker = new YamlConfiguration();
-        marker.set("world", cfg.lobbyWorld);
-        marker.set("x", cfg.lobbyX);
-        marker.set("y", cfg.lobbyY);
-        marker.set("z", cfg.lobbyZ);
-        try {
-            marker.save(flag);
-        } catch (IOException ex) {
-            logger.warning("[lobby] Could not write lobby-built.flag: " + ex.getMessage());
-        }
+        waitingPadOnly = false;
+        writeBuiltMarker(cfg, false);
         logger.info("[lobby] Lobby plaza generated at " + cfg.lobbyX + "," + cfg.lobbyY + "," + cfg.lobbyZ);
         return true;
     }
@@ -329,17 +322,27 @@ public final class LobbyManager {
         return material.createBlockData();
     }
 
-    /** Restores the world where the lobby was built. */
+    /** True only after every waiting-area block journal entry has been restored. */
+    public boolean isRestored() {
+        return journal == null || journal.isEmpty();
+    }
+
+    /** Restores the world where this slot's waiting area was built. */
     public boolean remove() {
-        if (journal == null) {
-            journal = BlockJournal.load(journalFile(), logger);
-        }
+        if (journal == null) journal = BlockJournal.load(journalFile(), logger);
         if (journal.isEmpty()) {
+            built = false;
+            waitingPadOnly = false;
+            File staleFlag = flagFile();
+            if (staleFlag.isFile() && !staleFlag.delete()) {
+                logger.warning("[lobby] Could not delete stale lobby marker " + staleFlag.getName());
+            }
             return false;
         }
         int restored = journal.restore();
         journal.save();
         built = false;
+        waitingPadOnly = false;
         File flag = flagFile();
         if (flag.isFile() && !flag.delete()) {
             logger.warning("[lobby] Could not delete lobby-built.flag");
@@ -353,30 +356,67 @@ public final class LobbyManager {
         return List.of(cfg.lobbyWorld, String.format("%.1f, %.1f, %.1f", cfg.lobbyX, cfg.lobbyY, cfg.lobbyZ));
     }
 
-    /** Gives an eligible nonparticipant the lobby selector; vanilla spawn spread may place them outside the plaza. */
+    /** Ensures exactly one protected selector compass occupies hotbar slot 1 (inventory index 0). */
     public void giveCompass(Player player) {
-        if (!config().giveLobbyCompass || player == null) {
-            return;
-        }
-        if (plugin.game().isParticipant(player)) {
-            return;
-        }
+        if (!config().giveLobbyCompass || player == null || plugin.matches().isParticipant(player)) return;
         org.bukkit.inventory.PlayerInventory inventory = player.getInventory();
-        for (org.bukkit.inventory.ItemStack stack : inventory.getContents()) {
-            if (plugin.items().isJoinCompass(stack)) {
-                return;
+        ItemStack first = inventory.getItem(ConfigModel.JOIN_COMPASS_INVENTORY_SLOT);
+        if (plugin.items().isJoinCompass(first)) {
+            removeExtraCompasses(inventory);
+            return;
+        }
+        if (plugin.items().isGameItem(first)) {
+            removeExtraCompasses(inventory);
+            return;
+        }
+
+        ItemStack existingCompass = null;
+        int oldCompassSlot = -1;
+        for (int slot = 1; slot < 36; slot++) {
+            ItemStack item = inventory.getItem(slot);
+            if (!plugin.items().isJoinCompass(item)) continue;
+            if (existingCompass == null) {
+                existingCompass = item.clone();
+                oldCompassSlot = slot;
             }
         }
-        int slot = config().lobbyJoinItemSlot;
-        if (plugin.items().isGameItem(inventory.getItem(slot))) {
-            return;
+        boolean offhandCompass = plugin.items().isJoinCompass(inventory.getItemInOffHand());
+        if (existingCompass == null && offhandCompass) existingCompass = inventory.getItemInOffHand().clone();
+        if (first != null && !first.getType().isAir()) {
+            boolean[] occupied = new boolean[36];
+            for (int slot = 1; slot < 36; slot++) {
+                ItemStack item = inventory.getItem(slot);
+                occupied[slot] = item != null && !item.getType().isAir()
+                        && !plugin.items().isJoinCompass(item);
+            }
+            ItemStack offhand = inventory.getItemInOffHand();
+            boolean offhandOccupied = offhand != null && !offhand.getType().isAir()
+                    && !plugin.items().isJoinCompass(offhand);
+            CompassPlacementPolicy.Displacement displacement = CompassPlacementPolicy.choose(
+                    occupied, offhandOccupied);
+            if (!displacement.possible()) {
+                plugin.ui().send(player, "item.compass-inventory-full");
+                return; // preserve every existing unrelated stack; do not destroy or replace one
+            }
+            if (displacement.useOffhand()) inventory.setItemInOffHand(first);
+            else inventory.setItem(displacement.inventorySlot(), first);
         }
-        if (inventory.getItem(slot) != null && !inventory.getItem(slot).getType().isAir()) {
-            inventory.addItem(plugin.items().joinCompass());
+        if (oldCompassSlot >= 0 || offhandCompass) {
+            removeExtraCompasses(inventory);
         } else {
-            inventory.setItem(slot, plugin.items().joinCompass());
+            existingCompass = plugin.items().joinCompass();
         }
+        inventory.setItem(ConfigModel.JOIN_COMPASS_INVENTORY_SLOT, existingCompass);
         player.updateInventory();
+    }
+
+    private void removeExtraCompasses(org.bukkit.inventory.PlayerInventory inventory) {
+        for (int slot = 1; slot < 36; slot++) {
+            if (plugin.items().isJoinCompass(inventory.getItem(slot))) inventory.setItem(slot, null);
+        }
+        if (plugin.items().isJoinCompass(inventory.getItemInOffHand())) {
+            inventory.setItemInOffHand(null);
+        }
     }
 
     public void giveCompass() {

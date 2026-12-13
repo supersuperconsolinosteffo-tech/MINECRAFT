@@ -1,15 +1,15 @@
 name: MaceRoulette
-version: 1.3.0
+version: 1.3.3
 main: dev.maceroulette.MaceRoulettePlugin
 api-version: '1.21'
 description: Mirrored-clone mace elimination minigame (4-8 players, one mace, one chance).
 authors: [Mace Roulette Team]
 website: https://github.com/
 folia-supported: false
-# SkinsRestorer is optional: when it is installed the clone skin comes from its player skins
-# (the same skin the player is actually wearing). Without it the plugin uses the player's own
-# signed profile textures. It is never a hard dependency.
-softdepend: [SkinsRestorer, Citizens]
+# SkinsRestorer is optional: Mace Roulette uses its public API for effective clone skins and
+# signed named-skin lookup for the native selector NPC. Without it, the core and NPC still run
+# without a custom NPC skin. No SkinRestorer class is linked at compile time.
+softdepend: [SkinsRestorer]
 
 commands:
   maceroulette:
@@ -49,5 +49,5 @@ permissions:
     description: Reload config.yml and messages.yml.
     default: op
   maceroulette.admin.setup:
-    description: Configure arena, waiting-area, and central-hub locations; build or reset managed regions.
+    description: Configure manual arena slots, waiting areas, central hub, and native selector NPC.
     default: op

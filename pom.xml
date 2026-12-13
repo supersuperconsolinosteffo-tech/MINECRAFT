@@ -2,10 +2,10 @@
 <!--
   Convenience Maven build for normal machines with internet access.
 
-  The offline build that produced dist/MaceRoulette-1.0.0.jar in this repository is ./build.sh
+  The offline build that produces dist/MaceRoulette-1.3.3.jar in this repository is ./build.sh
   (ECJ + the jars in ./libs, no Maven required). This pom produces an equivalent jar:
 
-      mvn -B package        ->  target/MaceRoulette-1.0.0.jar
+      mvn -B package        ->  target/MaceRoulette-1.3.3.jar
 
   It was not executed in the offline build environment (Maven Central is unreachable there); the
   dependency coordinates below are the standard Paper 1.21.4 ones.
@@ -17,7 +17,7 @@
 
     <groupId>dev.maceroulette</groupId>
     <artifactId>mace-roulette</artifactId>
-    <version>1.2.5</version>
+    <version>1.3.3</version>
     <packaging>jar</packaging>
     <name>MaceRoulette</name>
     <description>Mirrored-clone mace elimination minigame for Paper 1.21.4+</description>

@@ -41,12 +41,27 @@ public final class Messages {
         DEFAULTS.put("prefix", "&8[&b&lMACE&f&lROULETTE&8] &7");
         DEFAULTS.put("join.success", "&aYou joined the queue &7({current}/{max})&a.");
         DEFAULTS.put("join.full", "&cThe queue is full.");
+        DEFAULTS.put("join.no-ready-arenas", "&cNo configured arena is ready. An operator must set its center and waiting lobby, then run /mr setup <id>.");
         DEFAULTS.put("join.running", "&cA match is already running - wait for the next one.");
         DEFAULTS.put("join.eliminated", "&cYou were eliminated in the current match.");
         DEFAULTS.put("join.already", "&eYou are already in the queue.");
         DEFAULTS.put("leave.success", "&eYou left the queue.");
         DEFAULTS.put("leave.not-in", "&cYou are not in the queue.");
         DEFAULTS.put("leave.running", "&cYou cannot leave while the match is running. Use the match rules; queue-leave does not forfeit.");
+        DEFAULTS.put("npc.invalid-name", "&cUse a non-empty NPC name of at most 16 characters.");
+        DEFAULTS.put("npc.invalid-skin-id", "&cSkin must be a Minecraft username or UUID.");
+        DEFAULTS.put("npc.already-exists", "&cA Mace Roulette NPC already exists or is being created. Remove/cancel it before creating another.");
+        DEFAULTS.put("npc.creation-cancelled", "&eCancelled the pending native NPC skin lookup.");
+        DEFAULTS.put("npc.packet-unavailable", "&cThis server build does not expose the player-NPC packet API; nothing was changed.");
+        DEFAULTS.put("npc.invalid-location", "&cThe NPC spawn world is unavailable.");
+        DEFAULTS.put("npc.skin-loading", "&7Looking up optional SkinRestorer skin &f{skin}&7...");
+        DEFAULTS.put("npc.skin-lookup-failed", "&eSkinRestorer lookup failed for &f{skin}&e; creating the NPC without a custom skin.");
+        DEFAULTS.put("npc.skin-not-found", "&eSkinRestorer could not resolve &f{skin}&e; creating the NPC without a custom skin.");
+        DEFAULTS.put("npc.created-default-skin", "&aCreated selector NPC &f{name}&a. Custom skin unavailable; using the default player skin.");
+        DEFAULTS.put("npc.created", "&aCreated selector NPC &f{name}&a with SkinRestorer skin &f{skin}&a.");
+        DEFAULTS.put("npc.spawn-failed", "&cNPC creation failed; saved configuration was rolled back.");
+        DEFAULTS.put("npc.not-present", "&eNo Mace Roulette NPC is configured.");
+        DEFAULTS.put("npc.removed", "&aRemoved the Mace Roulette NPC and its stored configuration.");
         DEFAULTS.put("hub.fallback-used", "&eThe custom hub is unset or unavailable; returned you to {destination} instead.");
         DEFAULTS.put("hub.fallback-unavailable", "&cNo usable hub, proxy lobby, or generated local waiting area is available. You were left at your restored location.");
         DEFAULTS.put("queue.waiting", "&7Waiting for players &8(&f{current}/{max}&8)");
@@ -119,7 +134,15 @@ public final class Messages {
         DEFAULTS.put("admin.sethub", "&aCentral return hub set in &f{world}&a at &f{x}, {y}, {z}&a (your exact position and facing). Queue/match exits use it; if unset, the proxy lobby or generated local waiting area is used, otherwise players remain at their restored location.");
         DEFAULTS.put("admin.sethub-player-only", "&cRun this command in-game while standing at the desired hub.");
         DEFAULTS.put("admin.sethub-invalid-world", "&cCannot set hub: your current world is unavailable. No hub setting was changed.");
-        DEFAULTS.put("admin.setcenter", "&aArena center set to &f{x}, {y}, {z}&a (world &f{world}&a).");
+        DEFAULTS.put("admin.setcenter", "&aArena &f#{id} &acenter set to &f{x}, {y}, {z} &ain &f{world}&a (floor convention preserved).");
+        DEFAULTS.put("admin.setlobby-slot", "&aArena &f#{id} &awaiting lobby set in &f{world}&a at &f{x}, {y}, {z} &a(exact position and facing).");
+        DEFAULTS.put("admin.arena-id-usage", "&eUsage: /mr {command} <arena-id 1-8>.");
+        DEFAULTS.put("admin.arena-id-invalid", "&cInvalid arena ID '{id}'. Choose an integer from 1 through 8.");
+        DEFAULTS.put("admin.arena-incomplete", "&cArena &f#{id} &cis incomplete. Set both its center and waiting lobby before setup.");
+        DEFAULTS.put("admin.arena-world-invalid", "&cArena &f#{id} &chas a world that is not currently loaded. No blocks were changed.");
+        DEFAULTS.put("admin.arena-overlap", "&cArena &f#{id} &coverlaps slot &f#{other}&c. Move one slot before generating; no blocks were changed.");
+        DEFAULTS.put("admin.arena-setup-failed", "&cSetup for arena &f#{id} &cfailed. Its cleanup journal was retained for recovery.");
+        DEFAULTS.put("admin.arena-setup-complete", "&aArena &f#{id} &aand its waiting lobby are ready at &f{world} {x}, {y}, {z}&a. It is now selectable.");
         DEFAULTS.put("admin.arena-built", "&aArena generated with radius &f{radius}&a.");
         DEFAULTS.put("admin.arena-reset", "&aArena restored to its original state.");
         DEFAULTS.put("admin.lobby-built", "&aLobby generated at the configured location.");
@@ -142,7 +165,8 @@ public final class Messages {
         DEFAULTS.put("item.swap.name", "&d&lCLONE SWAP");
         DEFAULTS.put("item.swap.lore", "&7Right-click to trade places with your mirror.|&7Your clone takes your old spot.|&8One use per match.");
         DEFAULTS.put("item.compass.name", "&a&lJOIN MACE ROULETTE");
-        DEFAULTS.put("item.compass.lore", "&7Right-click to join the queue.");
+        DEFAULTS.put("item.compass.lore", "&7Right-click to open the match selector.");
+        DEFAULTS.put("item.compass-inventory-full", "&eMake one inventory slot available so the selector compass can stay in hotbar slot 1 without replacing your items.");
         DEFAULTS.put("lobby.joined-via-compass", "&aJoining the queue...");
         DEFAULTS.put("sign.lobby-1", "&b&lMACE ROULETTE");
         DEFAULTS.put("sign.lobby-2", "&7/maceroulette join");
@@ -154,7 +178,7 @@ public final class Messages {
         DEFAULTS.put("sign.swap-3", "&7per match.");
         DEFAULTS.put("sign.clone-1", "&7Mirrors follow");
         DEFAULTS.put("sign.clone-2", "&7their player.");
-        DEFAULTS.put("admin.usage", "&7Usage: &f/maceroulette &7<join|leave|lobby|start|forcestart|stop|reload|setcenter|setlobby|setup|buildarena|resetarena|buildlobby|info>");
+        DEFAULTS.put("admin.usage", "&7Use &f/mr help &7for player commands. Arena setup: &f/mr setcenter <id>&7, &f/mr setlobby <id>&7, &f/mr setup <id>&7; central hub: &f/mr sethub.");
         DEFAULTS.put("admin.unknown-subcommand", "&cUnknown subcommand &f{arg}&c.");
     }
 

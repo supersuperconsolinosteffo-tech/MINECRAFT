@@ -3,6 +3,8 @@ package dev.maceroulette.command;
 import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.GameState;
+import dev.maceroulette.core.WaitingAreaPolicy;
+import dev.maceroulette.game.MatchInstance;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -19,7 +21,7 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
 
     private static final List<String> PLAYER_SUBCOMMANDS = List.of("help", "join", "leave", "lobby", "playagain", "menu", "info", "matches");
     private static final List<String> ADMIN_SUBCOMMANDS = List.of("start", "forcestart", "stop", "reload",
-            "setcenter", "setlobby", "setup", "buildarena", "resetarena", "buildlobby", "removelobby",
+            "setcenter", "setlobby", "sethub", "setup", "buildarena", "resetarena", "buildlobby", "removelobby",
             "npc", "repair", "arenas", "skindiag");
 
     private final MaceRoulettePlugin plugin;
@@ -53,14 +55,11 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             case "forcestart", "fs" -> forceStart(sender);
             case "stop" -> stop(sender);
             case "reload" -> reload(sender);
-            case "setcenter" -> setCenter(sender);
-            case "setlobby" -> setLobby(sender);
+            case "setcenter" -> setCenter(sender, args);
+            case "setlobby" -> setLobby(sender, args);
             case "sethub" -> setHub(sender);
-            case "setup" -> setup(sender);
-            case "buildarena" -> buildArena(sender);
-            case "resetarena" -> resetArena(sender);
-            case "buildlobby" -> buildLobby(sender);
-            case "removelobby" -> removeLobby(sender);
+            case "setup" -> setup(sender, args);
+            case "buildarena", "resetarena", "buildlobby", "removelobby" -> legacyRegionCommand(sender, sub);
             case "npc" -> npc(sender, args);
             case "repair" -> repair(sender, args);
             case "info" -> info(sender);
@@ -87,7 +86,13 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             sender.sendMessage(plugin.messages().prefixed("swap.not-participant"));
             return;
         }
-        if (plugin.matches().join(player, -1) == null) {
+        if (plugin.matches().join(player, -1) == null) sendJoinFailure(sender);
+    }
+
+    private void sendJoinFailure(CommandSender sender) {
+        if (plugin.matches().selectableInstances().isEmpty()) {
+            sender.sendMessage(plugin.messages().prefixed("join.no-ready-arenas"));
+        } else {
             sender.sendMessage(plugin.messages().prefixed("join.full"));
         }
     }
@@ -121,9 +126,7 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             sender.sendMessage(plugin.messages().prefixed("admin.no-permission"));
             return;
         }
-        if (plugin.matches().playAgain(player) == null) {
-            sender.sendMessage(plugin.messages().prefixed("join.full"));
-        }
+        if (plugin.matches().playAgain(player) == null) sendJoinFailure(sender);
     }
 
     private void returnToLobby(CommandSender sender) {
@@ -135,24 +138,17 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             sender.sendMessage(plugin.messages().prefixed("admin.no-permission"));
             return;
         }
-        // Leaving a live match is treated as a normal forfeit/elimination before transfer.
-        if (plugin.game().isQueued(player) || plugin.game().isParticipant(player)) {
+        // Queue departure returns immediately; a live participant follows the existing forfeit
+        // pathway and is returned only after snapshot + arena cleanup have succeeded.
+        if (plugin.matches().isQueued(player)) {
             plugin.matches().leave(player);
+            return;
         }
-        if (plugin.proxyTransfer().isConfigured()) {
-            // Tell the player before sending the transfer request; the connection may close
-            // immediately after the proxy processes it.
-            plugin.ui().send(player, "network.returning", "server", plugin.config().proxyLobbyServer);
-            if (plugin.proxyTransfer().connectToLobby(player)) {
-                return;
-            }
+        if (plugin.matches().isParticipant(player)) {
+            plugin.matches().leave(player);
+            return;
         }
-        if (plugin.lobby().isBuilt()) {
-            plugin.lobby().teleport(player);
-            plugin.ui().send(player, "network.local-return");
-        } else {
-            plugin.ui().send(player, "network.not-configured");
-        }
+        if (!plugin.returnPlayer(player)) plugin.ui().send(player, "hub.fallback-unavailable");
     }
 
     private void swap(CommandSender sender) {
@@ -197,15 +193,19 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             return;
         }
         if (args.length < 2) {
-            sender.sendMessage(dev.maceroulette.util.Text.of("&eUsage: /mr npc <bind|unbind>"));
+            sender.sendMessage(dev.maceroulette.util.Text.of("&eUsage: /mr npc <create|remove> [name] [skin-name-or-uuid]"));
             return;
         }
-        String result = switch (args[1].toLowerCase(Locale.ROOT)) {
-            case "bind" -> plugin.citizensIntegration().bindSelected(player);
-            case "unbind" -> plugin.citizensIntegration().unbindSelected(player);
-            default -> "Usage: /mr npc <bind|unbind>";
-        };
-        sender.sendMessage(dev.maceroulette.util.Text.of("&b[ Mace Roulette ] &7" + result));
+        switch (args[1].toLowerCase(Locale.ROOT)) {
+            case "create" -> {
+                String name = args.length >= 3 ? args[2] : "MaceRoulette";
+                String skin = args.length >= 4 ? args[3] : "Steve";
+                plugin.nativeNpcManager().create(player, name, skin);
+            }
+            case "remove" -> plugin.nativeNpcManager().remove(player);
+            default -> sender.sendMessage(dev.maceroulette.util.Text.of(
+                    "&eUsage: /mr npc <create|remove> [name] [skin-name-or-uuid]"));
+        }
     }
 
     private void start(CommandSender sender) {
@@ -254,55 +254,76 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
         sender.sendMessage(plugin.messages().prefixed("admin.reload-ok"));
     }
 
-    private void setCenter(CommandSender sender) {
-        if (!requireAdmin(sender, "setup")) {
-            return;
-        }
-        if (plugin.matches().anyMatchBusy()) {
-            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
-            return;
-        }
+    private void setCenter(CommandSender sender, String[] args) {
+        if (!requireAdmin(sender, "setup")) return;
+        if (!requireIdleSetup(sender)) return;
+        Integer id = arenaId(sender, args, "setcenter");
+        if (id == null) return;
         if (!(sender instanceof Player player)) {
-            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
+            sender.sendMessage(plugin.messages().prefixed("network.player-only"));
             return;
         }
         Location location = player.getLocation();
+        if (location.getWorld() == null || Bukkit.getWorld(location.getWorld().getUID()) == null) {
+            sender.sendMessage(plugin.messages().prefixed("admin.arena-world-invalid", "id", String.valueOf(id)));
+            return;
+        }
         int floorY = location.getBlockY() - 1;
-        plugin.getConfig().set("arena.world", location.getWorld().getName());
-        plugin.getConfig().set("arena.center.x", location.getBlockX() + 0.5);
-        plugin.getConfig().set("arena.center.y", (double) floorY);
-        plugin.getConfig().set("arena.center.z", location.getBlockZ() + 0.5);
-        plugin.saveConfig();
+        var slot = plugin.matches().slot(id).withCenter(location.getWorld().getName(),
+                location.getBlockX() + 0.5, floorY, location.getBlockZ() + 0.5);
+        plugin.matches().saveSlot(slot);
         plugin.reloadEverything();
         sender.sendMessage(plugin.messages().prefixed("admin.setcenter",
-                "x", String.valueOf(location.getBlockX() + 0.5),
-                "y", String.valueOf(floorY),
-                "z", String.valueOf(location.getBlockZ() + 0.5),
+                "id", String.valueOf(id), "x", String.valueOf(location.getBlockX() + 0.5),
+                "y", String.valueOf(floorY), "z", String.valueOf(location.getBlockZ() + 0.5),
                 "world", location.getWorld().getName()));
     }
 
-    private void setLobby(CommandSender sender) {
-        if (!requireAdmin(sender, "setup")) {
-            return;
-        }
-        if (plugin.matches().anyMatchBusy()) {
-            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
-            return;
-        }
+    private void setLobby(CommandSender sender, String[] args) {
+        if (!requireAdmin(sender, "setup")) return;
+        if (!requireIdleSetup(sender)) return;
+        Integer id = arenaId(sender, args, "setlobby");
+        if (id == null) return;
         if (!(sender instanceof Player player)) {
-            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
+            sender.sendMessage(plugin.messages().prefixed("network.player-only"));
             return;
         }
         Location location = player.getLocation();
-        plugin.getConfig().set("lobby.world", location.getWorld().getName());
-        plugin.getConfig().set("lobby.x", location.getBlockX() + 0.5);
-        plugin.getConfig().set("lobby.y", (double) location.getBlockY());
-        plugin.getConfig().set("lobby.z", location.getBlockZ() + 0.5);
-        plugin.getConfig().set("lobby.yaw", (double) location.getYaw());
-        plugin.getConfig().set("lobby.pitch", (double) location.getPitch());
-        plugin.saveConfig();
+        if (location.getWorld() == null || Bukkit.getWorld(location.getWorld().getUID()) == null) {
+            sender.sendMessage(plugin.messages().prefixed("admin.arena-world-invalid", "id", String.valueOf(id)));
+            return;
+        }
+        var slot = plugin.matches().slot(id).withLobby(location.getWorld().getName(),
+                location.getX(), location.getY(), location.getZ(), location.getYaw(), location.getPitch());
+        plugin.matches().saveSlot(slot);
         plugin.reloadEverything();
-        sender.sendMessage(plugin.messages().prefixed("admin.setlobby"));
+        sender.sendMessage(plugin.messages().prefixed("admin.setlobby-slot", "id", String.valueOf(id),
+                "world", location.getWorld().getName(), "x", String.format(Locale.ROOT, "%.2f", location.getX()),
+                "y", String.format(Locale.ROOT, "%.2f", location.getY()),
+                "z", String.format(Locale.ROOT, "%.2f", location.getZ())));
+    }
+
+    private boolean requireIdleSetup(CommandSender sender) {
+        if (plugin.matches().anyMatchBusy()) {
+            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
+            return false;
+        }
+        return true;
+    }
+
+    private Integer arenaId(CommandSender sender, String[] args, String commandName) {
+        if (args.length != 2) {
+            sender.sendMessage(plugin.messages().prefixed("admin.arena-id-usage", "command", commandName));
+            return null;
+        }
+        try {
+            int id = Integer.parseInt(args[1]);
+            if (id < 1 || id > 8) throw new NumberFormatException();
+            return id;
+        } catch (NumberFormatException invalid) {
+            sender.sendMessage(plugin.messages().prefixed("admin.arena-id-invalid", "id", args[1]));
+            return null;
+        }
     }
 
     private void setHub(CommandSender sender) {
@@ -329,95 +350,83 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
                 "z", String.format(Locale.ROOT, "%.2f", location.getZ())));
     }
 
-    private void setup(CommandSender sender) {
-        if (!requireAdmin(sender, "setup")) {
+    private void setup(CommandSender sender, String[] args) {
+        if (!requireAdmin(sender, "setup")) return;
+        if (!requireIdleSetup(sender)) return;
+        Integer id = arenaId(sender, args, "setup");
+        if (id == null) return;
+        var slot = plugin.matches().slot(id);
+        if (slot == null || !slot.configured()) {
+            sender.sendMessage(plugin.messages().prefixed("admin.arena-incomplete", "id", String.valueOf(id)));
             return;
         }
-        if (plugin.matches().anyMatchBusy()) {
-            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
+        if (Bukkit.getWorld(slot.world()) == null || Bukkit.getWorld(slot.lobbyWorld()) == null) {
+            sender.sendMessage(plugin.messages().prefixed("admin.arena-world-invalid", "id", String.valueOf(id)));
             return;
         }
-        ConfigModel cfg = plugin.config();
-        boolean arenaOk = plugin.arena().build(cfg.startingRadius);
-        boolean lobbyOk = cfg.buildLobby
-                ? (cfg.buildCentralLobby ? plugin.lobby().build() : plugin.lobby().buildWaitingArea())
-                : plugin.lobby().isBuilt();
-        if (!arenaOk) {
-            sender.sendMessage(plugin.messages().prefixed("error.no-world", "world", cfg.arenaWorld));
-            return;
-        }
-        org.bukkit.World lobbyWorld = Bukkit.getWorld(cfg.lobbyWorld);
-        if (lobbyWorld != null) {
-            lobbyWorld.setSpawnLocation((int) Math.floor(cfg.lobbyX), (int) Math.floor(cfg.lobbyY),
-                    (int) Math.floor(cfg.lobbyZ));
-        }
-        sender.sendMessage(plugin.messages().prefixed("admin.setup"));
-        sender.sendMessage(plugin.messages().prefixed("admin.arena-built",
-                "radius", String.format("%.0f", cfg.startingRadius)));
-        if (lobbyOk) {
-            sender.sendMessage(plugin.messages().prefixed("admin.lobby-built"));
-        }
-    }
-
-    private void buildArena(CommandSender sender) {
-        if (!requireAdmin(sender, "setup")) {
-            return;
-        }
-        if (plugin.matches().anyMatchBusy()) {
-            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
-            return;
-        }
-        ConfigModel cfg = plugin.config();
-        if (plugin.arena().build(cfg.startingRadius)) {
-            sender.sendMessage(plugin.messages().prefixed("admin.arena-built",
-                    "radius", String.format("%.0f", cfg.startingRadius)));
-        } else {
-            sender.sendMessage(plugin.messages().prefixed("error.no-world", "world", cfg.arenaWorld));
-        }
-    }
-
-    private void resetArena(CommandSender sender) {
-        if (!requireAdmin(sender, "setup")) {
-            return;
-        }
-        if (plugin.matches().anyMatchBusy()) {
-            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
-            return;
-        }
-        plugin.arena().restore();
-        sender.sendMessage(plugin.messages().prefixed("admin.arena-reset"));
-    }
-
-    private void buildLobby(CommandSender sender) {
-        if (!requireAdmin(sender, "setup")) {
-            return;
-        }
-        if (plugin.matches().anyMatchBusy()) {
-            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
-            return;
-        }
-        if (!plugin.config().buildLobby) {
+        if (WaitingAreaPolicy.choose(plugin.configManager().model().buildLobby,
+                plugin.configManager().model().buildCentralLobby) == WaitingAreaPolicy.BuildMode.DISABLED) {
             sender.sendMessage(plugin.messages().prefixed("admin.lobby-disabled"));
+            return; // a slot is not selectable without its independently generated waiting area
+        }
+        var overlap = plugin.matches().overlappingSlot(slot);
+        if (overlap.isPresent()) {
+            sender.sendMessage(plugin.messages().prefixed("admin.arena-overlap", "id", String.valueOf(id),
+                    "other", String.valueOf(overlap.getAsInt())));
             return;
         }
-        if (plugin.lobby().build()) {
-            sender.sendMessage(plugin.messages().prefixed("admin.lobby-built"));
-        } else {
-            sender.sendMessage(plugin.messages().prefixed("error.no-world",
-                    "world", plugin.config().lobbyWorld));
+        MatchInstance selected = plugin.matches().saveSlot(slot.withGenerated(false));
+        final boolean[] arenaOk = {false};
+        final boolean[] lobbyOk = {false};
+        try {
+            selected.run(() -> {
+                selected.arena().restore();
+                if (!selected.arena().isRestored()) return;
+                selected.lobby().remove();
+                if (!selected.lobby().isRestored()) return;
+                arenaOk[0] = selected.arena().build(selected.config().startingRadius);
+                if (!arenaOk[0]) return;
+                lobbyOk[0] = switch (WaitingAreaPolicy.choose(selected.config().buildLobby,
+                        selected.config().buildCentralLobby)) {
+                    case DISABLED -> false;
+                    case COMPACT_PAD -> selected.lobby().buildWaitingArea();
+                    case FULL_PLAZA -> selected.lobby().build();
+                };
+                if (!lobbyOk[0]) selected.arena().restore();
+            });
+        } catch (Throwable failure) {
+            plugin.getLogger().log(java.util.logging.Level.SEVERE,
+                    "[arenas] Setup failed for slot #" + id + "; preserving journals for safe recovery.", failure);
+            sender.sendMessage(plugin.messages().prefixed("admin.arena-setup-failed", "id", String.valueOf(id)));
+            return;
         }
+        if (!arenaOk[0] || !lobbyOk[0]) {
+            sender.sendMessage(plugin.messages().prefixed("admin.arena-setup-failed", "id", String.valueOf(id)));
+            return;
+        }
+        try {
+            if (!plugin.matches().markGenerated(id) || !selected.ready()) {
+                plugin.matches().saveSlot(slot.withGenerated(false));
+                sender.sendMessage(plugin.messages().prefixed("admin.arena-setup-failed", "id", String.valueOf(id)));
+                return;
+            }
+        } catch (Throwable failure) {
+            plugin.getLogger().log(java.util.logging.Level.SEVERE,
+                    "[arenas] Could not persist ready state for slot #" + id + "; it remains unavailable.", failure);
+            sender.sendMessage(plugin.messages().prefixed("admin.arena-setup-failed", "id", String.valueOf(id)));
+            return;
+        }
+        sender.sendMessage(plugin.messages().prefixed("admin.arena-setup-complete", "id", String.valueOf(id),
+                "world", slot.world(), "x", String.format(Locale.ROOT, "%.1f", slot.centerX()),
+                "y", String.format(Locale.ROOT, "%.0f", slot.centerY()),
+                "z", String.format(Locale.ROOT, "%.1f", slot.centerZ())));
     }
 
-    private void removeLobby(CommandSender sender) {
-        if (!requireAdmin(sender, "setup")) {
-            return;
-        }
-        if (plugin.matches().anyMatchBusy()) {
-            sender.sendMessage(plugin.messages().prefixed("admin.setup-busy"));
-            return;
-        }
-        plugin.lobby().remove();
-        sender.sendMessage(plugin.messages().prefixed("admin.arena-reset"));
+    private void legacyRegionCommand(CommandSender sender, String oldCommand) {
+        if (!requireAdmin(sender, "setup")) return;
+        sender.sendMessage(dev.maceroulette.util.Text.of("&e/mr " + oldCommand
+                + " no longer targets an implicit/default region. Configure a slot with "
+                + "&f/mr setcenter <id>&e, &f/mr setlobby <id>&e, then &f/mr setup <id>&e."));
     }
 
     // ------------------------------------------------------------------ info
@@ -445,26 +454,52 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
     }
 
     private void matches(CommandSender sender) {
-        sender.sendMessage(dev.maceroulette.util.Text.of("&b&lMace Roulette matches"));
-        for (var instance : plugin.matches().instances()) {
-            sender.sendMessage(dev.maceroulette.util.Text.of("&7#" + instance.id() + " &f"
-                    + instance.game().state() + " &8| &f" + instance.members().size() + "/"
-                    + instance.config().maxPlayers + (instance.resetting() ? " &c(RESET BARRIER)" : "")));
+        sender.sendMessage(dev.maceroulette.util.Text.of("&b&lMace Roulette arena matches"));
+        for (var slot : plugin.matches().slots()) {
+            var instance = plugin.matches().instance(slot.id());
+            String readiness = !slot.configured() ? "UNCONFIGURED"
+                    : !slot.generated() ? "SETUP REQUIRED"
+                    : instance == null ? "RUNTIME NOT LOADED"
+                    : instance.resetting() ? "RESETTING"
+                    : !instance.ready() ? "UNAVAILABLE"
+                    : instance.game().state().name();
+            int queued = instance == null ? 0 : instance.game().queue().size();
+            int capacity = instance == null ? plugin.configManager().model().maxPlayers : instance.config().maxPlayers;
+            sender.sendMessage(dev.maceroulette.util.Text.of("&7#" + slot.id() + " &f" + readiness
+                    + " &8| &f" + queued + "/" + capacity));
         }
     }
 
     private void arenaList(CommandSender sender) {
         if (!requireAdmin(sender, "setup")) return;
-        sender.sendMessage(dev.maceroulette.util.Text.of("&b&lMace Roulette arena regions"));
-        for (var instance : plugin.matches().instances()) {
-            var config = instance.config();
-            sender.sendMessage(dev.maceroulette.util.Text.of("&7#" + instance.id() + " &f"
-                    + config.arenaWorld + " &8center &f" + String.format(Locale.ROOT, "%.1f %.1f %.1f",
-                    config.centerX, config.centerY, config.centerZ) + " &8| &f" + instance.game().state()));
+        sender.sendMessage(dev.maceroulette.util.Text.of("&b&lManually configured arenas (1-8)"));
+        for (var slot : plugin.matches().slots()) {
+            var instance = plugin.matches().instance(slot.id());
+            String state = !slot.centerConfigured() && !slot.lobbyConfigured() ? "UNCONFIGURED"
+                    : !slot.configured() ? "INCOMPLETE"
+                    : !slot.generated() ? "SETUP REQUIRED"
+                    : instance != null && instance.ready() ? "READY" : "UNAVAILABLE";
+            sender.sendMessage(dev.maceroulette.util.Text.of("&7#" + slot.id() + " &f" + state
+                    + (slot.centerConfigured() ? " &8arena &f" + slot.world() + " "
+                    + String.format(Locale.ROOT, "%.1f %.1f %.1f", slot.centerX(), slot.centerY(), slot.centerZ()) : "")
+                    + (slot.lobbyConfigured() ? " &8lobby &f" + slot.lobbyWorld() + " "
+                    + String.format(Locale.ROOT, "%.1f %.1f %.1f yaw %.1f pitch %.1f", slot.lobbyX(),
+                    slot.lobbyY(), slot.lobbyZ(), slot.lobbyYaw(), slot.lobbyPitch()) : "")));
         }
     }
 
     private void info(CommandSender sender) {
+        MatchInstance active = plugin.currentInstance() == null
+                ? plugin.matches().primary() : plugin.currentInstance();
+        var slot = active == null ? null : plugin.matches().slot(active.id());
+        if (slot == null || !slot.configured()) {
+            sender.sendMessage(plugin.messages().component("info.header"));
+            sender.sendMessage(dev.maceroulette.util.Text.of("&7Arena slot &f#"
+                    + (active == null ? 1 : active.id())
+                    + " &cis UNCONFIGURED. Use /mr setcenter <id>, /mr setlobby <id>, then /mr setup <id>."));
+            sender.sendMessage(plugin.messages().component("info.footer"));
+            return;
+        }
         ConfigModel cfg = plugin.config();
         var game = plugin.game();
         sender.sendMessage(plugin.messages().component("info.header"));
@@ -520,8 +555,13 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
         if (args.length == 2 && (sender.hasPermission("maceroulette.admin")
                 || sender.hasPermission("maceroulette.admin.setup"))) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
+            if (args[0].equalsIgnoreCase("setcenter") || args[0].equalsIgnoreCase("setlobby")
+                    || args[0].equalsIgnoreCase("setup")) {
+                return java.util.stream.IntStream.rangeClosed(1, 8).mapToObj(String::valueOf)
+                        .filter(value -> value.startsWith(prefix)).toList();
+            }
             if (args[0].equalsIgnoreCase("npc")) {
-                return List.of("bind", "unbind").stream().filter(value -> value.startsWith(prefix)).toList();
+                return List.of("create", "remove").stream().filter(value -> value.startsWith(prefix)).toList();
             }
             if (args[0].equalsIgnoreCase("repair")) {
                 return plugin.matches().instances().stream().filter(instance -> instance.resetting())
@@ -549,7 +589,7 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
 
     private static String adminPermission(String subcommand) {
         return switch (subcommand) {
-            case "setup", "setcenter", "setlobby", "buildarena", "resetarena", "buildlobby",
+            case "setup", "setcenter", "setlobby", "sethub", "buildarena", "resetarena", "buildlobby",
                     "removelobby", "npc", "repair", "arenas" -> "maceroulette.admin.setup";
             default -> "maceroulette.admin." + subcommand;
         };

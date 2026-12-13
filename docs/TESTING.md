@@ -1,5 +1,17 @@
 # Testing
 
+## Current manual-slot/NPC source work (local validation, 2026-12-13)
+
+These results are for the current source edits in the active branch; they are not a CI or live-server result:
+
+- Java 21 / ECJ build and JAR verification: **passed**, 90 classes packaged (class-file version 65); 12 compiler warnings, no errors.
+- Headless tests: **447 passed, 0 failed**. Added coverage includes IDs 1–8, one-way slot-1 migration without generation, independent exact slot data, incomplete-slot overlap reservation, no-offset allocation policy, central-plaza-disabled waiting-pad mode, fixed compass index and no-overwrite placement choices, NPC input/skin validation, and exact NPC coordinates/orientation.
+- `tools/consistency_check.py`, `node --check tools/live/multi_match.js`, `tools/verify_jar.py`, and `git diff --check`: **passed**.
+- Source audit against the official SkinsRestorer **15.9.3** API tag (`989bf181e5326c42747adc52b004b87025b720c6`) confirmed that `MojangAPI#getSkin(String)` accepts a premium username or UUID and returns `MojangSkinDataResult#getSkinProperty()` with value/signature. It also exposed and fixed an incorrect version-discovery call: API 15 uses static `VersionProvider` methods, not `SkinsRestorer#getVersionProvider()`.
+- Real Paper **1.21.4** and SkinRestorer NPC create/render/skin/interaction/removal/restart integration: **NOT RUN**. No server JAR or client is present locally, and Paper's server download host is outside this sandbox's network allowlist. The real packet renderer, actual skin retrieval, client rendering, and inventory event protections are therefore not claimed runtime-verified. No deployment occurred and existing `release/` artifacts were not rebuilt or changed.
+
+The historical 1.3.2 CI results below are from an earlier source commit and do not validate these new manual-slot or NPC changes.
+
 ## Mace Roulette 1.3.2 validation status (2026-12-13)
 
 **Validated:** GitHub Actions run [49110346122](https://github.com/supersuperconsolinosteffo-tech/MINECRAFT/actions/runs/49110346122), commit `1483399cf576621d33a6677d4d9edfb24232a9cd`, completed successfully with both `paper-plugin` and `paper-live` green.

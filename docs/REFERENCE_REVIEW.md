@@ -46,22 +46,23 @@ The source archive has no bundled end-user documentation tree or default YAML co
 
 ## Mace Roulette design decisions
 
+> **Current-branch correction (2026-12-13):** Earlier audit rows below captured an implementation plan that has since been superseded. Mace Roulette now uses eight independent manual slots and a plugin-managed native NPC. It does not use Citizens or automatic coordinate offsets. The current active validation status is in [`TESTING.md`](TESTING.md).
+
 ```text
 One Paper JVM / one MaceRoulettePlugin
 ┌────────────────────────────────────────────────────────────────┐
-│ MatchRegistry: UUID → MatchInstance, bounded deterministic pool │
-│  ├─ #1 MatchInstance ─ GameManager/Session ─ UI/Clones/Items    │
-│  │                 └ ArenaManager + journal / LobbyManager      │
-│  ├─ #2 MatchInstance ─ independent collaborators + journals     │
-│  └─ #N MatchInstance ─ independent collaborators + journals     │
+│ MatchRegistry: UUID → configured/generated manual ArenaSlot      │
+│  ├─ #1..#8 MatchInstance ─ independent game/session/journals      │
+│  ├─ no offset allocation; only manually configured slots          │
+│  └─ Quick Join/selector filter ready, loaded, available slots     │
 │                                                                    │
 │ Single Bukkit listener set resolves the player's owning instance │
-│ Unowned world-protection checks scan all configured match regions │
-│ Optional Citizens click hook → selector; no inbound network API   │
+│ Unowned world-protection checks scan configured match regions     │
+│ Native NPC hitbox/model → shared selector; no inbound network API  │
 └────────────────────────────────────────────────────────────────┘
 ```
 
-The current branch uses offset regions in the configured Paper world rather than requiring a world-cloning plugin, SlimeWorldManager, a second server, or a custom Pterodactyl Egg. Each region gets a separate block journal and local lobby marker; old numbered journals are recovered on startup. `MatchAllocationPolicy` is a pure deterministic rule: lowest eligible instance ID, excluding the source when another eligible match exists. A source-match fallback is attempted before scaling out when no alternative is eligible. A runtime remains non-allocatable through RESETTING and COMPLETE until cleanup and the next-turn barrier finish.
+The current branch persists up to eight `ArenaSlot` records. Operators manually set each center and waiting location, then explicitly generate it; there are no coordinate offsets, auto-generated slots, world moves, or structure relocation. Legacy primary coordinates migrate to slot 1 only and remain ungenerated. Per-slot journals and waiting locations are independent. `MatchAllocationPolicy` chooses only existing ready/loaded slots by ID, excluding the previous slot for Play Again when another is eligible. A runtime remains non-allocatable through RESETTING and COMPLETE until cleanup and the next-turn barrier finish.
 
 The existing Mace Roulette combat engine remains the game: 4–8 actual players, mirrored clones, one assassin/mace attempt, shrinking circular arena, swap, spectators and state restoration. No BedWars beds, generators, teams or shop systems are imported.
 
@@ -70,14 +71,14 @@ The existing Mace Roulette combat engine remains the game: 4–8 actual players,
 | Concern | BedWars1058 pattern | Mace Roulette implementation in progress | Verified status / remaining gap |
 |---|---|---|---|
 | Runtime ownership | One arena object per match | `MatchInstance` owns game, UI, player snapshots, item factory, arena/lobby, clones, mace, freeze, swaps and eliminations | Compiles; automated policy tests pass; live event audit still required |
-| Allocation | State/capacity-aware arena selector/autoscale | `MatchRegistry` + `MatchAllocationPolicy`, ID order, `max-instances` | Unit policy tests; no live two-match execution yet |
+| Allocation | State/capacity-aware arena selector/autoscale | `MatchRegistry` + `MatchAllocationPolicy` across manually configured ready slots | Headless policy and slot tests; current edits need disposable Paper validation |
 | Countdown | Per-arena | Independent `GameManager`, queue accepts in WAITING/COUNTDOWN | Existing game logic; live multi-match validation pending |
 | Reset isolation | Per-arena world reset adapter | Offset areas + journal per runtime; retry barrier and startup stale-journal recovery | Pure game tests do not prove Bukkit/world restoration; Paper test pending |
 | Global events | Mode-specific join listeners and arena ownership | Single global listener routes by player UUID; cross-match damage is rejected; region protection checks all instances | Source audit pass is partial; all Bukkit event paths need integration verification |
 | Fake clone packets | Server/client-specific arena rendering | Packet renderer now filters by match participant audience; mannequin entities are hidden from non-members | Compile verified; multi-viewer packet assertions pending |
-| Selector GUI | Configurable live arena selector | Refresh-on-open menu with capacity/status, pages, quick join and per-target click revalidation | Implemented; configurable icon/slot layout and in-client validation pending |
-| NPC | Optional Citizens command and listener | Reflection-only soft dependency; bind selected NPC using Citizens stable numeric ID + UUID; right click opens selector | Standalone linkage absent; Citizens-present runtime test pending |
-| Lobby | Configurable lobby, join items and status | Existing configurable spawn/build, configurable compass item material/slot, selector command and compass entry | No standalone scoreboard yet; polish/guided setup still pending |
+| Selector GUI | Configurable live arena selector | Live selector plus Quick Join; only configured/generated/loaded/available slots are listed | Headless policy tests; real Paper validation NOT RUN for current edits |
+| NPC | Optional Citizens command and listener | Persistent plugin-owned native player model with Bukkit Interaction hitbox; no Citizens dependency | Unit validation added; Paper packet runtime test NOT RUN |
+| Lobby | Configurable lobby, join items and status | Independent per-slot waiting area; central hub is separate; compass fixed/protected at inventory index 0 | Headless slot/config tests; Paper inventory-event validation NOT RUN for current edits |
 | Rejoin | Time-limited arena membership and state checks | Match UUID membership routes disconnect/rejoin; player snapshots are per instance | Core logic exists; reconnect live test pending |
 | Post-match | Return/rejoin/spectator actions | `/mr lobby`, `/mr playagain`, selector allocation; remembers source ID | Commands implemented; full UX and transfer path are not live-tested |
 | Networking | Optional mode-specific proxy companion | Standalone is default; outbound standard Connect only when configured; no custom listener/secret/port | Security rationale documented; optional Velocity transfer not integration-tested |

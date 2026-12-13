@@ -27,25 +27,25 @@ jobs:
       - name: Check bundled resources and permissions
         run: python3 tools/consistency_check.py
       - name: Verify plugin jar
-        run: python3 tools/verify_jar.py dist/MaceRoulette-1.3.2.jar dev.maceroulette.MaceRoulettePlugin
+        run: python3 tools/verify_jar.py dist/MaceRoulette-1.3.3.jar dev.maceroulette.MaceRoulettePlugin
       - name: Package release archive and verify reproducibility
         run: |
           python3 tools/package_release.py
-          sha256sum release/MaceRoulette-1.3.2.zip dist/MaceRoulette-1.3.2.jar > release/SHA256SUMS-1.3.2.txt
+          (cd release && sha256sum --check SHA256SUMS-1.3.3.txt)
           ./build.sh
-          python3 tools/package_release.py
-          sha256sum --check release/SHA256SUMS-1.3.2.txt
+          python3 tools/package_release.py --verify
+          (cd release && sha256sum --check SHA256SUMS-1.3.3.txt)
       - name: Upload versioned release candidate
         uses: actions/upload-artifact@v4
         with:
-          name: mace-roulette-1.3.2-candidate
+          name: mace-roulette-1.3.3-candidate
           path: |
-            release/MaceRoulette-1.3.2.zip
-            release/SHA256SUMS-1.3.2.txt
-            dist/MaceRoulette-1.3.2.jar
+            release/MaceRoulette-1.3.3.zip
+            release/SHA256SUMS-1.3.3.txt
+            dist/MaceRoulette-1.3.3.jar
       - name: Verify reproducible output checksum
         run: |
-          sha256sum dist/MaceRoulette-1.3.2.jar | tee dist/SHA256SUMS
+          sha256sum dist/MaceRoulette-1.3.3.jar | tee dist/SHA256SUMS
           ./build.sh
           sha256sum --check dist/SHA256SUMS
 
@@ -67,9 +67,9 @@ jobs:
           ./build.sh
           python3 tools/package_release.py
           mkdir -p "$RUNNER_TEMP/mr-clean-install"
-          unzip -q release/MaceRoulette-1.3.2.zip -d "$RUNNER_TEMP/mr-clean-install"
-          test -s "$RUNNER_TEMP/mr-clean-install/MaceRoulette-1.3.2/MaceRoulette-1.3.2.jar"
-          echo "MR_CLEAN_INSTALL_JAR=$RUNNER_TEMP/mr-clean-install/MaceRoulette-1.3.2/MaceRoulette-1.3.2.jar" >> "$GITHUB_ENV"
+          unzip -q release/MaceRoulette-1.3.3.zip -d "$RUNNER_TEMP/mr-clean-install"
+          test -s "$RUNNER_TEMP/mr-clean-install/MaceRoulette-1.3.3/MaceRoulette-1.3.3.jar"
+          echo "MR_CLEAN_INSTALL_JAR=$RUNNER_TEMP/mr-clean-install/MaceRoulette-1.3.3/MaceRoulette-1.3.3.jar" >> "$GITHUB_ENV"
       - name: Fetch pinned Paper 1.21.1 build 128 and verify its official SHA-256
         shell: bash
         run: |
@@ -114,7 +114,7 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/mr-paper-probe/classes"
           mkdir -p "$out"
-          cp="dist/MaceRoulette-1.3.2.jar:$(printf '%s:' libs/*.jar)"
+          cp="dist/MaceRoulette-1.3.3.jar:$(printf '%s:' libs/*.jar)"
           javac -cp "$cp" -d "$out" tools/live/paper-probe/PaperProbePlugin.java
           cp tools/live/paper-probe/plugin.yml "$out/plugin.yml"
           jar --create --file "$RUNNER_TEMP/mr-paper-probe.jar" -C "$out" .
@@ -160,12 +160,11 @@ jobs:
             sleep 1
           done
           if [ "$ready" != true ]; then tail -160 "$MR_LOG"; exit 1; fi
-          grep -q 'Starting Mace Roulette 1.3.2' "$MR_LOG"
-          grep -q '\[citizens\] Optional integration inactive' "$MR_LOG"
+          grep -q 'Starting Mace Roulette 1.3.3' "$MR_LOG"
           test -s "$MR_PLUGIN_DIR/config.yml"
           test -s "$MR_PLUGIN_DIR/messages.yml"
           grep -q 'max-instances: 8' "$MR_PLUGIN_DIR/config.yml"
-          echo 'Clean first boot created config.yml/messages.yml; Citizens absent and core plugin enabled.'
+          echo 'Clean first boot created config.yml/messages.yml; standalone core plugin enabled.'
           pid=$(cat "$SERVER_PID_FILE")
           kill -TERM "$pid"
           for _ in $(seq 1 90); do
@@ -190,7 +189,7 @@ jobs:
             sleep 1
           done
           if [ "$ready" != true ]; then tail -160 "$MR_LOG"; exit 1; fi
-          grep -q 'Starting Mace Roulette 1.3.2' "$MR_LOG"
+          grep -q 'Starting Mace Roulette 1.3.3' "$MR_LOG"
           echo 'Restarted disposable Paper with an extended attack window for deterministic multi-match checks.'
       - name: Install live client dependencies
         run: npm ci --prefix tools/live --no-audit --no-fund
@@ -226,75 +225,9 @@ jobs:
             sleep 1
           done
           if [ "$ready" != true ]; then tail -160 "$MR_LOG"; exit 1; fi
-          grep -q 'Starting Mace Roulette 1.3.2' "$MR_LOG"
+          grep -q 'Starting Mace Roulette 1.3.3' "$MR_LOG"
       - name: Verify saved inventory after restart on real clients
         run: node tools/live/shutdown_verify.js
-      - name: Stop Paper before optional Citizens compatibility test
-        if: always()
-        shell: bash
-        run: |
-          if [ -f "$SERVER_PID_FILE" ]; then
-            pid=$(cat "$SERVER_PID_FILE")
-            kill -TERM "$pid" 2>/dev/null || true
-            for _ in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-          fi
-      - name: Fetch latest Citizens2 CI artifact (best-effort optional dependency)
-        id: citizens-download
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json, os, urllib.request
-          base = "https://ci.citizensnpcs.co/job/Citizens2"
-          req = urllib.request.Request(base + "/lastSuccessfulBuild/api/json?tree=number,artifacts[fileName,relativePath]",
-                                       headers={"User-Agent": "MaceRoulette-Paper-Integration/1.0"})
-          with urllib.request.urlopen(req, timeout=30) as response:
-              data = json.load(response)
-          jars = [item for item in data.get("artifacts", [])
-                  if item["fileName"].lower().endswith(".jar")
-                  and not any(word in item["fileName"].lower() for word in ("source", "javadoc"))]
-          if not jars:
-              raise SystemExit("Citizens Jenkins build exposed no runnable JAR artifact")
-          artifact = jars[0]
-          url = base + "/" + str(data["number"]) + "/artifact/" + artifact["relativePath"]
-          destination = os.path.join(os.environ["RUNNER_TEMP"], "Citizens.jar")
-          with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "MaceRoulette-Paper-Integration/1.0"}), timeout=90) as response:
-              payload = response.read()
-          if len(payload) < 100_000:
-              raise SystemExit(f"Citizens artifact unexpectedly small: {len(payload)} bytes")
-          open(destination, "wb").write(payload)
-          with open(os.environ["GITHUB_ENV"], "a") as env:
-              env.write(f"CITIZENS_JAR={destination}\n")
-              env.write(f"CITIZENS_BUILD={data['number']}:{artifact['fileName']}\n")
-          print(f"Fetched optional Citizens build {data['number']}: {artifact['fileName']} ({len(payload)} bytes)")
-          PY
-          jar tf "$CITIZENS_JAR" | grep -q '^plugin.yml$'
-          sha256sum "$CITIZENS_JAR" | tee "$RUNNER_TEMP/citizens.sha256"
-      - name: Install Citizens and restart disposable server
-        if: steps.citizens-download.outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cp "$CITIZENS_JAR" "$MR_SERVER_DIR/plugins/Citizens.jar"
-          : > "$MR_LOG"
-          cd "$MR_SERVER_DIR"
-          nohup java -Xms1G -Xmx3G -jar "$PAPER_TEST_JAR" --nogui > "$MR_LOG" 2>&1 < /dev/null &
-          echo $! > "$SERVER_PID_FILE"
-          ready=false
-          for _ in $(seq 1 240); do
-            if ! kill -0 "$(cat "$SERVER_PID_FILE")" 2>/dev/null; then tail -160 "$MR_LOG"; exit 1; fi
-            if grep -q 'Done (' "$MR_LOG"; then ready=true; break; fi
-            sleep 1
-          done
-          if [ "$ready" != true ]; then tail -160 "$MR_LOG"; exit 1; fi
-          grep -q '\[citizens\] Optional NPC selector hook active' "$MR_LOG"
-      - name: Verify real Citizens selection, stable binding, and click routing
-        if: steps.citizens-download.outcome == 'success'
-        run: node tools/live/citizens_optional.js
-      - name: Record optional Citizens environment limitation
-        if: steps.citizens-download.outcome != 'success'
-        run: echo 'Optional Citizens artifact acquisition did not complete; Citizens runtime tests were skipped. Core standalone Paper integration tests still ran. No Citizens compatibility claim is made.' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload Paper logs and runtime checksums
         if: always()
         uses: actions/upload-artifact@v4
@@ -303,7 +236,6 @@ jobs:
           path: |
             ${{ runner.temp }}/mr-paper/logs/*.log
             ${{ runner.temp }}/paper-builds.json
-            ${{ runner.temp }}/citizens.sha256
           if-no-files-found: warn
       - name: Ensure no test server remains running
         if: always()

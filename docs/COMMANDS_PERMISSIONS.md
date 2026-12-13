@@ -1,35 +1,38 @@
 # Commands and permissions
 
-The main command is `/maceroulette`, aliases `/mr` and `/mace`. `swap` is also exposed as `/swap`.
+The main command is `/maceroulette`, with aliases `/mr` and `/mace`. Swap is also exposed as `/swap`.
 
 ## Players
 
 | Command | Permission | Description |
 |---|---|---|
-| `/mr join` | `maceroulette.play` | Allocates the lowest-ID eligible instance; stays in a live countdown if capacity remains. |
-| `/mr menu` | `maceroulette.play` | Opens the live match selector; admission is revalidated on click. |
-| `/mr leave` | `maceroulette.play` | Leaves the queue or forfeits from an active match with state restoration. |
-| `/mr lobby` | `maceroulette.play` | Leaves safely and returns to local lobby; sends optional proxy Connect when configured. |
-| `/mr playagain` | `maceroulette.play` | Requests a new eligible match, excluding the previous match when possible. |
-| `/mr matches` | none | Displays instance ID, state and occupancy. |
-| `/mr info`, `/mr help` | none | Displays status and usage. |
-| `/swap` | `maceroulette.swap` | Same one-use swap behavior as the tagged lobby/match item. |
+| `/mr join` | `maceroulette.play` | Quick Join chooses an available configured/generated slot; it does not create an arena. |
+| `/mr menu` | `maceroulette.play` | Opens the live selector. Only eligible slots are shown; queue-leave is revalidated when clicked. |
+| `/mr leave` | `maceroulette.play` | Leaves a queue or forfeits through the usual cleanup/restoration path. |
+| `/mr lobby` | `maceroulette.play` | Leaves queue or safely forfeits, then returns after cleanup: custom hub, proxy lobby, local waiting area, or restored location. |
+| `/mr playagain` | `maceroulette.play` | Requests another eligible slot, avoiding the previous slot when possible. |
+| `/mr matches` | none | Displays each slot's readiness/state and occupancy. |
+| `/mr info`, `/mr help` | none | Displays current runtime information or usage. |
+| `/swap` | `maceroulette.swap` | Uses the same once-per-match swap as the tagged item. |
 
 ## Administrators
 
 | Command | Permission | Description |
 |---|---|---|
-| `/mr start` | `maceroulette.admin.start` | Starts the primary queued match now, still enforcing configured minimum. |
-| `/mr forcestart` (`/mr fs`) | `maceroulette.admin.forcestart` | Bypasses countdown and configured minimum; four-player absolute floor remains. |
-| `/mr stop` | `maceroulette.admin.stop` | Stops and cleans up the primary instance. |
-| `/mr reload` | `maceroulette.admin.reload` | Reloads config/messages and reapplies to idle runtimes. |
-| `/mr setcenter`, `/mr setlobby`, `/mr setup` | `maceroulette.admin.setup` | Point-and-click configuration and initial build. |
-| `/mr buildarena`, `/mr resetarena`, `/mr buildlobby`, `/mr removelobby` | `maceroulette.admin.setup` | Builds/restores the primary configured regions. Use only after backup and when idle. |
-| `/mr arenas` | `maceroulette.admin.setup` | Shows configured instance regions. |
-| `/mr repair <match-id>` | `maceroulette.admin.setup` | Retries cleanup for an instance held behind the reset barrier. |
-| `/mr npc bind`, `/mr npc unbind` | `maceroulette.admin.setup` | Bind/unbind selected Citizens NPC when Citizens is installed. |
-| `/mr skindiag` | `maceroulette.admin.skindiag` or `maceroulette.admin` | Describes clone skin source diagnostics. |
+| `/mr setcenter <id>` | `maceroulette.admin.setup` | Saves the arena world and floor-centered XYZ for ID 1–8. |
+| `/mr setlobby <id>` | `maceroulette.admin.setup` | Saves that slot's waiting world, exact XYZ, yaw, and pitch. It does not change the central hub. |
+| `/mr setup <id>` | `maceroulette.admin.setup` | Validates configuration/worlds/overlap/idle state, then generates that slot and its waiting area. |
+| `/mr sethub` | `maceroulette.admin.setup` | Saves the independent exact central return destination. |
+| `/mr arenas` | `maceroulette.admin.setup` | Lists manual slot coordinates and configuration/generation state. |
+| `/mr npc create [profile-name] [skin-username-or-uuid]` | `maceroulette.admin.setup` | Creates Mace Roulette's native packet-rendered selector NPC at the operator's exact location/facing. |
+| `/mr npc remove` | `maceroulette.admin.setup` | Removes the NPC hit target/model and stored config. |
+| `/mr start` | `maceroulette.admin.start` | Starts the current slot's queued match if the configured minimum is met. |
+| `/mr forcestart` (`/mr fs`) | `maceroulette.admin.forcestart` | Skips countdown/configured minimum while retaining the game's absolute minimum. |
+| `/mr stop` | `maceroulette.admin.stop` | Stops and cleans up the current slot's match. |
+| `/mr repair <id>` | `maceroulette.admin.setup` | Retries cleanup for a runtime held behind its reset barrier. |
+| `/mr reload` | `maceroulette.admin.reload` | Reloads messages/config when all runtimes are idle. |
+| `/mr skindiag` | `maceroulette.admin.skindiag` or `maceroulette.admin` | Reports clone-skin source diagnostics. |
 
-The `maceroulette.admin` permission grants child permissions declared under it in `plugin.yml` (start, forcestart, stop, reload, setup). `skindiag` is not included as a child unless the plugin descriptor explicitly grants it. All admin permissions default to operators. `maceroulette.play` and `maceroulette.swap` default to true.
+Legacy no-ID region commands (`buildarena`, `resetarena`, `buildlobby`, `removelobby`) are retained only to print migration guidance; they no longer modify an implicit/default region. Use the ID-specific three-command workflow instead.
 
-**Implementation audit note:** `/mr start`, `/mr forcestart`, `/mr stop`, `/mr setup`, and the build/reset commands operate on the primary runtime. Player actions and selector clicks resolve the player's own instance. Inspect `/mr matches` before administrative action in a multi-match server. A per-match admin targeting syntax is not currently provided.
+`maceroulette.admin` grants its declared children in `plugin.yml` (start, forcestart, stop, reload, setup). `maceroulette.play` and `maceroulette.swap` default to true. Administrative commands require operator/admin permissions by default. See `plugin.yml` for the source of truth.

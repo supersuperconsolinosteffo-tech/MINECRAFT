@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.3 — Manual arena slots and native selector NPC package (2026-12-13)
+
+- Package the current working-tree implementation: eight manually configured arena slots, independent waiting lobbies, custom hub returns, protected hotbar-slot-1 selector compass, and plugin-managed native player-model selector NPC.
+- SkinRestorer remains optional; no Citizens dependency is shipped. The API-15 version discovery and NPC failure-cleanup fixes are included.
+- Validation: Java 21 build/JAR verification and 447 headless tests passed. Real Paper 1.21.4/client acceptance, NPC rendering, live SkinRestorer lookup/application, inventory event behavior, and two-slot server setup remain **NOT RUN**. This release makes no runtime acceptance claim.
+
 ## 1.3.2 — Spawn-spread compass delivery and final Paper acceptance (2026-12-13)
 
 - Give the selector compass to every eligible nonparticipant on join, even if Paper's vanilla spawn spread places them just outside the generated lobby plaza. Keep the plaza geometry check for lobby pad and region behavior.
