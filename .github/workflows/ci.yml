@@ -22,6 +22,13 @@ jobs:
           cache: maven
       - name: Build reproducible Paper plugin
         run: ./build.sh
+      - name: Preserve compiler diagnostics if the build fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-build-diagnostics-${{ github.run_id }}
+          path: build/compile.log
+          if-no-files-found: ignore
       - name: Run server-independent test suite
         run: ./tools/run-tests.sh
       - name: Check bundled resources and permissions
