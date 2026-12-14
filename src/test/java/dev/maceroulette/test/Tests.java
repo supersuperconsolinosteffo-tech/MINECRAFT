@@ -1859,6 +1859,12 @@ public final class Tests {
         checkEquals("exact selected ready arena with 2 queued starts",
                 ArenaForceStartPolicy.Decision.START,
                 ArenaForceStartPolicy.evaluate(3, 3, true, GameState.COUNTDOWN, false, 2, 8));
+        checkEquals("exact selected ready arena can start from WAITING",
+                ArenaForceStartPolicy.Decision.START,
+                ArenaForceStartPolicy.evaluate(3, 3, true, GameState.WAITING, false, 2, 8));
+        checkEquals("null arena state is refused",
+                ArenaForceStartPolicy.Decision.NOT_WAITING,
+                ArenaForceStartPolicy.evaluate(3, 3, true, null, false, 2, 8));
         checkEquals("different arena ID cannot start a neighboring instance",
                 ArenaForceStartPolicy.Decision.WRONG_ARENA,
                 ArenaForceStartPolicy.evaluate(3, 4, true, GameState.WAITING, false, 4, 8));

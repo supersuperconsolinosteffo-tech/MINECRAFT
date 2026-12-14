@@ -18,7 +18,8 @@ public final class ArenaForceStartPolicy {
             return Decision.WRONG_ARENA;
         }
         if (!ready) return Decision.UNAVAILABLE;
-        if (state == null || activeSession || !state.isAny(GameState.WAITING, GameState.COUNTDOWN)) {
+        if (state == null || activeSession
+                || (state != GameState.WAITING && state != GameState.COUNTDOWN)) {
             return Decision.NOT_WAITING;
         }
         if (eligiblePlayers < StartPolicy.FORCE_MINIMUM) return Decision.TOO_FEW;
