@@ -617,7 +617,12 @@ public final class MatchListener implements Listener {
 
     private boolean dispatchNetworkHub(Player player) {
         try {
-            if (NetworkHubCommand.dispatch(command -> Bukkit.dispatchCommand(player, command))) return true;
+            if (NetworkHubCommand.dispatch(command -> {
+                org.bukkit.event.player.PlayerCommandPreprocessEvent preprocess =
+                        new org.bukkit.event.player.PlayerCommandPreprocessEvent(player, command);
+                Bukkit.getPluginManager().callEvent(preprocess);
+                return new NetworkHubCommand.PreprocessResult(preprocess.isCancelled(), preprocess.getMessage());
+            }, command -> Bukkit.dispatchCommand(player, command))) return true;
         } catch (RuntimeException failure) {
             plugin.getLogger().log(java.util.logging.Level.WARNING,
                     "[hub] Could not dispatch the network hub command for " + player.getName() + ".", failure);

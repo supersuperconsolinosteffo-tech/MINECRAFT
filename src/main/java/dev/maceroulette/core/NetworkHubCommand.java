@@ -1,18 +1,39 @@
 package dev.maceroulette.core;
 
-/** Dispatches the network's existing hub command without choosing a destination locally. */
+/** Runs the server's /hub command through the same preprocess-then-dispatch path as a player command. */
 public final class NetworkHubCommand {
     public static final String COMMAND = "hub";
+    public static final String PLAYER_COMMAND = "/" + COMMAND;
+
+    @FunctionalInterface
+    public interface Preprocessor {
+        PreprocessResult preprocessAsPlayer(String command);
+    }
 
     @FunctionalInterface
     public interface Dispatcher {
         boolean dispatchAsPlayer(String command);
     }
 
+    /** Snapshot of Bukkit's PlayerCommandPreprocessEvent after all server plugins have observed it. */
+    public record PreprocessResult(boolean cancelled, String message) { }
+
     private NetworkHubCommand() { }
 
-    /** Returns false when there is no command executor or the executor rejects the command. */
-    public static boolean dispatch(Dispatcher dispatcher) {
-        return dispatcher != null && dispatcher.dispatchAsPlayer(COMMAND);
+    /**
+     * Mirrors the normal player command pipeline. A cancelled preprocess event means a server
+     * plugin (for example, a proxy bridge) consumed the command; otherwise dispatch the possibly
+     * rewritten command through Bukkit's command map as the same player.
+     */
+    public static boolean dispatch(Preprocessor preprocessor, Dispatcher dispatcher) {
+        if (preprocessor == null) return false;
+        PreprocessResult result = preprocessor.preprocessAsPlayer(PLAYER_COMMAND);
+        if (result == null) return false;
+        if (result.cancelled()) return true;
+        String message = result.message();
+        if (dispatcher == null || message == null || !message.startsWith("/") || message.length() < 2) {
+            return false;
+        }
+        return dispatcher.dispatchAsPlayer(message.substring(1));
     }
 }

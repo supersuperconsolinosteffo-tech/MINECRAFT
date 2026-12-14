@@ -60,6 +60,7 @@ public final class EliminationManager {
                 plugin.ui().title(victim, "eliminated.title", "eliminated.subtitle");
                 plugin.ui().send(victim, reasonKey == null ? "eliminated.hint" : reasonKey);
                 plugin.ui().send(victim, "eliminated.hint");
+                plugin.ui().send(victim, "eliminated.return-guidance");
             }
         }
         game.onEliminationResolved(victim, result == MatchSession.EliminateResult.LAST_STANDING);

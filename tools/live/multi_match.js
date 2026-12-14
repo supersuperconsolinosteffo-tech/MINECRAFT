@@ -261,9 +261,53 @@ async function selectMenuItem(bot, slot, expectedName) {
     await L.sleep(300);
     const lobbyPositionAfterHub = bots.Mra.entity.position;
     const unchangedByPlugin = lobbyPositionBeforeHub.distanceTo(lobbyPositionAfterHub) < 1.5;
-    record('tagged lobby return mace executes /hub as the player without plugin-side teleport',
-      !!hubCommandConfirmed && /caller=Mra, calls=1/.test(hubProbeStatus) && unchangedByPlugin,
+    record('tagged lobby return mace runs the player preprocess hook then dispatches /hub as that player without plugin-side teleport',
+      !!hubCommandConfirmed && /caller=Mra, calls=1, preprocess=1/.test(hubProbeStatus) && unchangedByPlugin,
       `${hubCommandConfirmed?.[0] || 'no hub response'}; ${hubProbeStatus}; moved=${!unchangedByPlugin}`);
+
+    // Configure and exercise the plugin's distinct internal hub command on a real player.
+    L.resetChat();
+    bots.Mra.chat('/mr hub');
+    const unconfiguredHub = await L.waitChat(/Mace Roulette hub is not configured/, 5000);
+    record('/mr hub clearly rejects an unset internal hub without using the network /hub',
+      !!unconfiguredHub, unconfiguredHub?.[0] || 'no unconfigured-hub message');
+    const configuredHubPosition = bots.Mra.entity.position.clone();
+    L.resetChat();
+    bots.Mra.chat('/mr sethub');
+    const internalHubSet = await L.waitChat(/Central return hub set/, 5000);
+    await rcon.cmd('tp Mra 1100.5 121 70.5');
+    L.resetChat();
+    bots.Mra.chat('/mr hub');
+    const internalHubReturned = await L.waitChat(/Returned you to the Mace Roulette hub/, 5000);
+    await L.sleep(250);
+    const internalHubMoved = bots.Mra.entity.position.distanceTo(configuredHubPosition) < 2;
+    record('/mr hub returns a player to the configured internal hub, separate from server /hub',
+      !!internalHubSet && !!internalHubReturned && internalHubMoved,
+      `${internalHubSet?.[0] || 'no sethub response'}; ${internalHubReturned?.[0] || 'no return response'}; moved=${internalHubMoved}`);
+    const consoleHub = L.clean(await rcon.cmd('mr hub'));
+    record('/mr hub rejects console execution clearly', /can only be used by a player/i.test(consoleHub), consoleHub);
+
+    // A living participant must leave through the elimination lifecycle before /mr hub teleports.
+    bots.Mra.chat('/mr join');
+    bots.Mrb.chat('/mr join');
+    await online(rcon, (text) => /#1 (?:COUNTDOWN|WAITING).*2\/8/.test(text), 5000);
+    bots.Mra.chat('/mr forcestart 1');
+    await online(rcon, (text) => /#1 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING)/.test(text), 10000);
+    L.resetChat();
+    bots.Mra.chat('/mr hub');
+    const lostGuidance = await L.waitChat(/You lost! Use \/mr hub to return to the Mace Roulette lobby/, 5000);
+    const lifecycleReturn = await L.waitChat(/Returned you to the Mace Roulette hub/, 5000);
+    await L.sleep(300);
+    const activeHubPosition = bots.Mra.entity.position.distanceTo(configuredHubPosition) < 2;
+    record('live /mr hub gives elimination guidance and returns the participant only through safe leave lifecycle',
+      !!lostGuidance && !!lifecycleReturn && activeHubPosition,
+      `${lostGuidance?.[0] || 'no elimination guidance'}; ${lifecycleReturn?.[0] || 'no hub return'}; at configured hub=${activeHubPosition}`);
+    const membershipAfterReturn = L.clean(await rcon.cmd('mrprobe membership Mra'));
+    record('a player returned from a match has no stale queue, participant, or match membership',
+      /instance=NONE, queued=false, participant=false, eliminated=false/.test(membershipAfterReturn),
+      membershipAfterReturn);
+    await rcon.cmd('maceroulette stop');
+    await L.sleep(800);
 
     // Stop primary Match #1, then fill it to its eight-player cap. A ninth test client explicitly
     // tries #1; the selector must reject it rather than exceed capacity or corrupt the queue.

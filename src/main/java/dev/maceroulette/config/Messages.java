@@ -65,6 +65,11 @@ public final class Messages {
         DEFAULTS.put("npc.removed", "&aRemoved the Mace Roulette NPC and its stored configuration.");
         DEFAULTS.put("hub.fallback-used", "&eThe custom hub is unset or unavailable; returned you to {destination} instead.");
         DEFAULTS.put("hub.fallback-unavailable", "&cNo usable hub, proxy lobby, or generated local waiting area is available. You were left at your restored location.");
+        DEFAULTS.put("hub.internal-not-configured", "&cThe Mace Roulette hub is not configured. Ask an admin to run /mr sethub.");
+        DEFAULTS.put("hub.internal-unavailable", "&cThe configured Mace Roulette hub is unavailable. Make sure its world is loaded.");
+        DEFAULTS.put("hub.internal-return-failed", "&cCould not teleport you to the configured Mace Roulette hub. Your match state was not detached unsafely.");
+        DEFAULTS.put("hub.internal-returned", "&aReturned you to the Mace Roulette hub.");
+        DEFAULTS.put("hub.internal-return-pending", "&eYour match leave is being processed. You will be returned after the match lifecycle is safe.");
         DEFAULTS.put("queue.waiting", "&7Waiting for players &8(&f{current}/{max}&8)");
         DEFAULTS.put("network.player-only", "&cThis command can only be used by a player.");
         DEFAULTS.put("network.returning", "&aSending you to lobby server &f{server}&a...");
@@ -108,6 +113,7 @@ public final class Messages {
         DEFAULTS.put("eliminated.title", "&c&lELIMINATED");
         DEFAULTS.put("eliminated.subtitle", "&7You are now spectating.");
         DEFAULTS.put("eliminated.hint", "&7Stay in spectator mode - you return to the lobby when the match ends.");
+        DEFAULTS.put("eliminated.return-guidance", "&eYou lost! Use /mr hub to return to the Mace Roulette lobby.");
         DEFAULTS.put("spectator.hint", "&7You are spectating. Use &aPlay Again &7to join a different waiting arena or &cBack to Lobby&7.");
         DEFAULTS.put("spectator.play-again-unavailable", "&eNo other eligible waiting arena is available right now. You remain safely spectating.");
         DEFAULTS.put("spectator.back-unavailable", "&cThe configured hub is unavailable. You remain safely spectating; ask an administrator to check /mr sethub.");

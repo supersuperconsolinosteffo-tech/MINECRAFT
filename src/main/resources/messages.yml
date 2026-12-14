@@ -40,6 +40,11 @@ npc.not-present: "&eNo Mace Roulette NPC is configured."
 npc.removed: "&aRemoved the Mace Roulette NPC and its stored configuration."
 hub.fallback-used: "&eThe custom hub is unset or unavailable; returned you to {destination} instead."
 hub.fallback-unavailable: "&cNo usable hub, proxy lobby, or generated local waiting area is available. You were left at your restored location."
+hub.internal-not-configured: "&cThe Mace Roulette hub is not configured. Ask an admin to run /mr sethub."
+hub.internal-unavailable: "&cThe configured Mace Roulette hub is unavailable. Make sure its world is loaded."
+hub.internal-return-failed: "&cCould not teleport you to the configured Mace Roulette hub. Your match state was not detached unsafely."
+hub.internal-returned: "&aReturned you to the Mace Roulette hub."
+hub.internal-return-pending: "&eYour match leave is being processed. You will be returned after the match lifecycle is safe."
 
 # --- queue ---
 queue.waiting: "&7Waiting for players &8(&f{current}/{max}&8)"
@@ -101,6 +106,7 @@ eliminated.broadcast: "&c{player} &7was eliminated. &f{remaining} &7remain."
 eliminated.title: "&c&lELIMINATED"
 eliminated.subtitle: "&7You are now spectating."
 eliminated.hint: "&7Stay in spectator mode - you return to the lobby when the match ends."
+eliminated.return-guidance: "&eYou lost! Use /mr hub to return to the Mace Roulette lobby."
 
 # --- spectator ---
 spectator.hint: "&7You are spectating. Use &aPlay Again &7to join a different waiting arena or &cBack to Lobby&7."

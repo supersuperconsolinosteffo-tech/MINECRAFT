@@ -20,7 +20,7 @@ import org.bukkit.entity.Player;
 /** {@code /maceroulette} - player commands plus the administrative setup toolkit. */
 public final class MaceRouletteCommand implements CommandExecutor, TabCompleter {
 
-    private static final List<String> PLAYER_SUBCOMMANDS = List.of("help", "join", "leave", "lobby", "playagain", "menu", "info", "matches");
+    private static final List<String> PLAYER_SUBCOMMANDS = List.of("help", "join", "leave", "lobby", "hub", "playagain", "menu", "info", "matches");
     private static final List<String> ADMIN_SUBCOMMANDS = List.of("start", "forcestart", "stop", "reload",
             "setcenter", "setlobby", "sethub", "setup", "buildarena", "resetarena", "buildlobby", "removelobby",
             "npc", "repair", "arenas", "skindiag");
@@ -49,6 +49,7 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             case "join" -> join(sender);
             case "leave" -> leave(sender);
             case "lobby" -> returnToLobby(sender);
+            case "hub" -> returnToInternalHub(sender);
             case "playagain" -> playAgain(sender);
             case "menu" -> openSelector(sender);
             case "swap" -> swap(sender);
@@ -150,6 +151,65 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             return;
         }
         if (!plugin.returnPlayer(player)) plugin.ui().send(player, "hub.fallback-unavailable");
+    }
+
+    /** Returns a player to Mace Roulette's configured hub, distinct from the server's /hub command. */
+    private void returnToInternalHub(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage(plugin.messages().prefixed("network.player-only"));
+            return;
+        }
+        if (!player.hasPermission("maceroulette.play")) {
+            sender.sendMessage(plugin.messages().prefixed("admin.no-permission"));
+            return;
+        }
+        org.bukkit.Location hub = plugin.hubLocation();
+        if (hub == null) {
+            sender.sendMessage(plugin.messages().prefixed(plugin.hasConfiguredHub()
+                    ? "hub.internal-unavailable" : "hub.internal-not-configured"));
+            return;
+        }
+
+        var owner = plugin.matches().forPlayer(player);
+        if (owner != null && owner.game().isParticipant(player)) {
+            if (!owner.game().isEliminated(player)) {
+                // Use the established leave/elimination lifecycle; only detach and teleport after
+                // that transition has removed the player from the living roster.
+                plugin.matches().leave(player);
+                owner = plugin.matches().forPlayer(player);
+            }
+            if (owner != null && owner.game().isEliminated(player)) {
+                if (!plugin.matches().returnEliminatedToHub(player)) {
+                    plugin.ui().send(player, "hub.internal-return-failed");
+                } else {
+                    plugin.ui().send(player, "hub.internal-returned");
+                }
+                return;
+            }
+            plugin.ui().send(player, "hub.internal-return-pending");
+            return;
+        }
+        if (owner != null && owner.game().isQueued(player)) {
+            // Remove queue membership and countdown state first, then teleport to this hub rather
+            // than letting the network-return item or local fallback choose another destination.
+            if (!plugin.matches().leaveQueuedForExternalReturn(player)) {
+                plugin.ui().send(player, "leave.not-in");
+                return;
+            }
+            finishInternalHubReturn(player);
+            return;
+        }
+        finishInternalHubReturn(player);
+    }
+
+    private void finishInternalHubReturn(Player player) {
+        if (!plugin.teleportToConfiguredHub(player)) {
+            plugin.ui().send(player, "hub.internal-return-failed");
+            return;
+        }
+        MatchInstance home = plugin.matches().primary();
+        if (home != null) home.run(() -> home.lobby().giveLobbyItems(player));
+        plugin.ui().send(player, "hub.internal-returned");
     }
 
     private void swap(CommandSender sender) {

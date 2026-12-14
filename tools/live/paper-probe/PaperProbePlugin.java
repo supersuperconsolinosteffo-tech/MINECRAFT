@@ -15,6 +15,9 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
 /** Test-only adapter that drives real plugin services and Paper events; never shipped. */
@@ -23,6 +26,7 @@ public final class PaperProbePlugin extends JavaPlugin implements CommandExecuto
     private volatile String result = "NOT_RUN";
     private volatile String hubCaller = "NONE";
     private int hubCallCount;
+    private volatile int hubPreprocessCount;
 
     @Override
     public void onEnable() {
@@ -32,6 +36,12 @@ public final class PaperProbePlugin extends JavaPlugin implements CommandExecuto
         }
         getCommand("mrprobe").setExecutor(this);
         getCommand("hub").setExecutor(this);
+        Bukkit.getPluginManager().registerEvents(new Listener() {
+            @EventHandler
+            public void onPlayerCommand(PlayerCommandPreprocessEvent event) {
+                if (event.getMessage().equalsIgnoreCase("/hub")) hubPreprocessCount++;
+            }
+        }, this);
     }
 
     @Override
@@ -44,7 +54,18 @@ public final class PaperProbePlugin extends JavaPlugin implements CommandExecuto
             return true;
         }
         if (args.length == 1 && args[0].equalsIgnoreCase("hub-status")) {
-            sender.sendMessage("HUB_PROBE_STATUS caller=" + hubCaller + ", calls=" + hubCallCount);
+            sender.sendMessage("HUB_PROBE_STATUS caller=" + hubCaller + ", calls=" + hubCallCount
+                    + ", preprocess=" + hubPreprocessCount);
+            return true;
+        }
+        if (args.length == 2 && args[0].equalsIgnoreCase("membership")) {
+            Player target = Bukkit.getPlayerExact(args[1]);
+            MatchInstance instance = target == null ? null : gamePlugin.matches().forPlayer(target);
+            sender.sendMessage("MEMBERSHIP player=" + args[1] + ", instance="
+                    + (instance == null ? "NONE" : instance.id()) + ", queued="
+                    + (target != null && instance != null && instance.game().isQueued(target))
+                    + ", participant=" + (target != null && instance != null && instance.game().isParticipant(target))
+                    + ", eliminated=" + (target != null && instance != null && instance.game().isEliminated(target)));
             return true;
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("pregenerate-setup-chunks")) {

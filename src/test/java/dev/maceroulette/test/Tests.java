@@ -1481,15 +1481,31 @@ public final class Tests {
         checkEquals("saved player location is safe final fallback", HubReturnPolicy.Destination.RESTORED_LOCATION,
                 HubReturnPolicy.choose(false, false, false));
 
+        List<String> preprocessedHubCommands = new ArrayList<>();
         List<String> dispatchedHubCommands = new ArrayList<>();
-        check("Return to Hub dispatches the network's standard command",
+        check("Return Mace begins with a player-originated /hub preprocess event",
                 NetworkHubCommand.dispatch(command -> {
+                    preprocessedHubCommands.add(command);
+                    return new NetworkHubCommand.PreprocessResult(false, command);
+                }, command -> {
                     dispatchedHubCommands.add(command);
                     return true;
                 }));
-        checkEquals("network hub dispatch target is /hub", List.of("hub"), dispatchedHubCommands);
+        checkEquals("network hub preprocess receives the slash command", List.of("/hub"), preprocessedHubCommands);
+        checkEquals("network hub dispatch strips slash but retains player command context",
+                List.of("hub"), dispatchedHubCommands);
+        dispatchedHubCommands.clear();
+        check("a proxy/plugin that consumes preprocess event counts as a successful player command",
+                NetworkHubCommand.dispatch(command -> new NetworkHubCommand.PreprocessResult(true, command),
+                        command -> { dispatchedHubCommands.add(command); return false; })
+                        && dispatchedHubCommands.isEmpty());
+        check("rewritten preprocess command is dispatched in the player context",
+                NetworkHubCommand.dispatch(command -> new NetworkHubCommand.PreprocessResult(false, "/server lobby"),
+                        command -> { dispatchedHubCommands.add(command); return true; })
+                        && dispatchedHubCommands.equals(List.of("server lobby")));
         check("a rejected or unavailable /hub command is reported as failure",
-                !NetworkHubCommand.dispatch(command -> false)
+                !NetworkHubCommand.dispatch(command -> new NetworkHubCommand.PreprocessResult(false, command),
+                        command -> false)
                         && Messages.defaults().containsKey("item.hub-return-command-failed"));
         checkEquals("Return to Hub item text describes the network lobby, not /mr sethub",
                 "&7Right-click to return to the network lobby.",
@@ -1510,10 +1526,14 @@ public final class Tests {
             int dispatchEnd = listener.indexOf("private void useSpectatorAction", dispatchStart);
             String dispatch = dispatchStart >= 0 && dispatchEnd > dispatchStart
                     ? listener.substring(dispatchStart, dispatchEnd) : "";
-            check("network command is dispatched as the player", dispatch.contains(
-                    "Bukkit.dispatchCommand(player, command)"));
-            check("network dispatch has no coordinate teleport fallback", !dispatch.contains("teleport(")
-                    && !dispatch.contains("plugin.returnPlayer"));
+            check("network command fires player preprocess listeners before player-context dispatch",
+                    dispatch.contains("new org.bukkit.event.player.PlayerCommandPreprocessEvent(player, command)")
+                            && dispatch.contains("Bukkit.getPluginManager().callEvent(preprocess)")
+                            && dispatch.contains("Bukkit.dispatchCommand(player, command)"));
+            check("network command never uses console or internal-teleport fallback",
+                    !dispatch.contains("dispatchCommand(Bukkit.getConsoleSender()")
+                            && !dispatch.contains("dispatchCommand(null,")
+                            && !dispatch.contains("teleport(") && !dispatch.contains("plugin.returnPlayer"));
 
             String commands = java.nio.file.Files.readString(java.nio.file.Path.of(
                     "src/main/java/dev/maceroulette/command/MaceRouletteCommand.java"));
@@ -1527,6 +1547,33 @@ public final class Tests {
                             && setHub.contains("getConfig().set(\"hub.y\"")
                             && setHub.contains("getConfig().set(\"hub.z\"")
                             && !setHub.contains("NetworkHubCommand"));
+            int internalHubStart = commands.indexOf("private void returnToInternalHub(CommandSender sender)");
+            int internalHubEnd = commands.indexOf("private void swap(CommandSender sender)", internalHubStart);
+            String internalHub = internalHubStart >= 0 && internalHubEnd > internalHubStart
+                    ? commands.substring(internalHubStart, internalHubEnd) : "";
+            check("/mr hub reports console use and enforces the player permission",
+                    internalHub.contains("network.player-only") && internalHub.contains("maceroulette.play"));
+            check("/mr hub distinguishes unset and unavailable configured hubs",
+                    internalHub.contains("hub.internal-not-configured")
+                            && internalHub.contains("hub.internal-unavailable"));
+            check("/mr hub uses configured-hub teleport, not the server command or fallback policy",
+                    internalHub.contains("teleportToConfiguredHub(player)")
+                            && !internalHub.contains("NetworkHubCommand")
+                            && !internalHub.contains("Bukkit.dispatchCommand"));
+            check("active participants leave through established match lifecycle before detaching",
+                    internalHub.contains("plugin.matches().leave(player)")
+                            && internalHub.contains("returnEliminatedToHub(player)"));
+            check("queued players are removed through external-return queue cleanup",
+                    internalHub.contains("leaveQueuedForExternalReturn(player)"));
+            String eliminationSource = java.nio.file.Files.readString(java.nio.file.Path.of(
+                    "src/main/java/dev/maceroulette/game/EliminationManager.java"));
+            String messagesYaml = java.nio.file.Files.readString(java.nio.file.Path.of(
+                    "src/main/resources/messages.yml"));
+            check("elimination guidance keeps existing title and hint and only sends after elimination",
+                    eliminationSource.contains("plugin.ui().title(victim, \"eliminated.title\", \"eliminated.subtitle\")")
+                            && eliminationSource.contains("plugin.ui().send(victim, \"eliminated.hint\")")
+                            && eliminationSource.contains("plugin.ui().send(victim, \"eliminated.return-guidance\")")
+                            && messagesYaml.contains("You lost! Use /mr hub to return to the Mace Roulette lobby."));
 
             String itemFactory = java.nio.file.Files.readString(java.nio.file.Path.of(
                     "src/main/java/dev/maceroulette/game/ItemFactory.java"));
