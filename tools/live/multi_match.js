@@ -270,13 +270,12 @@ async function selectMenuItem(bot, slot, expectedName) {
     record('ninth player cannot enter a full eight-player instance',
       /#1 COUNTDOWN.*8\/8/.test(current) && !/#1 .*9\/8/.test(current), row(current, 1));
     // Force-start is player-scoped and cannot take a running arena down with another command.
-    L.resetChat();
-    bots.Mra.chat('/mr fs 1');
-    const runningRejected = await L.waitChat(/already|running|not waiting/i, 5000);
+    const runningRejected = L.clean(await rcon.cmd('maceroulette fs 1'));
     const stillRunning = await status(rcon);
     record('force-start refuses a running arena without changing its active match',
-      !!runningRejected && /#1 (?:ROUND_INTRO|ATTACK|DEFENSE|COMPLETE)/.test(stillRunning),
-      `${runningRejected?.[0] || 'no rejection message'}; ${row(stillRunning, 1)}`);
+      /not waiting for a match/i.test(runningRejected)
+        && /#1 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|DEFENSE|ROUND_RESOLVING|SHRINKING|COMPLETE)/.test(stillRunning),
+      `${runningRejected.slice(-220) || 'no rejection response'}; ${row(stillRunning, 1)}`);
 
     // Inject one invalid block-data journal entry through a test-only Paper plugin. Real journal
     // restore fails and remains RESETTING; the normal /mr repair command retries, and the selector
