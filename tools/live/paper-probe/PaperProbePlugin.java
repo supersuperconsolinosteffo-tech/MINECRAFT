@@ -1,6 +1,8 @@
 package dev.maceroulette.testprobe;
 
 import dev.maceroulette.MaceRoulettePlugin;
+import dev.maceroulette.core.BarrierGeometry;
+import dev.maceroulette.core.BlockPos;
 import dev.maceroulette.core.GameState;
 import dev.maceroulette.game.BlockJournal;
 import dev.maceroulette.game.MatchInstance;
@@ -43,6 +45,33 @@ public final class PaperProbePlugin extends JavaPlugin implements CommandExecuto
         }
         if (args.length == 1 && args[0].equalsIgnoreCase("hub-status")) {
             sender.sendMessage("HUB_PROBE_STATUS caller=" + hubCaller + ", calls=" + hubCallCount);
+            return true;
+        }
+        if (args.length == 2 && args[0].equalsIgnoreCase("pregenerate-boundary")) {
+            MatchInstance instance = gamePlugin.matches().instance(parseArenaId(args[1]));
+            if (instance == null) {
+                sender.sendMessage("BOUNDARY_CHUNKS_FAILED no arena instance");
+                return true;
+            }
+            var config = instance.config();
+            org.bukkit.World world = Bukkit.getWorld(config.arenaWorld);
+            if (world == null) {
+                sender.sendMessage("BOUNDARY_CHUNKS_FAILED no world");
+                return true;
+            }
+            java.util.Set<Long> chunks = new java.util.HashSet<>();
+            for (BlockPos position : BarrierGeometry.spectatorCube(
+                    config.centerX, config.centerY, config.centerZ)) {
+                chunks.add((((long) (position.x() >> 4)) << 32) | ((position.z() >> 4) & 0xffffffffL));
+            }
+            boolean loaded = true;
+            for (long packed : chunks) {
+                int chunkX = (int) (packed >> 32);
+                int chunkZ = (int) packed;
+                loaded &= world.loadChunk(chunkX, chunkZ, true);
+            }
+            sender.sendMessage((loaded ? "BOUNDARY_CHUNKS_READY" : "BOUNDARY_CHUNKS_FAILED")
+                    + " id=" + instance.id() + " chunks=" + chunks.size());
             return true;
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("give-hub-mace")) {
@@ -135,6 +164,14 @@ public final class PaperProbePlugin extends JavaPlugin implements CommandExecuto
     }
 
     @SuppressWarnings("unchecked")
+    private static int parseArenaId(String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
     private static Map<Object, Object> journalEntries(MatchInstance instance) throws Exception {
         Field entriesField = BlockJournal.class.getDeclaredField("entries");
         entriesField.setAccessible(true);

@@ -55,12 +55,16 @@ async function selectMenuItem(bot, slot, expectedName) {
       `sidebar=${bots.Mra.scoreboard?.sidebar?.name || 'none'}`);
 
     // Follow the owner guide on a clean generated data folder, using only in-game commands.
-    await rcon.cmd('tp Mra 0.5 121 70.5');
+    await rcon.cmd('tp Mra 1000.5 121 70.5');
     bots.Mra.chat('/mr setlobby 1');
     const lobbySet = await L.waitChat(/Arena #1 (?:awaiting|waiting) lobby set/, 8000);
-    await rcon.cmd('tp Mra 0.5 101 0.5');
+    await rcon.cmd('tp Mra 1000.5 101 0.5');
     bots.Mra.chat('/mr setcenter 1');
     const centerSet = await L.waitChat(/Arena #1 center set to/, 8000);
+    const boundaryOne = L.clean(await rcon.cmd('mrprobe pregenerate-boundary 1'));
+    if (!/BOUNDARY_CHUNKS_READY id=1/.test(boundaryOne)) {
+      throw new Error(`Could not prepare disposable arena #1 boundary chunks: ${boundaryOne}`);
+    }
     const setupLogMark = L.markLog();
     bots.Mra.chat('/mr setup 1');
     const setupDone = await L.waitChat(/Arena #1 and its waiting lobby are ready/, 45000);
@@ -73,12 +77,16 @@ async function selectMenuItem(bot, slot, expectedName) {
 
     // Matchmaking exposes only explicitly configured, successfully generated arena slots.
     // Configure #2 at a distant disposable-world offset so isolation assertions use real arenas.
-    await rcon.cmd('tp Mra 200.5 121 70.5');
+    await rcon.cmd('tp Mra 1500.5 121 70.5');
     bots.Mra.chat('/mr setlobby 2');
     const secondLobbySet = await L.waitChat(/Arena #2 (?:awaiting|waiting) lobby set/, 8000);
-    await rcon.cmd('tp Mra 200.5 101 0.5');
+    await rcon.cmd('tp Mra 1500.5 101 0.5');
     bots.Mra.chat('/mr setcenter 2');
     const secondCenterSet = await L.waitChat(/Arena #2 center set to/, 8000);
+    const boundaryTwo = L.clean(await rcon.cmd('mrprobe pregenerate-boundary 2'));
+    if (!/BOUNDARY_CHUNKS_READY id=2/.test(boundaryTwo)) {
+      throw new Error(`Could not prepare disposable arena #2 boundary chunks: ${boundaryTwo}`);
+    }
     bots.Mra.chat('/mr setup 2');
     const secondSetupDone = await L.waitChat(/Arena #2 and its waiting lobby are ready/, 45000);
     if (!secondLobbySet || !secondCenterSet || !secondSetupDone) {
@@ -100,7 +108,7 @@ async function selectMenuItem(bot, slot, expectedName) {
 
     // Existing connected clients are not the representative new-player experience: move the
     // operator into the generated lobby and reconnect, then join the remaining clients after setup.
-    await rcon.cmd('tp Mra 0.5 120 70.5');
+    await rcon.cmd('tp Mra 1000.5 120 70.5');
     bots.Mra.quit();
     await L.sleep(400);
     bots.Mra = await L.join('Mra');
