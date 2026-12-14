@@ -122,10 +122,13 @@ async function selectMenuItem(bot, slot, expectedName) {
 
     // Capture ordinary survival inventory before entering the game, so Match A cleanup must
     // restore only A's snapshots while Match B keeps its own match inventory.
-    for (const name of ALL) await rcon.cmd(`give ${name} minecraft:diamond 1`);
-    await L.sleep(300);
+    const markerGrantResults = [];
+    for (const name of ALL) markerGrantResults.push(L.clean(await rcon.cmd(`give ${name} minecraft:diamond 1`)));
+    await L.sleep(1200);
+    const markerCounts = ALL.map((name) => `${name}:${count(bots[name], 'diamond')}`).join(' ');
     record('all eight clients received pre-match inventory markers',
-      ALL.every((name) => count(bots[name], 'diamond') === 1));
+      ALL.every((name) => count(bots[name], 'diamond') === 1),
+      `${markerCounts}; grants=${markerGrantResults.map((result) => result.slice(-50)).join(' | ')}`);
 
     for (const name of GROUP_A) await selectMenuItem(bots[name], 49, 'nether_star');
     let current = await online(rcon, (text) => /#1 COUNTDOWN.*4\/8/.test(text), 6000);
@@ -149,6 +152,12 @@ async function selectMenuItem(bot, slot, expectedName) {
     const firstStart = await L.waitChat(/MACE ROULETTE - 4 players/, 12000);
     record('Force Start for arena 1 starts its four-player countdown using the normal match lifecycle',
       !!firstStart, firstStart?.[0] || 'no start message');
+    const runningRefusal = L.clean(await rcon.cmd('maceroulette fs 1'));
+    current = await status(rcon);
+    record('force-start refuses an already-running selected arena without affecting its state',
+      /not waiting for a match/i.test(runningRefusal)
+        && /#1 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|DEFENSE|ROUND_RESOLVING|SHRINKING|COMPLETE)/.test(current),
+      `${runningRefusal.slice(-180)}; ${row(current, 1)}`);
 
     // Use Quick Join for the first B member (which creates a new runtime), then select Match #2
     // explicitly for the remaining three, proving both selector admission paths.
@@ -269,13 +278,11 @@ async function selectMenuItem(bot, slot, expectedName) {
     current = await status(rcon);
     record('ninth player cannot enter a full eight-player instance',
       /#1 COUNTDOWN.*8\/8/.test(current) && !/#1 .*9\/8/.test(current), row(current, 1));
-    // Force-start is player-scoped and cannot take a running arena down with another command.
-    const runningRejected = L.clean(await rcon.cmd('maceroulette fs 1'));
-    const stillRunning = await status(rcon);
-    record('force-start refuses a running arena without changing its active match',
-      /not waiting for a match/i.test(runningRejected)
-        && /#1 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|DEFENSE|ROUND_RESOLVING|SHRINKING|COMPLETE)/.test(stillRunning),
-      `${runningRejected.slice(-220) || 'no rejection response'}; ${row(stillRunning, 1)}`);
+    L.resetChat();
+    bots.Mra.chat('/mr fs 1');
+    const eightStart = await L.waitChat(/MACE ROULETTE - 8 players/, 12000);
+    record('the /mr fs alias cancels the full eight-player countdown and starts its selected arena',
+      !!eightStart, eightStart?.[0] || 'no start message');
 
     // Inject one invalid block-data journal entry through a test-only Paper plugin. Real journal
     // restore fails and remains RESETTING; the normal /mr repair command retries, and the selector
