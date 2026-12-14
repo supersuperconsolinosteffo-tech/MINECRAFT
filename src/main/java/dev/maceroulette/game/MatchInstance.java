@@ -24,6 +24,7 @@ public final class MatchInstance {
     private final ItemFactory items;
     private final ArenaManager arena;
     private final LobbyManager lobby;
+    private final BoundaryManager boundaries;
     private final CloneManager clones;
     private final MaceManager maceManager;
     private final MovementFreeze freeze;
@@ -44,6 +45,7 @@ public final class MatchInstance {
             this.items = new ItemFactory(plugin, id);
             this.arena = new ArenaManager(plugin, id);
             this.lobby = new LobbyManager(plugin, id);
+            this.boundaries = new BoundaryManager(plugin, id);
             this.clones = new CloneManager(plugin);
             this.maceManager = new MaceManager(plugin);
             this.freeze = new MovementFreeze(plugin, this);
@@ -53,6 +55,7 @@ public final class MatchInstance {
             this.ui.setAudience(player -> game.isQueued(player) || game.isParticipant(player));
             arena.prepare();
             lobby.prepare();
+            boundaries.prepare();
             clones.prepare();
             plugin.getServer().getPluginManager().registerEvents(freeze, plugin);
         }
@@ -62,10 +65,20 @@ public final class MatchInstance {
     public ConfigModel config() { return config; }
     public ArenaSlot slot() { return slot; }
     public boolean ready() {
-        if (!slot.ready() || org.bukkit.Bukkit.getWorld(slot.world()) == null
+        if (!resetBarrierComplete || !slot.ready() || org.bukkit.Bukkit.getWorld(slot.world()) == null
                 || org.bukkit.Bukkit.getWorld(slot.lobbyWorld()) == null) return false;
         final boolean[] lobbyAvailable = {false};
-        run(() -> lobbyAvailable[0] = lobby.isUsable());
+        run(() -> {
+            boolean usable = lobby.isUsable();
+            // During a live match the waiting barrier is intentionally removed. A readiness query
+            // must not rebuild it merely because allocation scans every instance.
+            if (game.session() != null) {
+                lobbyAvailable[0] = usable;
+            } else {
+                lobbyAvailable[0] = usable
+                        && (boundaries.isWaitingInstalled() || boundaries.installWaitingBarrier());
+            }
+        });
         return lobbyAvailable[0];
     }
     public void reconfigure(ConfigModel base, ArenaSlot nextSlot) {
@@ -77,6 +90,7 @@ public final class MatchInstance {
     public ItemFactory items() { return items; }
     public ArenaManager arena() { return arena; }
     public LobbyManager lobby() { return lobby; }
+    public BoundaryManager boundaries() { return boundaries; }
     public CloneManager clones() { return clones; }
     public MaceManager maceManager() { return maceManager; }
     public MovementFreeze freeze() { return freeze; }
@@ -125,6 +139,7 @@ public final class MatchInstance {
             shutdownStep("freeze", freeze::releaseAll);
             shutdownStep("clones", clones::clearImmediately);
             shutdownStep("mace", maceManager::cleanup);
+            shutdownStep("barrier journals", boundaries::restoreAll);
             shutdownStep("arena journal", arena::restore);
         });
     }

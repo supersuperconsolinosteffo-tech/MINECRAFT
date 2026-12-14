@@ -5,7 +5,7 @@ This archive contains the Mace Roulette **Paper plugin**, its shipped defaults, 
 ## Requirements
 
 - **Paper 1.21.4** and **Java 21**. Folia is not supported.
-- Four to eight players per match. Up to eight arena slots are supported.
+- Normal automatic matches require four to eight players. An administrator can force-start a selected arena with at least two real online queued players. Up to eight arena slots are supported.
 - **Optional:** SkinRestorer **15.9.3 Paper plugin** for custom NPC skin lookup. Mace Roulette itself runs without it.
 - Citizens is neither used nor required.
 

@@ -8,6 +8,9 @@ import dev.maceroulette.core.Vec2;
 import java.io.File;
 import java.io.IOException;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
 import java.util.logging.Logger;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -35,6 +38,7 @@ public final class LobbyManager {
     private BlockJournal journal;
     private boolean built;
     private boolean waitingPadOnly;
+    private final Set<UUID> warnedFullHubSlot = new HashSet<>();
 
     public LobbyManager(MaceRoulettePlugin plugin) {
         this(plugin, 1);
@@ -354,6 +358,82 @@ public final class LobbyManager {
     public List<String> describe() {
         ConfigModel cfg = config();
         return List.of(cfg.lobbyWorld, String.format("%.1f, %.1f, %.1f", cfg.lobbyX, cfg.lobbyY, cfg.lobbyZ));
+    }
+
+    /** Ensures both lobby controls: selector compass in slot 0 and return Mace in slot 8. */
+    public void giveLobbyItems(Player player) {
+        if (player == null || plugin.matches().isParticipant(player)) return;
+        if (config().giveLobbyCompass) giveCompass(player);
+        giveHubReturnMace(player);
+    }
+
+    /** Ensures exactly one protected Return to Hub Mace occupies hotbar slot 9 (inventory index 8). */
+    public void giveHubReturnMace(Player player) {
+        if (player == null || plugin.matches().isParticipant(player)) return;
+        org.bukkit.inventory.PlayerInventory inventory = player.getInventory();
+        int slot = 8;
+        ItemStack existing = inventory.getItem(slot);
+        if (plugin.items().isHubReturnMace(existing)) {
+            removeExtraHubMaces(inventory, slot);
+            warnedFullHubSlot.remove(player.getUniqueId());
+            return;
+        }
+        int existingSlot = -1;
+        for (int i = 0; i < 36; i++) {
+            if (i != slot && plugin.items().isHubReturnMace(inventory.getItem(i))) {
+                existingSlot = i;
+                break;
+            }
+        }
+        boolean existingOffhand = plugin.items().isHubReturnMace(inventory.getItemInOffHand());
+        if (existingSlot < 0 && !existingOffhand) {
+            // Preserve a player's existing stack rather than silently replacing it.
+            if (existing != null && !existing.getType().isAir() && !displaceFromHubSlot(inventory, slot)) {
+                if (warnedFullHubSlot.add(player.getUniqueId())) {
+                    plugin.ui().send(player, "item.hub-return-inventory-full");
+                }
+                return;
+            }
+            inventory.setItem(slot, plugin.items().hubReturnMace());
+        } else {
+            if (existing != null && !existing.getType().isAir() && !displaceFromHubSlot(inventory, slot)) {
+                if (warnedFullHubSlot.add(player.getUniqueId())) {
+                    plugin.ui().send(player, "item.hub-return-inventory-full");
+                }
+                return;
+            }
+            if (existingSlot >= 0) inventory.setItem(existingSlot, null);
+            else inventory.setItemInOffHand(null);
+            inventory.setItem(slot, plugin.items().hubReturnMace());
+        }
+        removeExtraHubMaces(inventory, slot);
+        warnedFullHubSlot.remove(player.getUniqueId());
+        player.updateInventory();
+    }
+
+    private boolean displaceFromHubSlot(org.bukkit.inventory.PlayerInventory inventory, int slot) {
+        ItemStack original = inventory.getItem(slot);
+        if (original == null || original.getType().isAir()) return true;
+        for (int i = 9; i < 36; i++) {
+            ItemStack target = inventory.getItem(i);
+            if (target == null || target.getType().isAir()) {
+                inventory.setItem(i, original);
+                return true;
+            }
+        }
+        ItemStack offhand = inventory.getItemInOffHand();
+        if (offhand == null || offhand.getType().isAir()) {
+            inventory.setItemInOffHand(original);
+            return true;
+        }
+        return false;
+    }
+
+    private void removeExtraHubMaces(org.bukkit.inventory.PlayerInventory inventory, int keepSlot) {
+        for (int i = 0; i < 36; i++) {
+            if (i != keepSlot && plugin.items().isHubReturnMace(inventory.getItem(i))) inventory.setItem(i, null);
+        }
+        if (plugin.items().isHubReturnMace(inventory.getItemInOffHand())) inventory.setItemInOffHand(null);
     }
 
     /** Ensures exactly one protected selector compass occupies hotbar slot 1 (inventory index 0). */

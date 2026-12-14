@@ -2,8 +2,11 @@ package dev.maceroulette.test;
 
 import dev.maceroulette.config.Messages;
 import dev.maceroulette.core.ArenaPlan;
+import dev.maceroulette.core.ArenaForceStartPolicy;
 import dev.maceroulette.core.ArenaSlot;
 import dev.maceroulette.core.ArenaRegionPolicy;
+import dev.maceroulette.core.BarrierGeometry;
+import dev.maceroulette.core.SpectatorBoundaryPolicy;
 import dev.maceroulette.core.CompassPlacementPolicy;
 import dev.maceroulette.core.WaitingAreaPolicy;
 import dev.maceroulette.game.ArenaSlotStore;
@@ -18,10 +21,14 @@ import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.ConfigSource;
 import dev.maceroulette.core.GameState;
 import dev.maceroulette.core.HubDestination;
+import dev.maceroulette.core.HubJoinPolicy;
 import dev.maceroulette.core.HubReturnPolicy;
+import dev.maceroulette.core.NetworkHubCommand;
 import dev.maceroulette.core.SelectorLeavePolicy;
 import dev.maceroulette.core.MatchSession;
 import dev.maceroulette.core.MatchAllocationPolicy;
+import dev.maceroulette.core.QueueLeavePolicy;
+import dev.maceroulette.game.ItemFactory;
 import dev.maceroulette.network.ProxyMessageCodec;
 import dev.maceroulette.network.ProxyServerName;
 import dev.maceroulette.core.PlannedBlock;
@@ -32,6 +39,8 @@ import dev.maceroulette.core.Vec2;
 import dev.maceroulette.util.RayCast;
 import dev.maceroulette.util.Text;
 import org.bukkit.util.Vector;
+import org.bukkit.event.inventory.ClickType;
+import org.bukkit.event.inventory.InventoryAction;
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
@@ -62,10 +71,13 @@ public final class Tests {
         spawnLayoutTests();
         randomisedFormationTests();
         arenaPlanTests();
+        barrierGeometryTests();
         stateMachineTests();
         matchSessionTests();
         startPolicyTests();
+        arenaForceStartPolicyTests();
         matchAllocationTests();
+        queueLeaveItemPolicyTests();
         combatRulesTests();
         configTests();
         arenaSlotTests();
@@ -314,6 +326,88 @@ public final class Tests {
         check("eight-player capacity boundary is exact", !MatchAllocationPolicy.eligible(
                 MatchAllocationPolicy.snapshot(1, GameState.WAITING, 8, 8, false, true), -1));
         check("selector must not fabricate missing instances", MatchAllocationPolicy.choose(List.of(), -1).isEmpty());
+    }
+
+    private static void queueLeaveItemPolicyTests() {
+        group("queue leave item identity, placement and interaction");
+        checkEquals("queue leave item uses the center hotbar index", 4,
+                QueueLeavePolicy.CENTER_HOTBAR_SLOT);
+        checkEquals("factory kind is the dedicated PDC queue-leave identifier", "queue_leave",
+                ItemFactory.KIND_QUEUE_LEAVE);
+        check("only the exact queue-leave PDC kind is recognized",
+                QueueLeavePolicy.isTaggedKind(ItemFactory.KIND_QUEUE_LEAVE));
+        check("ordinary Blaze Rods have no plugin tag and are not recognized",
+                !QueueLeavePolicy.isTaggedKind(null) && !QueueLeavePolicy.isTaggedKind("blaze_rod"));
+        check("drop and inventory-transfer protection applies only to the uniquely tagged queue item",
+                QueueLeavePolicy.isTaggedKind(ItemFactory.KIND_QUEUE_LEAVE)
+                        && !QueueLeavePolicy.isTaggedKind("blaze_rod"));
+        // These entries model hotbar, storage, offhand, and unrelated held-item locations.
+        List<String> staleInventoryKinds = new ArrayList<>(List.of(
+                ItemFactory.KIND_QUEUE_LEAVE, ItemFactory.KIND_QUEUE_LEAVE,
+                ItemFactory.KIND_QUEUE_LEAVE, "blaze_rod", "ordinary_item"));
+        List<Integer> staleCopyIndices = QueueLeavePolicy.taggedIndices(
+                staleInventoryKinds, QueueLeavePolicy::isTaggedKind);
+        for (int i = staleCopyIndices.size() - 1; i >= 0; i--) {
+            staleInventoryKinds.remove((int) staleCopyIndices.get(i));
+        }
+        checkEquals("join cleanup selection finds every tagged stale copy, including the offhand copy",
+                List.of(0, 1, 2), staleCopyIndices);
+        checkEquals("stale-copy cleanup selection preserves ordinary rods and unrelated items",
+                List.of("blaze_rod", "ordinary_item"), staleInventoryKinds);
+        check("tagged PDC kind is the sole join-cleanup selector",
+                QueueLeavePolicy.isTaggedKind(ItemFactory.KIND_QUEUE_LEAVE)
+                        && !QueueLeavePolicy.isTaggedKind("blaze_rod")
+                        && !QueueLeavePolicy.isTaggedKind("ordinary_item"));
+        check("both left-click actions invoke queue leave",
+                QueueLeavePolicy.handles(QueueLeavePolicy.Click.LEFT_AIR)
+                        && QueueLeavePolicy.handles(QueueLeavePolicy.Click.LEFT_BLOCK));
+        check("both right-click actions invoke queue leave",
+                QueueLeavePolicy.handles(QueueLeavePolicy.Click.RIGHT_AIR)
+                        && QueueLeavePolicy.handles(QueueLeavePolicy.Click.RIGHT_BLOCK));
+        check("non-click actions do not remove queue membership",
+                !QueueLeavePolicy.handles(QueueLeavePolicy.Click.OTHER));
+        check("offhand-swap click is recognized even when the action reports a hotbar swap",
+                QueueLeavePolicy.isOffhandSwap(ClickType.SWAP_OFFHAND,
+                        InventoryAction.HOTBAR_SWAP, -1));
+        check("offhand-swap action fallback recognizes the offhand button",
+                QueueLeavePolicy.isOffhandSwap(ClickType.UNKNOWN,
+                        InventoryAction.HOTBAR_SWAP, 40));
+        check("number-key hotbar swap does not imply an offhand swap",
+                !QueueLeavePolicy.isOffhandSwap(ClickType.NUMBER_KEY,
+                        InventoryAction.HOTBAR_SWAP, 4));
+        check("tagged offhand is protected from a container swap",
+                QueueLeavePolicy.blocksInventoryClick(false, true, true));
+        check("tagged offhand does not cancel an unrelated click",
+                !QueueLeavePolicy.blocksInventoryClick(false, true, false));
+        check("ordinary offhand items remain swappable",
+                !QueueLeavePolicy.blocksInventoryClick(false, false, true));
+        check("tagged clicked, cursor, or hotbar item remains protected",
+                QueueLeavePolicy.blocksInventoryClick(true, false, false));
+        check("a queued nonparticipant may leave from the item",
+                QueueLeavePolicy.mayLeaveQueue(true, false));
+        check("a stale item cannot remove an active match participant",
+                !QueueLeavePolicy.mayLeaveQueue(false, true)
+                        && !QueueLeavePolicy.mayLeaveQueue(true, true));
+        checkEquals("empty center hotbar slot is preferred", QueueLeavePolicy.Placement.CENTER_SLOT,
+                QueueLeavePolicy.placement(true, true, true));
+        checkEquals("occupied center item is preserved in empty storage", QueueLeavePolicy.Placement.STORAGE_SLOT,
+                QueueLeavePolicy.placement(false, true, true));
+        checkEquals("offhand is the safe fallback when storage is full", QueueLeavePolicy.Placement.OFF_HAND,
+                QueueLeavePolicy.placement(false, false, true));
+        checkEquals("full inventory refuses queue admission instead of overwriting an item",
+                QueueLeavePolicy.Placement.UNAVAILABLE, QueueLeavePolicy.placement(false, false, false));
+        checkEquals("queue leave item display name is configured", "&c&lLeave Queue",
+                Messages.defaults().get("item.queue-leave.name"));
+        checkEquals("queue leave item lore is configured", "&7Click to leave the queue",
+                Messages.defaults().get("item.queue-leave.lore"));
+
+        List<MatchAllocationPolicy.Candidate> parallelQueues = List.of(
+                MatchAllocationPolicy.snapshot(1, GameState.WAITING, 2, 8, false, true),
+                MatchAllocationPolicy.snapshot(2, GameState.WAITING, 3, 8, false, true));
+        checkEquals("simultaneous slot one queue retains its own count", 2,
+                parallelQueues.get(0).queued());
+        checkEquals("simultaneous slot two queue retains its own count", 3,
+                parallelQueues.get(1).queued());
     }
 
     private static void combatRulesTests() {
@@ -820,6 +914,49 @@ public final class Tests {
 
     // ------------------------------------------------------------------ state machine
 
+    private static void barrierGeometryTests() {
+        group("journaled waiting and spectator barrier geometry");
+        List<BlockPos> waiting = BarrierGeometry.waitingWalls(10.5, 64, -4.5, 3);
+        checkEquals("waiting barrier is four blocks high", 4L,
+                waiting.stream().map(BlockPos::y).distinct().count());
+        checkEquals("waiting wall perimeter has no duplicated corner cells", 96, waiting.size());
+        check("waiting barrier leaves its playable interior empty", waiting.stream().noneMatch(pos ->
+                pos.x() > 7 && pos.x() < 13 && pos.z() > -8 && pos.z() < -2));
+
+        List<BlockPos> cube = BarrierGeometry.spectatorCube(264.5, 204.0, -8.5);
+        checkEquals("spectator boundary spans exactly 50 blocks in X", 50L,
+                cube.stream().map(BlockPos::x).distinct().count());
+        checkEquals("spectator boundary spans exactly 50 blocks in Y", 50L,
+                cube.stream().map(BlockPos::y).distinct().count());
+        checkEquals("spectator boundary spans exactly 50 blocks in Z", 50L,
+                cube.stream().map(BlockPos::z).distinct().count());
+        checkEquals("spectator boundary contains only the six outer surfaces", 14_408, cube.size());
+        check("spectator boundary leaves the interior unfilled", !cube.contains(new BlockPos(264, 204, -9)));
+        check("every spectator boundary block is on an outer face", cube.stream().allMatch(pos ->
+                pos.x() == 239 || pos.x() == 288 || pos.y() == 179 || pos.y() == 228
+                        || pos.z() == -34 || pos.z() == 15));
+        var bounds = SpectatorBoundaryPolicy.bounds(264.5, 204.0, -8.5);
+        check("spectator center is inside the movement boundary", bounds.contains(264.5, 204.0, -8.5));
+        check("spectator movement clamp holds players inside the boundary",
+                bounds.clampX(1000) == bounds.maxX() && bounds.clampY(-1000) == bounds.minY());
+
+        ArenaSlot candidate = ArenaSlot.empty(1).withCenter("world", 0.5, 100, 0.5)
+                .withLobby("world", 80.5, 100, 0.5, 0, 0);
+        ArenaSlot nearby = ArenaSlot.empty(2).withCenter("world", 30.5, 100, 0.5)
+                .withLobby("world", 120.5, 100, 0.5, 0, 0);
+        check("spectator wall rejects a different arena crossing its cube",
+                SpectatorBoundaryPolicy.conflict(candidate, List.of(candidate, nearby), 15, 11, 5, 14)
+                        .map(c -> c.regionKind() == SpectatorBoundaryPolicy.RegionKind.OTHER_ARENA).orElse(false));
+        ArenaSlot distant = ArenaSlot.empty(3).withCenter("world", 100.5, 100, 0.5)
+                .withLobby("world", 180.5, 100, 0.5, 0, 0);
+        check("distant configured arena does not intersect spectator cube",
+                SpectatorBoundaryPolicy.conflict(candidate, List.of(candidate, distant), 15, 11, 5, 14).isEmpty());
+        ArenaSlot differentWorld = ArenaSlot.empty(4).withCenter("world_nether", 1, 100, 1)
+                .withLobby("world_nether", 80, 100, 1, 0, 0);
+        check("spectator boundary validation ignores other worlds",
+                SpectatorBoundaryPolicy.conflict(candidate, List.of(candidate, differentWorld), 15, 11, 5, 14).isEmpty());
+    }
+
     private static void stateMachineTests() {
         group("game state machine");
         StateMachine machine = new StateMachine();
@@ -921,6 +1058,13 @@ public final class Tests {
                 session.eliminate(victim));
         check("eliminated player is no longer living", !session.isLiving(victim));
         checkEquals("living count decreased", 7, session.livingCount());
+        int livingBeforeSpectatorExit = session.livingCount();
+        check("eliminated spectator can leave for another arena", session.leaveEliminated(victim));
+        check("spectator leaving is removed from source match membership", !session.isParticipant(victim));
+        checkEquals("spectator exit does not alter living-player/winner count", livingBeforeSpectatorExit,
+                session.livingCount());
+        check("failed cross-instance admission can restore eliminated membership",
+                session.rejoinDetachedEliminated(victim) && session.isEliminated(victim));
 
         // swaps
         UUID swapper = session.livingPlayers().get(0);
@@ -1182,12 +1326,57 @@ public final class Tests {
         checkEquals("slot two remains independent of slot one", -250.5, second.centerX());
         check("slot two's center and lobby worlds can differ", !second.world().equals(second.lobbyWorld()));
 
+        check("valid first arena has separated arena and waiting footprints", ArenaRegionPolicy.conflict(first,
+                List.of(first), 15.0, 11.0).isEmpty());
+        check("a slot is never compared against itself as another configured slot",
+                ArenaRegionPolicy.conflict(first, List.of(first), 15.0, 11.0).isEmpty());
+        check("valid second arena has separated arena and waiting footprints", ArenaRegionPolicy.conflict(second,
+                List.of(first, second), 15.0, 11.0).isEmpty());
         check("distant manual slots pass overlap validation", ArenaRegionPolicy.overlappingSlot(first,
                 List.of(first, second), 15.0, 11.0).isEmpty());
         ArenaSlot close = ArenaSlot.empty(3).withCenter("world", 120.5, 70, 100.5)
                 .withLobby("world", 160.5, 72, 100.5, 0, 0);
-        checkEquals("overlapping arena footprints report the conflicting slot", 1,
+        checkEquals("genuine overlap with a different arena reports that slot", 1,
                 ArenaRegionPolicy.overlappingSlot(close, List.of(first, close), 15.0, 11.0).orElse(-1));
+        // Historical 1.3.2 setcenter/setlobby snapped both commands to block centers. With the
+        // reported block positions, setcenter stored floor Y=204 and setlobby stored Y=205, so the
+        // generated waiting floor (lobby Y - 1) landed on the arena floor itself. The old /setup
+        // built arena first and plaza second but had no validator; this is acceptance, not evidence
+        // that two overlapping generated structures were a supported layout.
+        ArenaSlot historicalSameBlock = ArenaSlot.empty(6).withCenter("world", 264.5, 204.0, -8.5)
+                .withLobby("world", 264.5, 205.0, -8.5, 132.1f, 7.4f);
+        int historicalArenaFloor = (int) Math.floor(historicalSameBlock.centerY());
+        int historicalWaitingFloor = (int) Math.floor(historicalSameBlock.lobbyY()) - 1;
+        checkEquals("historical setcenter and setlobby generated both floors at the same Y",
+                historicalArenaFloor, historicalWaitingFloor);
+        var historicalConflict = ArenaRegionPolicy.conflict(historicalSameBlock,
+                List.of(historicalSameBlock), 15.0, 11.0);
+        check("historical same-block configuration is diagnosed as actual same-slot overlap",
+                historicalConflict.isPresent() && historicalConflict.get().type()
+                        == ArenaRegionPolicy.ConflictType.OWN_ARENA_AND_WAITING_LOBBY);
+        checkNear("historical same-block configuration reports zero horizontal center distance", 0.0,
+                historicalConflict.map(ArenaRegionPolicy.Conflict::actualDistance).orElse(-1.0), 1e-9);
+        checkNear("historical same-block configuration's policy clearance is 34 blocks", 34.0,
+                historicalConflict.map(ArenaRegionPolicy.Conflict::requiredDistance).orElse(0.0), 1e-9);
+
+        ArenaSlot ownLobbyTooClose = ArenaSlot.empty(7).withCenter("world", 264.5, 204.0, -8.5)
+                .withLobby("world", 264.4, 205.2, -8.2, 132.1f, 7.4f);
+        int reportedArenaFloor = (int) Math.floor(ownLobbyTooClose.centerY());
+        int reportedWaitingFloor = (int) Math.floor(ownLobbyTooClose.lobbyY()) - 1;
+        checkEquals("reported current coordinates also put waiting and arena floors at the same Y",
+                reportedArenaFloor, reportedWaitingFloor);
+        var ownConflict = ArenaRegionPolicy.conflict(ownLobbyTooClose, List.of(ownLobbyTooClose), 15.0, 11.0);
+        check("reported setup coordinates are diagnosed as same-slot arena/lobby overlap",
+                ownConflict.isPresent() && ownConflict.get().type()
+                        == ArenaRegionPolicy.ConflictType.OWN_ARENA_AND_WAITING_LOBBY);
+        checkNear("reported setup coordinates are about 0.316 blocks apart", Math.hypot(0.1, 0.3),
+                ownConflict.map(ArenaRegionPolicy.Conflict::actualDistance).orElse(0.0), 1e-9);
+        checkNear("reported setup coordinates require 34-block center clearance", 34.0,
+                ownConflict.map(ArenaRegionPolicy.Conflict::requiredDistance).orElse(0.0), 1e-9);
+        check("different worlds do not falsely overlap within one slot", ArenaRegionPolicy.conflict(
+                ArenaSlot.empty(7).withCenter("arena_world", 264.5, 204.0, -8.5)
+                        .withLobby("lobby_world", 264.4, 205.2, -8.2, 0, 0),
+                List.of(), 15.0, 11.0).isEmpty());
         ArenaSlot partial = ArenaSlot.empty(4).withCenter("world", 205.5, 70, 205.5);
         ArenaSlot partialCandidate = ArenaSlot.empty(5).withLobby("world", 215.5, 72, 205.5, 0, 0);
         checkEquals("partially configured slots reserve their entered location against later overlap", 4,
@@ -1271,7 +1460,17 @@ public final class Tests {
         checkNear("hub pitch persists", -11.5, hub.pitch(), 1e-6);
         check("configured hub is valid only when its world is loaded", hub.isAvailable("caivano"::equals));
         check("unloaded configured hub is rejected", !hub.isAvailable("other"::equals));
+        Map<String, Object> invalidCoordinates = new HashMap<>(persisted);
+        invalidCoordinates.put("hub.x", Double.NaN);
+        HubDestination invalidHub = HubDestination.from(new MapSource(invalidCoordinates));
+        check("non-finite hub coordinates are never used for teleport", !invalidHub.isAvailable("caivano"::equals));
         check("blank hub world means unset", !HubDestination.from(new MapSource(Map.of())).isConfigured());
+        checkEquals("joining with a valid saved hub always selects that destination",
+                HubJoinPolicy.Action.TELEPORT_CONFIGURED_HUB, HubJoinPolicy.choose(true, true));
+        checkEquals("joining with an invalid saved hub keeps the server's safe join location",
+                HubJoinPolicy.Action.KEEP_SERVER_JOIN_LOCATION, HubJoinPolicy.choose(true, false));
+        checkEquals("without a configured hub existing join reconciliation remains enabled",
+                HubJoinPolicy.Action.LEGACY_UNCONFIGURED_HANDLING, HubJoinPolicy.choose(false, false));
 
         checkEquals("custom hub has return priority", HubReturnPolicy.Destination.CUSTOM_HUB,
                 HubReturnPolicy.choose(true, true, true));
@@ -1281,6 +1480,48 @@ public final class Tests {
                 HubReturnPolicy.choose(false, false, true));
         checkEquals("saved player location is safe final fallback", HubReturnPolicy.Destination.RESTORED_LOCATION,
                 HubReturnPolicy.choose(false, false, false));
+
+        List<String> dispatchedHubCommands = new ArrayList<>();
+        check("Return to Hub dispatches the network's standard command",
+                NetworkHubCommand.dispatch(command -> {
+                    dispatchedHubCommands.add(command);
+                    return true;
+                }));
+        checkEquals("network hub dispatch target is /hub", List.of("hub"), dispatchedHubCommands);
+        check("a rejected or unavailable /hub command is reported as failure",
+                !NetworkHubCommand.dispatch(command -> false)
+                        && Messages.defaults().containsKey("item.hub-return-command-failed"));
+        checkEquals("Return to Hub item text describes the network lobby, not /mr sethub",
+                "&7Right-click to return to the network lobby.",
+                Messages.defaults().get("item.hub-return.lore"));
+        try {
+            String listener = java.nio.file.Files.readString(java.nio.file.Path.of(
+                    "src/main/java/dev/maceroulette/listener/MatchListener.java"));
+            int start = listener.indexOf("private void returnWithHubMace(Player player)");
+            int end = listener.indexOf("private boolean dispatchNetworkHub(Player player)", start);
+            String handler = start >= 0 && end > start ? listener.substring(start, end) : "";
+            check("Return to Hub handler removes queued players and purges Mace Roulette items",
+                    handler.contains("leaveQueuedForExternalReturn(player)")
+                            && handler.contains("plugin.items().purge(player)"));
+            check("Return to Hub handler does not call the internal Mace hub teleport",
+                    !handler.contains("plugin.returnPlayer(player)")
+                            && !handler.contains("returnEliminatedToHub(player)"));
+            int dispatchStart = listener.indexOf("private boolean dispatchNetworkHub(Player player)");
+            int dispatchEnd = listener.indexOf("private void useSpectatorAction", dispatchStart);
+            String dispatch = dispatchStart >= 0 && dispatchEnd > dispatchStart
+                    ? listener.substring(dispatchStart, dispatchEnd) : "";
+            check("network command is dispatched as the player", dispatch.contains(
+                    "Bukkit.dispatchCommand(player, command)"));
+            int actionsStart = listener.indexOf("private void useSpectatorAction(Player player, ItemStack item)");
+            int actionsEnd = listener.indexOf("\n    /**", actionsStart);
+            String actions = actionsStart >= 0 && actionsEnd > actionsStart
+                    ? listener.substring(actionsStart, actionsEnd) : "";
+            check("Play Again still uses the existing matchmaking allocation",
+                    actions.contains("plugin.matches().playAgain(player)"));
+        } catch (java.io.IOException failure) {
+            check("Return to Hub implementation source is available for regression checks", false);
+        }
+
         checkEquals("queued selector action leaves queue", SelectorLeavePolicy.Action.LEAVE_QUEUE,
                 SelectorLeavePolicy.decide(true, false));
         checkEquals("active participant is not forfeited by selector queue action",
@@ -1578,14 +1819,16 @@ public final class Tests {
                 StartPolicy.evaluate(3, 4, 8, false));
         checkEquals("a normal start refuses a single player", StartPolicy.Decision.BELOW_MINIMUM,
                 StartPolicy.evaluate(1, 4, 8, false));
+        checkEquals("normal start keeps its existing four-player floor when config minimum is 2",
+                StartPolicy.Decision.BELOW_MINIMUM, StartPolicy.evaluate(3, 2, 8, false));
         checkEquals("a normal start refuses an empty queue", StartPolicy.Decision.NO_PLAYERS,
                 StartPolicy.evaluate(0, 4, 8, false));
 
-        checkEquals("forcestart still enforces the four-player floor for 3 queued", StartPolicy.Decision.NEEDS_FOUR,
+        checkEquals("forcestart bypasses configured minimum with 3 queued", StartPolicy.Decision.START,
                 StartPolicy.evaluate(3, 4, 8, true));
-        checkEquals("forcestart still enforces the four-player floor for 2 queued",
-                StartPolicy.Decision.NEEDS_FOUR, StartPolicy.evaluate(2, 4, 8, true));
-        checkEquals("forcestart enforces the four-player floor", StartPolicy.Decision.NEEDS_FOUR,
+        checkEquals("forcestart may start with exactly 2 real players", StartPolicy.Decision.START,
+                StartPolicy.evaluate(2, 4, 8, true));
+        checkEquals("forcestart refuses fewer than 2 real players", StartPolicy.Decision.NEEDS_TWO,
                 StartPolicy.evaluate(1, 4, 8, true));
         checkEquals("forcestart never starts an empty match", StartPolicy.Decision.NO_PLAYERS,
                 StartPolicy.evaluate(0, 8, 8, true));
@@ -1594,7 +1837,7 @@ public final class Tests {
         checkEquals("a 9th player beyond a 6 player maximum is refused", StartPolicy.Decision.TOO_MANY,
                 StartPolicy.evaluate(7, 2, 6, true));
 
-        // The absolute floor never gets bypassed, whatever the configured minimum says.
+        // The two-player forced floor never gets bypassed, whatever the configured minimum says.
         boolean floorHolds = true;
         for (int min = 2; min <= 8; min++) {
             if (StartPolicy.evaluate(1, min, 8, true) == StartPolicy.Decision.START) {
@@ -1607,7 +1850,46 @@ public final class Tests {
                 true, StartPolicy.isBelowConfiguredMinimum(2, 4));
         checkEquals("a full start is not flagged as forced",
                 false, StartPolicy.isBelowConfiguredMinimum(4, 4));
-        checkEquals("the absolute minimum is four players", 4, StartPolicy.ABSOLUTE_MINIMUM);
+        checkEquals("normal start retains the existing four-player floor", 4, StartPolicy.ABSOLUTE_MINIMUM);
+        checkEquals("forced-start floor is two real players", 2, StartPolicy.FORCE_MINIMUM);
+    }
+
+    private static void arenaForceStartPolicyTests() {
+        group("arena-specific forcestart selection and isolation policy");
+        checkEquals("exact selected ready arena with 2 queued starts",
+                ArenaForceStartPolicy.Decision.START,
+                ArenaForceStartPolicy.evaluate(3, 3, true, GameState.COUNTDOWN, false, 2, 8));
+        checkEquals("different arena ID cannot start a neighboring instance",
+                ArenaForceStartPolicy.Decision.WRONG_ARENA,
+                ArenaForceStartPolicy.evaluate(3, 4, true, GameState.WAITING, false, 4, 8));
+        checkEquals("unconfigured or unavailable arena is refused",
+                ArenaForceStartPolicy.Decision.UNAVAILABLE,
+                ArenaForceStartPolicy.evaluate(3, 3, false, GameState.WAITING, false, 4, 8));
+        checkEquals("running session cannot be force-started",
+                ArenaForceStartPolicy.Decision.NOT_WAITING,
+                ArenaForceStartPolicy.evaluate(3, 3, true, GameState.ROUND_INTRO, true, 4, 8));
+        checkEquals("resetting state is not eligible",
+                ArenaForceStartPolicy.Decision.NOT_WAITING,
+                ArenaForceStartPolicy.evaluate(3, 3, true, GameState.RESETTING, false, 4, 8));
+        checkEquals("only one eligible player is refused",
+                ArenaForceStartPolicy.Decision.TOO_FEW,
+                ArenaForceStartPolicy.evaluate(3, 3, true, GameState.WAITING, false, 1, 8));
+        checkEquals("selected arena maximum remains enforced",
+                ArenaForceStartPolicy.Decision.TOO_MANY,
+                ArenaForceStartPolicy.evaluate(3, 3, true, GameState.WAITING, false, 9, 8));
+
+        MatchSession twoRealParticipants = new MatchSession(8, false);
+        UUID first = UUID.fromString("00000000-0000-0000-0000-000000000101");
+        UUID second = UUID.fromString("00000000-0000-0000-0000-000000000102");
+        checkEquals("forced-start participant accounting accepts first real participant",
+                MatchSession.JoinResult.JOINED, twoRealParticipants.join(first));
+        checkEquals("forced-start participant accounting accepts second real participant",
+                MatchSession.JoinResult.JOINED, twoRealParticipants.join(second));
+        twoRealParticipants.markStarted();
+        checkEquals("two participants are accounted as living after match start", 2,
+                twoRealParticipants.livingCount());
+        checkEquals("session participant count matches the two admitted players", 2,
+                twoRealParticipants.participantCount());
     }
 
     // ------------------------------------------------------------------ attack raycast

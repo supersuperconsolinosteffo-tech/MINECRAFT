@@ -25,8 +25,15 @@ public record HubDestination(String world, double x, double y, double z, float y
         return !world.isEmpty();
     }
 
-    /** A configured point is usable only while its named world is loaded. */
+    /** Rejects NaN/infinite coordinates before they reach Bukkit's teleport API. */
+    public boolean hasFiniteCoordinates() {
+        return Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z)
+                && Float.isFinite(yaw) && Float.isFinite(pitch);
+    }
+
+    /** A configured point is usable only while its coordinates are valid and its world is loaded. */
     public boolean isAvailable(Predicate<String> loadedWorld) {
-        return isConfigured() && Objects.requireNonNull(loadedWorld).test(world);
+        return isConfigured() && hasFiniteCoordinates()
+                && Objects.requireNonNull(loadedWorld).test(world);
     }
 }

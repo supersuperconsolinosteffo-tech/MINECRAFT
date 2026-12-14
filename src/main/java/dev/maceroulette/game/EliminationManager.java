@@ -66,9 +66,22 @@ public final class EliminationManager {
         return true;
     }
 
+    public void forget(UUID uuid) {
+        eliminatedThisMatch.remove(uuid);
+    }
+
+    public void remember(UUID uuid) {
+        if (!eliminatedThisMatch.contains(uuid)) eliminatedThisMatch.add(uuid);
+    }
+
     /** Puts a player into spectator mode above the arena, unable to interfere. */
     public void sendToSpectator(Player player) {
-        Location target = plugin.arena().spectatorLocation();
+        sendToSpectator(player, true);
+    }
+
+    /** Strict reconnect mode avoids any match-coordinate teleport when the configured hub is invalid. */
+    public void sendToSpectator(Player player, boolean teleportToArena) {
+        Location target = teleportToArena ? plugin.arena().spectatorLocation() : null;
         player.setGameMode(GameMode.SPECTATOR);
         player.setFireTicks(0);
         player.setFallDistance(0.0f);
@@ -81,6 +94,7 @@ public final class EliminationManager {
         if (target != null && target.getWorld() != null) {
             plugin.freeze().teleport(player, target);
         }
+        plugin.items().giveSpectatorItems(player);
         plugin.ui().particles(target, Particle.SOUL, 15, 0.6);
     }
 

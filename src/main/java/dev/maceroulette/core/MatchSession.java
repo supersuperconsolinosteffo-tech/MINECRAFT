@@ -130,6 +130,24 @@ public final class MatchSession {
         return disconnected.contains(uuid);
     }
 
+    /** Detaches an already eliminated spectator without changing the living-player/winner set. */
+    public boolean leaveEliminated(UUID uuid) {
+        if (!participants.contains(uuid) || living.contains(uuid) || !eliminated.contains(uuid)) return false;
+        participants.remove(uuid);
+        eliminated.remove(uuid);
+        disconnected.remove(uuid);
+        swapUsed.remove(uuid);
+        return true;
+    }
+
+    /** Rollback helper for a failed cross-instance Play Again admission. */
+    public boolean rejoinDetachedEliminated(UUID uuid) {
+        if (!started || participants.contains(uuid) || living.contains(uuid)) return false;
+        participants.add(uuid);
+        eliminated.add(uuid);
+        return true;
+    }
+
     // ------------------------------------------------------------------ elimination
 
     /**

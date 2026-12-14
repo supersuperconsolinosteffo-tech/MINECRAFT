@@ -27,7 +27,7 @@ The main command is `/maceroulette`, with aliases `/mr` and `/mace`. Swap is als
 | `/mr npc create [profile-name] [skin-username-or-uuid]` | `maceroulette.admin.setup` | Creates Mace Roulette's native packet-rendered selector NPC at the operator's exact location/facing. |
 | `/mr npc remove` | `maceroulette.admin.setup` | Removes the NPC hit target/model and stored config. |
 | `/mr start` | `maceroulette.admin.start` | Starts the current slot's queued match if the configured minimum is met. |
-| `/mr forcestart` (`/mr fs`) | `maceroulette.admin.forcestart` | Skips countdown/configured minimum while retaining the game's absolute minimum. |
+| `/mr forcestart <arenaId>` (`/mr fs <arenaId>`) | `maceroulette.admin.forcestart` | Starts only that ready arena's waiting/countdown match with at least two real online queued players; respects that arena's maximum and leaves other instances unchanged. |
 | `/mr stop` | `maceroulette.admin.stop` | Stops and cleans up the current slot's match. |
 | `/mr repair <id>` | `maceroulette.admin.setup` | Retries cleanup for a runtime held behind its reset barrier. |
 | `/mr reload` | `maceroulette.admin.reload` | Reloads messages/config when all runtimes are idle. |

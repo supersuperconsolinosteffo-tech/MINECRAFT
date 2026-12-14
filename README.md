@@ -54,7 +54,8 @@ It persists its world, exact XYZ, yaw, pitch, profile name, and (if available) s
 | `/mr setcenter <id>`, `/mr setlobby <id>`, `/mr setup <id>` | Configure and manually generate slots 1–8. |
 | `/mr sethub` | Set the independent central return hub. |
 | `/mr npc create [name] [skin]`, `/mr npc remove` | Create/remove the plugin-managed selector NPC. |
-| `/mr start`, `/mr forcestart`, `/mr stop` | Administer the active match in the current slot. |
+| `/mr start`, `/mr stop` | Administer the match in the current slot. |
+| `/mr forcestart <arenaId>` (`/mr fs <arenaId>`) | Force-start only that arena's waiting/countdown match with at least two real online queued players. |
 | `/mr repair <id>`, `/mr reload` | Retry cleanup or reload settings when safe. |
 | `/swap` | Use the once-per-match clone swap. |
 

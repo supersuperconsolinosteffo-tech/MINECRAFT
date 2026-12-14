@@ -130,6 +130,30 @@ public final class GameManager {
         return session != null && session.isLiving(player.getUniqueId());
     }
 
+    public boolean isEliminated(Player player) {
+        return session != null && session.isEliminated(player.getUniqueId());
+    }
+
+    /** Removes a spectator who chose a lobby navigation action from this match's audience/membership. */
+    public boolean detachEliminatedSpectator(UUID uuid) {
+        if (session == null || !session.leaveEliminated(uuid)) return false;
+        Player player = Bukkit.getPlayer(uuid);
+        if (player != null) {
+            plugin.freeze().release(player);
+            plugin.ui().hideBossBar(player);
+        }
+        plugin.eliminations().forget(uuid);
+        return true;
+    }
+
+    public void rejoinDetachedEliminated(UUID uuid) {
+        if (session != null && session.rejoinDetachedEliminated(uuid)) {
+            plugin.eliminations().remember(uuid);
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null) plugin.eliminations().sendToSpectator(player);
+        }
+    }
+
     public Optional<UUID> assassinId() {
         return session == null ? Optional.empty() : session.assassin();
     }
@@ -158,7 +182,11 @@ public final class GameManager {
             return;
         }
         if (queue.contains(player.getUniqueId())) {
-            plugin.ui().send(player, "join.already");
+            if (!plugin.items().giveQueueLeaveItem(player)) {
+                plugin.ui().send(player, "join.queue-item-inventory-full");
+            } else {
+                plugin.ui().send(player, "join.already");
+            }
             return;
         }
         if (queue.size() >= plugin.config().maxPlayers) {
@@ -172,7 +200,12 @@ public final class GameManager {
         if (!plugin.lobby().isInLobby(player.getLocation())) {
             plugin.lobby().teleport(player);
         }
-        plugin.lobby().giveCompass(player);
+        plugin.lobby().giveLobbyItems(player);
+        if (!plugin.items().giveQueueLeaveItem(player)) {
+            queue.remove(player.getUniqueId());
+            plugin.ui().send(player, "join.queue-item-inventory-full");
+            return; // never admit someone without their queue-leave control or replace their item
+        }
         plugin.ui().send(player, "join.success",
                 "current", String.valueOf(queue.size()),
                 "max", String.valueOf(plugin.config().maxPlayers));
@@ -198,18 +231,42 @@ public final class GameManager {
             plugin.ui().send(player, "leave.success");
             return;
         }
-        if (queue.remove(uuid)) {
-            plugin.ui().send(player, "leave.success");
-            if (!plugin.returnPlayer(player)) plugin.ui().send(player, "hub.fallback-unavailable");
-            plugin.ui().hideBossBar(player);
-            if (state.is(GameState.COUNTDOWN) && queue.size() < plugin.config().minPlayers) {
-                cancelCountdown("countdown.cancelled");
-            }
-            // the remaining players must see the smaller queue immediately
-            refreshQueueDisplay();
-        } else {
-            plugin.ui().send(player, "leave.not-in");
+        if (!leaveQueued(player)) plugin.ui().send(player, "leave.not-in");
+    }
+
+    /** Queue-only leave path used by the hotbar item; it can never eliminate an active participant. */
+    public boolean leaveQueued(Player player) {
+        return removeQueuedPlayer(player, true);
+    }
+
+    /** Queue removal for an external network return; no internal Mace Roulette teleport is attempted. */
+    public boolean leaveQueuedForExternalReturn(Player player) {
+        return removeQueuedPlayer(player, false);
+    }
+
+    private boolean removeQueuedPlayer(Player player, boolean returnToMaceLobby) {
+        UUID uuid = player.getUniqueId();
+        if (!queue.remove(uuid)) return false;
+        plugin.items().removeQueueLeaveItem(player);
+        plugin.ui().send(player, "leave.success");
+        if (returnToMaceLobby && !plugin.returnPlayer(player)) {
+            plugin.ui().send(player, "hub.fallback-unavailable");
         }
+        plugin.ui().hideBossBar(player);
+        if (state.is(GameState.COUNTDOWN) && queue.size() < plugin.config().minPlayers) {
+            cancelCountdown("countdown.cancelled");
+        }
+        // The remaining players must see the smaller queue immediately.
+        refreshQueueDisplay();
+        return true;
+    }
+
+    private void clearQueue() {
+        for (UUID uuid : List.copyOf(queue)) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null) plugin.items().removeQueueLeaveItem(player);
+        }
+        queue.clear();
     }
 
     // ------------------------------------------------------------------ countdown
@@ -284,11 +341,33 @@ public final class GameManager {
      * Starts the match even when fewer than {@code match.min-players} are queued
      * ({@code /maceroulette forcestart}).
      *
-     * <p>The absolute floor of {@link StartPolicy#ABSOLUTE_MINIMUM} players and the configured
-     * maximum are still enforced - see {@link StartPolicy} for why.</p>
+     * <p>The two-real-player forced-start floor and the configured maximum are still enforced -
+     * see {@link StartPolicy} for the pure policy.</p>
      */
     public boolean forceStart(org.bukkit.command.CommandSender sender) {
-        return start(sender, true);
+        if (cleaningUp || session != null || !state.isAny(GameState.WAITING, GameState.COUNTDOWN)) {
+            sender.sendMessage(plugin.ui().messages().prefixed("admin.force-arena-not-waiting",
+                    "arena", String.valueOf(owner == null ? 0 : owner.id())));
+            return false;
+        }
+        List<Player> eligible = new ArrayList<>();
+        for (UUID uuid : queue) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null && player.isOnline()) eligible.add(player);
+        }
+        ConfigModel cfg = plugin.config();
+        StartPolicy.Decision decision = StartPolicy.evaluate(eligible.size(), cfg.minPlayers,
+                cfg.maxPlayers, true);
+        if (decision != StartPolicy.Decision.START) {
+            sender.sendMessage(forceStartRefusal(decision, eligible.size()));
+            return false;
+        }
+        // Cancel before entering startMatch so the countdown callback cannot race a second start.
+        if (countdownTask != null) {
+            countdownTask.cancel();
+            countdownTask = null;
+        }
+        return startMatch(true, StartPolicy.isBelowConfiguredMinimum(eligible.size(), cfg.minPlayers));
     }
 
     private boolean start(org.bukkit.command.CommandSender sender, boolean forced) {
@@ -313,13 +392,28 @@ public final class GameManager {
         return startMatch(forced, belowMinimum);
     }
 
+    private net.kyori.adventure.text.Component forceStartRefusal(StartPolicy.Decision decision, int eligible) {
+        String arena = String.valueOf(owner == null ? 0 : owner.id());
+        ConfigModel cfg = plugin.config();
+        return switch (decision) {
+            case NO_PLAYERS -> plugin.ui().messages().prefixed("admin.force-arena-empty", "arena", arena);
+            case NEEDS_TWO -> plugin.ui().messages().prefixed("admin.force-arena-needs-two",
+                    "arena", arena, "min", String.valueOf(StartPolicy.FORCE_MINIMUM),
+                    "current", String.valueOf(eligible));
+            case TOO_MANY -> plugin.ui().messages().prefixed("admin.force-arena-too-many",
+                    "arena", arena, "max", String.valueOf(cfg.maxPlayers),
+                    "current", String.valueOf(eligible));
+            default -> startRefusal(decision);
+        };
+    }
+
     /** Human readable, unprompted reason for a refused start. */
     private net.kyori.adventure.text.Component startRefusal(StartPolicy.Decision decision) {
         ConfigModel cfg = plugin.config();
         return switch (decision) {
             case NO_PLAYERS -> plugin.ui().messages().prefixed("admin.no-players");
-            case NEEDS_FOUR -> plugin.ui().messages().prefixed("admin.force-needs-two",
-                    "min", String.valueOf(StartPolicy.ABSOLUTE_MINIMUM));
+            case NEEDS_TWO -> plugin.ui().messages().prefixed("admin.force-needs-two",
+                    "min", String.valueOf(StartPolicy.FORCE_MINIMUM));
             case TOO_MANY -> plugin.ui().messages().prefixed("admin.too-many-players",
                     "max", String.valueOf(cfg.maxPlayers), "current", String.valueOf(queue.size()));
             default -> plugin.ui().messages().prefixed("admin.players-not-enough",
@@ -349,7 +443,21 @@ public final class GameManager {
             state.transitionTo(GameState.WAITING);
             return false;
         }
-        queue.clear();
+        if (owner != null) {
+            var boundaryConflict = plugin.matches().spectatorBoundaryConflict(owner.id());
+            if (boundaryConflict.isPresent()) {
+                plugin.ui().broadcast("match.boundary-conflict", "other",
+                        String.valueOf(boundaryConflict.get().slotId()));
+                if (state.is(GameState.COUNTDOWN)) cancelCountdown(null);
+                return false; // reject before arena/player world state is changed
+            }
+            if (!owner.boundaries().canInstallSpectatorBoundary()) {
+                plugin.ui().broadcast("match.boundary-unavailable");
+                if (state.is(GameState.COUNTDOWN)) cancelCountdown(null);
+                return false; // bounds, chunks and protected tile entities are checked before mutation
+            }
+        }
+        clearQueue(); // remove all queue controls before player snapshots are captured
         if (!state.is(GameState.STARTING) && !state.transitionTo(GameState.STARTING)) {
             return false;
         }
@@ -397,6 +505,14 @@ public final class GameManager {
         if (!state.transitionTo(GameState.ROUND_INTRO)) {
             abortToWaiting("match.cancelled");
             return false;
+        }
+        if (owner != null) {
+            if (!owner.boundaries().restoreWaitingBarrier() || !owner.boundaries().installSpectatorBoundary()) {
+                plugin.getLogger().severe("[barrier] Could not safely activate the spectator boundary for slot #"
+                        + owner.id() + "; aborting and restoring the match.");
+                abortToWaiting("match.cancelled");
+                return false;
+            }
         }
         plugin.maceManager().showCenterDisplay();
         beginRound(true);
@@ -891,6 +1007,12 @@ public final class GameManager {
                 scheduleResetRetry();
                 return;
             }
+            if (owner != null && !owner.boundaries().restoreAll()) {
+                plugin.getLogger().severe("[barrier] Boundary restoration for match #" + owner.id()
+                        + " is incomplete; retaining its journals and retrying cleanup.");
+                scheduleResetRetry();
+                return;
+            }
             plugin.arena().restore();
             if (!plugin.arena().isRestored()) {
                 plugin.getLogger().severe("[game] Arena #" + (owner == null ? 0 : owner.id())
@@ -898,7 +1020,13 @@ public final class GameManager {
                 scheduleResetRetry();
                 return;
             }
-            // Return only after both player snapshots and the arena journal are fully restored.
+            if (owner != null && owner.slot().generated() && !owner.boundaries().installWaitingBarrier()) {
+                plugin.getLogger().severe("[barrier] Could not restore waiting-area containment for slot #"
+                        + owner.id() + "; keeping it unavailable and retrying cleanup.");
+                scheduleResetRetry();
+                return;
+            }
+            // Return only after player, boundary and arena journals have all been restored.
             for (UUID uuid : returningPlayers) {
                 Player player = Bukkit.getPlayer(uuid);
                 if (player != null && !plugin.returnPlayer(player)) {
@@ -910,7 +1038,7 @@ public final class GameManager {
                 session.close();
                 session = null;
             }
-            queue.clear();
+            clearQueue();
             roundFinalised = true;
             state.transitionTo(GameState.COMPLETE);
             if (!plugin.config().proxyLobbyServer.isEmpty()) {
@@ -918,7 +1046,7 @@ public final class GameManager {
             } else {
                 for (UUID uuid : returningPlayers) {
                     Player player = Bukkit.getPlayer(uuid);
-                    if (player != null) plugin.lobby().giveCompass(player);
+                    if (player != null) plugin.lobby().giveLobbyItems(player);
                 }
             }
             updateBossBar();
@@ -1052,15 +1180,21 @@ public final class GameManager {
         }
         state.forceReset();
         state.transitionTo(GameState.WAITING);
-        queue.clear();
+        clearQueue();
     }
 
     // ------------------------------------------------------------------ player session events
 
     public void handleQuit(Player player) {
         plugin.freeze().release(player);
-        queue.remove(player.getUniqueId());
+        boolean wasQueued = queue.remove(player.getUniqueId());
+        plugin.items().removeQueueLeaveItem(player);
         if (session == null) {
+            if (wasQueued && state.is(GameState.COUNTDOWN)
+                    && queue.size() < plugin.config().minPlayers) {
+                cancelCountdown("countdown.cancelled");
+            }
+            if (wasQueued) refreshQueueDisplay();
             return;
         }
         if (session.isParticipant(player.getUniqueId()) && session.isLiving(player.getUniqueId())) {
@@ -1073,23 +1207,33 @@ public final class GameManager {
     }
 
     public void handleJoin(Player player) {
+        handleJoin(player, false);
+    }
+
+    /**
+     * Reconciles a reconnect. A strict hub arrival restores saved state without briefly teleporting
+     * to the logout location; ConnectionListener applies the configured hub after all join handlers.
+     */
+    public void handleJoin(Player player, boolean authoritativeHubArrival) {
         UUID uuid = player.getUniqueId();
         if (session != null && session.isParticipant(uuid)) {
             session.reconnect(uuid);
             if (session.isEliminated(uuid)) {
-                plugin.eliminations().sendToSpectator(player);
+                plugin.eliminations().sendToSpectator(player, !authoritativeHubArrival);
                 plugin.ui().send(player, "spectator.hint");
             }
             return;
         }
         if (plugin.playerStates().has(uuid)) {
-            // The player was part of an earlier match and left before it ended.
-            if (plugin.playerStates().restore(player) && !plugin.returnPlayer(player)) {
+            // The player was part of an earlier match and left before it ended. On a strict hub
+            // arrival, restore inventory/state but never teleport to the saved logout position.
+            boolean restored = plugin.playerStates().restore(player, !authoritativeHubArrival);
+            if (restored && !authoritativeHubArrival && !plugin.returnPlayer(player)) {
                 plugin.ui().send(player, "hub.fallback-unavailable");
             }
-            plugin.lobby().giveCompass(player);
+            plugin.lobby().giveLobbyItems(player);
         } else if (plugin.config().giveLobbyCompass) {
-            plugin.lobby().giveCompass(player);
+            plugin.lobby().giveLobbyItems(player);
         }
     }
 

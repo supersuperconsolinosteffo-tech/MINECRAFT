@@ -2,7 +2,10 @@ package dev.maceroulette.game;
 
 import dev.maceroulette.MaceRoulettePlugin;
 import dev.maceroulette.config.Messages;
+import dev.maceroulette.core.QueueLeavePolicy;
+import java.util.Arrays;
 import java.util.List;
+import java.util.function.Predicate;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemFlag;
@@ -22,6 +25,11 @@ public final class ItemFactory {
     public static final String KIND_WIND_CHARGE = "wind_charge";
     public static final String KIND_SWAP = "swap";
     public static final String KIND_COMPASS = "join_compass";
+    public static final String KIND_HUB_RETURN = "hub_return";
+    public static final String KIND_PLAY_AGAIN = "spectator_play_again";
+    public static final String KIND_BACK_TO_LOBBY = "spectator_back_to_lobby";
+    public static final String KIND_QUEUE_LEAVE = "queue_leave";
+    public static final int QUEUE_LEAVE_SLOT = QueueLeavePolicy.CENTER_HOTBAR_SLOT;
 
     /**
      * Hotbar slot the swap item is handed out in. Slots 0 and 1 belong to the mace and the wind
@@ -33,6 +41,7 @@ public final class ItemFactory {
     private final NamespacedKey gameItemKey;
     private final NamespacedKey kindKey;
     private final NamespacedKey instanceKey;
+    private final NamespacedKey queueLeaveKey;
     private final int instanceId;
 
     public ItemFactory(MaceRoulettePlugin plugin) {
@@ -45,6 +54,7 @@ public final class ItemFactory {
         this.gameItemKey = new NamespacedKey(plugin, "game_item");
         this.kindKey = new NamespacedKey(plugin, "game_kind");
         this.instanceKey = new NamespacedKey(plugin, "match_instance");
+        this.queueLeaveKey = new NamespacedKey(plugin, "queue_leave_item");
     }
 
     public ItemStack mace() {
@@ -138,13 +148,71 @@ public final class ItemFactory {
         return stack;
     }
 
+    /** Queue-only Blaze Rod; its dedicated PDC byte is the sole identity check. */
+    public ItemStack queueLeaveItem() {
+        ItemStack stack = new ItemStack(Material.BLAZE_ROD);
+        ItemMeta meta = stack.getItemMeta();
+        if (meta != null) {
+            Messages messages = plugin.messages();
+            meta.displayName(dev.maceroulette.util.Text.of(messages.raw("item.queue-leave.name")));
+            meta.lore(messages.lines("item.queue-leave.lore"));
+            meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+            tag(meta, KIND_QUEUE_LEAVE);
+            meta.getPersistentDataContainer().set(queueLeaveKey, PersistentDataType.BYTE, (byte) 1);
+            stack.setItemMeta(meta);
+        }
+        return stack;
+    }
+
+    /** Lobby-only Mace that never enters the match-item namespace or combat path. */
+    public ItemStack hubReturnMace() {
+        ItemStack stack = new ItemStack(Material.MACE);
+        ItemMeta meta = stack.getItemMeta();
+        if (meta != null) {
+            meta.displayName(dev.maceroulette.util.Text.of(plugin.messages().raw("item.hub-return.name")));
+            meta.lore(plugin.messages().lines("item.hub-return.lore"));
+            meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_ADDITIONAL_TOOLTIP);
+            meta.setUnbreakable(true);
+            meta.setEnchantmentGlintOverride(Boolean.TRUE);
+            tag(meta, KIND_HUB_RETURN);
+            stack.setItemMeta(meta);
+        }
+        return stack;
+    }
+
+    public ItemStack playAgainItem() {
+        return protectedActionItem(Material.EMERALD, KIND_PLAY_AGAIN,
+                "item.spectator-play-again.name", "item.spectator-play-again.lore");
+    }
+
+    public ItemStack backToLobbyItem() {
+        return protectedActionItem(Material.OAK_DOOR, KIND_BACK_TO_LOBBY,
+                "item.spectator-back-to-lobby.name", "item.spectator-back-to-lobby.lore");
+    }
+
+    private ItemStack protectedActionItem(Material material, String kind, String nameKey, String loreKey) {
+        ItemStack stack = new ItemStack(material);
+        ItemMeta meta = stack.getItemMeta();
+        if (meta != null) {
+            meta.displayName(dev.maceroulette.util.Text.of(plugin.messages().raw(nameKey)));
+            meta.lore(plugin.messages().lines(loreKey));
+            meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+            tag(meta, kind);
+            stack.setItemMeta(meta);
+        }
+        return stack;
+    }
+
     private void tag(ItemMeta meta, String kind) {
         PersistentDataContainer container = meta.getPersistentDataContainer();
         container.set(gameItemKey, PersistentDataType.BYTE, (byte) 1);
         container.set(kindKey, PersistentDataType.STRING, kind);
-        // Lobby compasses are portable across match regions; all round items are instance-bound.
-        container.set(instanceKey, PersistentDataType.INTEGER,
-                KIND_COMPASS.equals(kind) ? 0 : instanceId);
+        // Lobby/spectator navigation items are global; round items are instance-bound.
+        int owner = switch (kind) {
+            case KIND_COMPASS, KIND_HUB_RETURN, KIND_PLAY_AGAIN, KIND_BACK_TO_LOBBY, KIND_QUEUE_LEAVE -> 0;
+            default -> instanceId;
+        };
+        container.set(instanceKey, PersistentDataType.INTEGER, owner);
     }
 
     public boolean isGameItem(ItemStack stack) {
@@ -174,7 +242,7 @@ public final class ItemFactory {
         PersistentDataContainer container = meta.getPersistentDataContainer();
         String kind = container.get(kindKey, PersistentDataType.STRING);
         Integer owner = container.get(instanceKey, PersistentDataType.INTEGER);
-        if (KIND_COMPASS.equals(kind) && Integer.valueOf(0).equals(owner)) return kind;
+        if (isGlobalKind(kind) && Integer.valueOf(0).equals(owner)) return kind;
         return owner != null && owner == instanceId ? kind : null;
     }
 
@@ -192,6 +260,159 @@ public final class ItemFactory {
 
     public boolean isJoinCompass(ItemStack stack) {
         return KIND_COMPASS.equals(kindOf(stack));
+    }
+
+    public boolean isHubReturnMace(ItemStack stack) {
+        return KIND_HUB_RETURN.equals(kindOf(stack));
+    }
+
+    public boolean isPlayAgain(ItemStack stack) {
+        return KIND_PLAY_AGAIN.equals(kindOf(stack));
+    }
+
+    public boolean isBackToLobby(ItemStack stack) {
+        return KIND_BACK_TO_LOBBY.equals(kindOf(stack));
+    }
+
+    public boolean isSpectatorAction(ItemStack stack) {
+        return isPlayAgain(stack) || isBackToLobby(stack);
+    }
+
+    public boolean isQueueLeaveItem(ItemStack stack) {
+        return hasQueueLeaveIdentity(stack, queueLeaveKey, kindKey);
+    }
+
+    private static boolean hasQueueLeaveIdentity(ItemStack stack, NamespacedKey queueLeaveKey,
+                                                 NamespacedKey kindKey) {
+        if (stack == null || stack.getType().isAir() || stack.getItemMeta() == null) return false;
+        PersistentDataContainer container = stack.getItemMeta().getPersistentDataContainer();
+        return container.has(queueLeaveKey, PersistentDataType.BYTE)
+                && QueueLeavePolicy.isTaggedKind(container.get(kindKey, PersistentDataType.STRING));
+    }
+
+    /** Moves an existing center-slot item only into an empty slot; failure never overwrites inventory. */
+    public boolean giveQueueLeaveItem(Player player) {
+        if (player == null) return false;
+        removeQueueLeaveItem(player); // also heals moved or duplicate stale copies
+        org.bukkit.inventory.PlayerInventory inventory = player.getInventory();
+        ItemStack center = inventory.getItem(QUEUE_LEAVE_SLOT);
+        boolean centerAvailable = center == null || center.getType().isAir();
+        int freeStorage = firstSafeEmptySlot(inventory);
+        ItemStack offHand = inventory.getItemInOffHand();
+        boolean offHandAvailable = offHand == null || offHand.getType().isAir();
+        QueueLeavePolicy.Placement placement = QueueLeavePolicy.placement(
+                centerAvailable, freeStorage >= 0, offHandAvailable);
+        switch (placement) {
+            case CENTER_SLOT -> inventory.setItem(QUEUE_LEAVE_SLOT, queueLeaveItem());
+            case STORAGE_SLOT -> {
+                inventory.setItem(freeStorage, center.clone());
+                inventory.setItem(QUEUE_LEAVE_SLOT, queueLeaveItem());
+            }
+            case OFF_HAND -> {
+                inventory.setItemInOffHand(center.clone());
+                inventory.setItem(QUEUE_LEAVE_SLOT, queueLeaveItem());
+            }
+            case UNAVAILABLE -> { return false; }
+        }
+        player.updateInventory();
+        return true;
+    }
+
+    private int firstSafeEmptySlot(org.bukkit.inventory.PlayerInventory inventory) {
+        // Keep the protected compass and hub-return positions available for LobbyManager.
+        for (int slot = 9; slot < 36; slot++) {
+            ItemStack stack = inventory.getItem(slot);
+            if (stack == null || stack.getType().isAir()) return slot;
+        }
+        for (int slot = 1; slot < 8; slot++) {
+            if (slot == QUEUE_LEAVE_SLOT) continue;
+            ItemStack stack = inventory.getItem(slot);
+            if (stack == null || stack.getType().isAir()) return slot;
+        }
+        return -1;
+    }
+
+    /** Removes only PDC-identified queue controls from every player-held location. */
+    public int removeQueueLeaveItem(Player player) {
+        return removeQueueLeaveItem(player, this::isQueueLeaveItem);
+    }
+
+    /** Startup-safe cleanup that does not depend on an initialized match instance. */
+    public static int removeQueueLeaveItem(Player player, org.bukkit.plugin.Plugin plugin) {
+        if (player == null || plugin == null) return 0;
+        NamespacedKey queueLeaveKey = new NamespacedKey(plugin, "queue_leave_item");
+        NamespacedKey kindKey = new NamespacedKey(plugin, "game_kind");
+        return removeQueueLeaveItem(player,
+                stack -> hasQueueLeaveIdentity(stack, queueLeaveKey, kindKey));
+    }
+
+    private static int removeQueueLeaveItem(Player player, Predicate<ItemStack> isQueueLeaveItem) {
+        if (player == null) return 0;
+        int removed = 0;
+        boolean changed = false;
+        org.bukkit.inventory.PlayerInventory inventory = player.getInventory();
+        ItemStack[] contents = inventory.getContents();
+        for (int i : QueueLeavePolicy.taggedIndices(Arrays.asList(contents), isQueueLeaveItem)) {
+            removed += contents[i].getAmount();
+            inventory.setItem(i, null);
+            changed = true;
+        }
+        ItemStack[] armor = inventory.getArmorContents();
+        for (int i : QueueLeavePolicy.taggedIndices(Arrays.asList(armor), isQueueLeaveItem)) {
+            removed += armor[i].getAmount();
+            armor[i] = null;
+            changed = true;
+        }
+        if (changed) inventory.setArmorContents(armor);
+        ItemStack offHand = inventory.getItemInOffHand();
+        if (isQueueLeaveItem.test(offHand)) {
+            removed += offHand.getAmount();
+            inventory.setItemInOffHand(null);
+            changed = true;
+        }
+        ItemStack cursor = player.getItemOnCursor();
+        if (isQueueLeaveItem.test(cursor)) {
+            removed += cursor.getAmount();
+            player.setItemOnCursor(null);
+            changed = true;
+        }
+        if (changed) player.updateInventory();
+        return removed;
+    }
+
+    public boolean isProtectedItem(ItemStack stack) {
+        return isJoinCompass(stack) || isHubReturnMace(stack) || isSpectatorAction(stack)
+                || isQueueLeaveItem(stack) || isGameItem(stack);
+    }
+
+    private static boolean isGlobalKind(String kind) {
+        return KIND_COMPASS.equals(kind) || KIND_HUB_RETURN.equals(kind)
+                || KIND_PLAY_AGAIN.equals(kind) || KIND_BACK_TO_LOBBY.equals(kind)
+                || KIND_QUEUE_LEAVE.equals(kind);
+    }
+
+    /** Idempotently replaces only spectator navigation items, placing them in slots 0 and 8. */
+    public void giveSpectatorItems(Player player) {
+        removeKind(player, KIND_PLAY_AGAIN);
+        removeKind(player, KIND_BACK_TO_LOBBY);
+        player.getInventory().setItem(0, playAgainItem());
+        player.getInventory().setItem(8, backToLobbyItem());
+        player.updateInventory();
+    }
+
+    public void removeSpectatorItems(Player player) {
+        removeKind(player, KIND_PLAY_AGAIN);
+        removeKind(player, KIND_BACK_TO_LOBBY);
+    }
+
+    private void removeKind(Player player, String kind) {
+        org.bukkit.inventory.PlayerInventory inventory = player.getInventory();
+        ItemStack[] contents = inventory.getContents();
+        for (int i = 0; i < contents.length; i++) {
+            if (kind.equals(kindOf(contents[i]))) inventory.setItem(i, null);
+        }
+        if (kind.equals(kindOf(inventory.getItemInOffHand()))) inventory.setItemInOffHand(null);
+        if (kind.equals(kindOf(player.getItemOnCursor()))) player.setItemOnCursor(null);
     }
 
     public boolean isGameSwap(ItemStack stack) {
@@ -328,6 +549,7 @@ public final class ItemFactory {
     }
 
     public List<String> allKinds() {
-        return List.of(KIND_MACE, KIND_WIND_CHARGE, KIND_SWAP, KIND_COMPASS);
+        return List.of(KIND_MACE, KIND_WIND_CHARGE, KIND_SWAP, KIND_COMPASS, KIND_HUB_RETURN,
+                KIND_PLAY_AGAIN, KIND_BACK_TO_LOBBY, KIND_QUEUE_LEAVE);
     }
 }

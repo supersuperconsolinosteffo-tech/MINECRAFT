@@ -120,14 +120,40 @@ public final class PlayerStateManager {
         }
         snapshots.put(uuid, pending.snapshot());
         if (!save()) {
+            snapshots.remove(uuid);
             return false;
         }
         removeEntry(pending.source(), uuid, logger);
         return true;
     }
 
-    /** Puts the player back exactly as they were before the match. */
+    /** Moves an active player's original pre-match snapshot to another instance before re-queueing. */
+    public boolean transferTo(PlayerStateManager target, UUID uuid) {
+        Snapshot snapshot = snapshots.get(uuid);
+        if (snapshot == null) return true; // no snapshot exists to move
+        if (target.snapshots.containsKey(uuid)) return false;
+        target.snapshots.put(uuid, snapshot);
+        if (!target.save()) {
+            target.snapshots.remove(uuid);
+            return false;
+        }
+        snapshots.remove(uuid);
+        if (save()) return true;
+        // Keep ownership single even when persistence fails: roll the target back and retain source.
+        snapshots.put(uuid, snapshot);
+        target.snapshots.remove(uuid);
+        target.save();
+        save();
+        return false;
+    }
+
+    /** Puts the player back exactly as they were before the match, including their old position. */
     public boolean restore(Player player) {
+        return restore(player, true);
+    }
+
+    /** Restores state/inventory while optionally leaving final destination selection to the caller. */
+    public boolean restore(Player player, boolean restoreLocation) {
         UUID uuid = player.getUniqueId();
         Snapshot snapshot = snapshots.get(uuid);
         if (snapshot == null) {
@@ -155,7 +181,7 @@ public final class PlayerStateManager {
             player.setFoodLevel(snapshot.food());
             player.setSaturation(snapshot.saturation());
             player.setHealth(Math.max(1.0, Math.min(player.getMaxHealth(), snapshot.health())));
-            if (snapshot.location() != null && snapshot.location().getWorld() != null) {
+            if (restoreLocation && snapshot.location() != null && snapshot.location().getWorld() != null) {
                 player.teleport(snapshot.location());
             }
             player.setFlying(snapshot.flying() && player.getAllowFlight());

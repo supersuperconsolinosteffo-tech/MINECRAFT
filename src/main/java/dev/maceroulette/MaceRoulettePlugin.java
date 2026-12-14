@@ -193,11 +193,26 @@ public final class MaceRoulettePlugin extends JavaPlugin {
     /** Returns the persisted custom hub, or null when unset or its world is not loaded. */
     public Location hubLocation() {
         HubDestination destination = HubDestination.from(new BukkitConfigSource(getConfig()));
-        if (!destination.isConfigured()) return null;
+        if (!destination.isAvailable(name -> Bukkit.getWorld(name) != null)) return null;
         World world = Bukkit.getWorld(destination.world());
-        if (world == null) return null;
         return new Location(world, destination.x(), destination.y(), destination.z(),
                 destination.yaw(), destination.pitch());
+    }
+
+    /** Join-time arrival is intentionally strict: no proxy or arena fallback can replace an invalid saved hub. */
+    public boolean teleportToConfiguredHub(Player player) {
+        Location hub = hubLocation();
+        if (hub == null || player == null || !player.isOnline()) return false;
+        try {
+            return player.teleport(hub);
+        } catch (IllegalArgumentException invalid) {
+            getLogger().warning("Refusing invalid configured hub teleport: " + invalid.getMessage());
+            return false;
+        }
+    }
+
+    public boolean hasConfiguredHub() {
+        return HubDestination.from(new BukkitConfigSource(getConfig())).isConfigured();
     }
 
     /** Custom hub first; otherwise use configured proxy/local waiting-area fallback, never build worlds. */

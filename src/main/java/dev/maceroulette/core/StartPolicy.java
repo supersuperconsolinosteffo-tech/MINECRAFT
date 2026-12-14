@@ -8,24 +8,25 @@ package dev.maceroulette.core;
  * <ul>
  *   <li>an empty queue can never start a match, forced or not;</li>
  *   <li>the configured maximum is never exceeded;</li>
- *   <li>a normal start needs {@code match.min-players};</li>
- *   <li>a forced start deliberately ignores that minimum, but never drops below
- *       {@link #ABSOLUTE_MINIMUM}: a forced start may bypass a higher configured minimum but never
- *       the product's four-player floor.</li>
+ *   <li>a normal start keeps the existing four-player floor and configured minimum;</li>
+ *   <li>a forced start deliberately ignores the configured minimum, but never drops below
+ *       {@link #FORCE_MINIMUM}, the two-player floor required for an elimination round.</li>
  * </ul>
  */
 public final class StartPolicy {
 
-    /** Product rule: matches require at least four real players, including forced starts. */
+    /** Existing floor retained for normal starts, even when match.min-players is lower. */
     public static final int ABSOLUTE_MINIMUM = 4;
+    /** Arena-specific forced starts need two real players so an elimination is possible. */
+    public static final int FORCE_MINIMUM = 2;
 
     public enum Decision {
         /** The match may start. */
         START,
         /** Nobody in the queue. */
         NO_PLAYERS,
-        /** Fewer than {@link #ABSOLUTE_MINIMUM} players - a round could not be played. */
-        NEEDS_FOUR,
+        /** Fewer than {@link #FORCE_MINIMUM} players - a forced round could not be played. */
+        NEEDS_TWO,
         /** Below {@code match.min-players} and the start was not forced. */
         BELOW_MINIMUM,
         /** More players than {@code match.max-players}. */
@@ -48,11 +49,10 @@ public final class StartPolicy {
         if (maxPlayers > 0 && queued > maxPlayers) {
             return Decision.TOO_MANY;
         }
-        if (!forced && queued < Math.max(ABSOLUTE_MINIMUM, minPlayers)) {
+        if (forced) {
+            if (queued < FORCE_MINIMUM) return Decision.NEEDS_TWO;
+        } else if (queued < Math.max(ABSOLUTE_MINIMUM, minPlayers)) {
             return Decision.BELOW_MINIMUM;
-        }
-        if (queued < ABSOLUTE_MINIMUM) {
-            return Decision.NEEDS_FOUR;
         }
         return Decision.START;
     }

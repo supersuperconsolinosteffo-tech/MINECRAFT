@@ -1,6 +1,7 @@
 package dev.maceroulette.command;
 
 import dev.maceroulette.MaceRoulettePlugin;
+import dev.maceroulette.core.ArenaForceStartPolicy;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.GameState;
 import dev.maceroulette.core.WaitingAreaPolicy;
@@ -52,7 +53,7 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             case "menu" -> openSelector(sender);
             case "swap" -> swap(sender);
             case "start" -> start(sender);
-            case "forcestart", "fs" -> forceStart(sender);
+            case "forcestart", "fs" -> forceStart(sender, args);
             case "stop" -> stop(sender);
             case "reload" -> reload(sender);
             case "setcenter" -> setCenter(sender, args);
@@ -217,21 +218,76 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
         }
     }
 
-    /**
-     * {@code /maceroulette forcestart} - starts the match with fewer players than
-     * {@code match.min-players} requires. Still needs two players and never exceeds the maximum;
-     * the game itself refuses the start and explains why.
-     */
-    private void forceStart(CommandSender sender) {
-        if (!requireAdmin(sender, "forcestart")) {
+    /** Starts only the explicitly named arena; all checks happen before changing its countdown. */
+    private void forceStart(CommandSender sender, String[] args) {
+        if (!requireAdmin(sender, "forcestart")) return;
+        if (args.length != 2) {
+            sender.sendMessage(plugin.messages().prefixed("admin.force-arena-usage"));
             return;
         }
-        int queueSizeWhenStarted = plugin.game().queue().size();
-        if (plugin.game().forceStart(sender)) {
-            sender.sendMessage(plugin.messages().prefixed("admin.force-started",
-                    "current", String.valueOf(queueSizeWhenStarted),
-                    "min", String.valueOf(plugin.config().minPlayers)));
+        final int id;
+        try {
+            id = Integer.parseInt(args[1]);
+        } catch (NumberFormatException invalid) {
+            sender.sendMessage(plugin.messages().prefixed("admin.force-arena-invalid",
+                    "id", args[1]));
+            return;
         }
+        if (!dev.maceroulette.core.ArenaSlot.validId(id)) {
+            sender.sendMessage(plugin.messages().prefixed("admin.force-arena-invalid",
+                    "id", String.valueOf(id)));
+            return;
+        }
+        var slot = plugin.matches().slot(id);
+        MatchInstance instance = plugin.matches().instance(id);
+        if (slot == null || instance == null) {
+            sender.sendMessage(plugin.messages().prefixed("admin.force-arena-unavailable",
+                    "id", String.valueOf(id)));
+            return;
+        }
+        int eligible = (int) instance.game().queue().stream().map(Bukkit::getPlayer)
+                .filter(player -> player != null && player.isOnline()).count();
+        boolean available = slot.equals(instance.slot()) && slot.configured() && slot.generated()
+                && instance.ready() && !instance.resetting();
+        ArenaForceStartPolicy.Decision decision = ArenaForceStartPolicy.evaluate(id, instance.id(), available,
+                instance.game().state(), instance.game().hasActiveSession(), eligible,
+                instance.config().maxPlayers);
+        switch (decision) {
+            case WRONG_ARENA, UNAVAILABLE -> {
+                sender.sendMessage(plugin.messages().prefixed("admin.force-arena-unavailable",
+                        "id", String.valueOf(id)));
+                return;
+            }
+            case NOT_WAITING -> {
+                sender.sendMessage(plugin.messages().prefixed("admin.force-arena-not-waiting",
+                        "arena", String.valueOf(id)));
+                return;
+            }
+            case TOO_FEW -> {
+                sender.sendMessage(plugin.messages().prefixed(eligible == 0
+                                ? "admin.force-arena-empty" : "admin.force-arena-needs-two",
+                        "arena", String.valueOf(id),
+                        "min", String.valueOf(dev.maceroulette.core.StartPolicy.FORCE_MINIMUM),
+                        "current", String.valueOf(eligible)));
+                return;
+            }
+            case TOO_MANY -> {
+                sender.sendMessage(plugin.messages().prefixed("admin.force-arena-too-many",
+                        "arena", String.valueOf(id), "max", String.valueOf(instance.config().maxPlayers),
+                        "current", String.valueOf(eligible)));
+                return;
+            }
+            case START -> { }
+        }
+        instance.run(() -> {
+            if (instance.game().forceStart(sender)) {
+                sender.sendMessage(plugin.messages().prefixed("admin.force-started-arena",
+                        "arena", String.valueOf(id),
+                        "current", String.valueOf(instance.game().session() == null ? 0
+                                : instance.game().session().participantCount()),
+                        "min", String.valueOf(instance.config().minPlayers)));
+            }
+        });
     }
 
     private void stop(CommandSender sender) {
@@ -369,17 +425,41 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             sender.sendMessage(plugin.messages().prefixed("admin.lobby-disabled"));
             return; // a slot is not selectable without its independently generated waiting area
         }
-        var overlap = plugin.matches().overlappingSlot(slot);
+        var overlap = plugin.matches().overlapConflict(slot);
         if (overlap.isPresent()) {
-            sender.sendMessage(plugin.messages().prefixed("admin.arena-overlap", "id", String.valueOf(id),
-                    "other", String.valueOf(overlap.getAsInt())));
+            var conflict = overlap.get();
+            if (conflict.type() == dev.maceroulette.core.ArenaRegionPolicy.ConflictType.OWN_ARENA_AND_WAITING_LOBBY) {
+                sender.sendMessage(plugin.messages().prefixed("admin.arena-lobby-too-close",
+                        "id", String.valueOf(id),
+                        "distance", String.format(Locale.ROOT, "%.1f", conflict.requiredDistance()),
+                        "actual", String.format(Locale.ROOT, "%.1f", conflict.actualDistance())));
+            } else {
+                sender.sendMessage(plugin.messages().prefixed("admin.arena-overlap", "id", String.valueOf(id),
+                        "other", String.valueOf(conflict.slotId())));
+            }
+            return; // validation runs before any journaled block is changed
+        }
+        var boundaryConflict = plugin.matches().spectatorBoundaryConflict(id);
+        if (boundaryConflict.isPresent()) {
+            var conflict = boundaryConflict.get();
+            String region = switch (conflict.regionKind()) {
+                case OWN_WAITING_AREA -> "this slot's waiting area";
+                case OTHER_ARENA -> "arena";
+                case OTHER_WAITING_AREA -> "waiting area";
+            };
+            sender.sendMessage(plugin.messages().prefixed("admin.boundary-overlap", "id", String.valueOf(id),
+                    "other", String.valueOf(conflict.slotId()), "region", region));
             return;
         }
         MatchInstance selected = plugin.matches().saveSlot(slot.withGenerated(false));
         final boolean[] arenaOk = {false};
         final boolean[] lobbyOk = {false};
+        final boolean[] barrierOk = {false};
+        final boolean[] boundarySpaceOk = {false};
         try {
             selected.run(() -> {
+                boundarySpaceOk[0] = selected.boundaries().canInstallSpectatorBoundary();
+                if (!boundarySpaceOk[0] || !selected.boundaries().restoreAll()) return;
                 selected.arena().restore();
                 if (!selected.arena().isRestored()) return;
                 selected.lobby().remove();
@@ -392,7 +472,16 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
                     case COMPACT_PAD -> selected.lobby().buildWaitingArea();
                     case FULL_PLAZA -> selected.lobby().build();
                 };
-                if (!lobbyOk[0]) selected.arena().restore();
+                if (!lobbyOk[0]) {
+                    selected.arena().restore();
+                    return;
+                }
+                barrierOk[0] = selected.boundaries().installWaitingBarrier();
+                if (!barrierOk[0]) {
+                    selected.boundaries().restoreAll();
+                    selected.lobby().remove();
+                    selected.arena().restore();
+                }
             });
         } catch (Throwable failure) {
             plugin.getLogger().log(java.util.logging.Level.SEVERE,
@@ -400,7 +489,11 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
             sender.sendMessage(plugin.messages().prefixed("admin.arena-setup-failed", "id", String.valueOf(id)));
             return;
         }
-        if (!arenaOk[0] || !lobbyOk[0]) {
+        if (!boundarySpaceOk[0]) {
+            sender.sendMessage(plugin.messages().prefixed("admin.boundary-unavailable", "id", String.valueOf(id)));
+            return;
+        }
+        if (!arenaOk[0] || !lobbyOk[0] || !barrierOk[0]) {
             sender.sendMessage(plugin.messages().prefixed("admin.arena-setup-failed", "id", String.valueOf(id)));
             return;
         }
@@ -553,8 +646,13 @@ public final class MaceRouletteCommand implements CommandExecutor, TabCompleter 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 2 && (sender.hasPermission("maceroulette.admin")
-                || sender.hasPermission("maceroulette.admin.setup"))) {
+                || sender.hasPermission("maceroulette.admin.setup")
+                || sender.hasPermission("maceroulette.admin.forcestart"))) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
+            if (args[0].equalsIgnoreCase("forcestart") || args[0].equalsIgnoreCase("fs")) {
+                return plugin.matches().slots().stream().filter(slot -> slot.ready())
+                        .map(slot -> String.valueOf(slot.id())).filter(value -> value.startsWith(prefix)).toList();
+            }
             if (args[0].equalsIgnoreCase("setcenter") || args[0].equalsIgnoreCase("setlobby")
                     || args[0].equalsIgnoreCase("setup")) {
                 return java.util.stream.IntStream.rangeClosed(1, 8).mapToObj(String::valueOf)

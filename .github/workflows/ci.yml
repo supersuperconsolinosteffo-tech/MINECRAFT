@@ -30,24 +30,35 @@ jobs:
         run: python3 tools/verify_jar.py dist/MaceRoulette-1.3.3.jar dev.maceroulette.MaceRoulettePlugin
       - name: Package release archive and verify reproducibility
         run: |
-          python3 tools/package_release.py
+          sha256sum dist/MaceRoulette-1.3.3.jar | tee dist/SHA256SUMS
+          python3 tools/package_release.py --regenerate
+          python3 tools/verify_jar.py dist/MaceRoulette-1.3.3.jar dev.maceroulette.MaceRoulettePlugin
+          unzip -t release/MaceRoulette-1.3.3.zip
           (cd release && sha256sum --check SHA256SUMS-1.3.3.txt)
+          sha256sum --check release/SHA256SUMS.txt
           ./build.sh
+          sha256sum --check dist/SHA256SUMS
           python3 tools/package_release.py --verify
+          unzip -t release/MaceRoulette-1.3.3.zip
           (cd release && sha256sum --check SHA256SUMS-1.3.3.txt)
+          sha256sum --check release/SHA256SUMS.txt
       - name: Upload versioned release candidate
         uses: actions/upload-artifact@v4
         with:
           name: mace-roulette-1.3.3-candidate
           path: |
             release/MaceRoulette-1.3.3.zip
+            release/MaceRoulette-1.3.0.zip
             release/SHA256SUMS-1.3.3.txt
+            release/SHA256SUMS.txt
             dist/MaceRoulette-1.3.3.jar
+            dist/SHA256SUMS
       - name: Verify reproducible output checksum
         run: |
           sha256sum dist/MaceRoulette-1.3.3.jar | tee dist/SHA256SUMS
           ./build.sh
           sha256sum --check dist/SHA256SUMS
+          python3 tools/package_release.py --verify
 
   paper-live:
     needs: paper-plugin
@@ -65,7 +76,11 @@ jobs:
       - name: Build and package the release used for clean-install testing
         run: |
           ./build.sh
-          python3 tools/package_release.py
+          python3 tools/package_release.py --regenerate
+          python3 tools/package_release.py --verify
+          unzip -t release/MaceRoulette-1.3.3.zip
+          (cd release && sha256sum --check SHA256SUMS-1.3.3.txt)
+          sha256sum --check release/SHA256SUMS.txt
           mkdir -p "$RUNNER_TEMP/mr-clean-install"
           unzip -q release/MaceRoulette-1.3.3.zip -d "$RUNNER_TEMP/mr-clean-install"
           test -s "$RUNNER_TEMP/mr-clean-install/MaceRoulette-1.3.3/MaceRoulette-1.3.3.jar"

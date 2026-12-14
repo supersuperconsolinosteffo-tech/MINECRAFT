@@ -40,7 +40,7 @@ permissions:
     description: Force-start a match.
     default: op
   maceroulette.admin.forcestart:
-    description: Start a match even with fewer players than match.min-players requires.
+    description: Start a selected ready arena with at least two online queued players.
     default: op
   maceroulette.admin.stop:
     description: Stop the running match and clean up.

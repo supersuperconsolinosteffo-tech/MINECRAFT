@@ -66,6 +66,11 @@ public final class BlockJournal {
     }
 
     public void save() {
+        saveDurably();
+    }
+
+    /** Persists the journal before block mutation so a crash can always recover every changed block. */
+    public boolean saveDurably() {
         YamlConfiguration yaml = new YamlConfiguration();
         List<String> list = new ArrayList<>(entries.size());
         for (Entry entry : entries.values()) {
@@ -82,8 +87,10 @@ public final class BlockJournal {
             }
             yaml.save(file);
             dirty = false;
+            return true;
         } catch (IOException ex) {
             logger.severe("[journal] Could not save " + file.getName() + ": " + ex.getMessage());
+            return false;
         }
     }
 

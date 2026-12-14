@@ -40,6 +40,7 @@ public final class Messages {
     static {
         DEFAULTS.put("prefix", "&8[&b&lMACE&f&lROULETTE&8] &7");
         DEFAULTS.put("join.success", "&aYou joined the queue &7({current}/{max})&a.");
+        DEFAULTS.put("join.queue-item-inventory-full", "&cFree an inventory slot so the queue leave rod can be placed without replacing your items.");
         DEFAULTS.put("join.full", "&cThe queue is full.");
         DEFAULTS.put("join.no-ready-arenas", "&cNo configured arena is ready. An operator must set its center and waiting lobby, then run /mr setup <id>.");
         DEFAULTS.put("join.running", "&cA match is already running - wait for the next one.");
@@ -107,7 +108,9 @@ public final class Messages {
         DEFAULTS.put("eliminated.title", "&c&lELIMINATED");
         DEFAULTS.put("eliminated.subtitle", "&7You are now spectating.");
         DEFAULTS.put("eliminated.hint", "&7Stay in spectator mode - you return to the lobby when the match ends.");
-        DEFAULTS.put("spectator.hint", "&7You are spectating. You return to the lobby when the match ends.");
+        DEFAULTS.put("spectator.hint", "&7You are spectating. Use &aPlay Again &7to join a different waiting arena or &cBack to Lobby&7.");
+        DEFAULTS.put("spectator.play-again-unavailable", "&eNo other eligible waiting arena is available right now. You remain safely spectating.");
+        DEFAULTS.put("spectator.back-unavailable", "&cThe configured hub is unavailable. You remain safely spectating; ask an administrator to check /mr sethub.");
         DEFAULTS.put("arena.shrinking", "&bThe arena is shrinking...");
         DEFAULTS.put("arena.shrunk", "&bArena radius: &f{radius}");
         DEFAULTS.put("arena.min-radius", "&bThe arena reached its minimum size.");
@@ -125,6 +128,14 @@ public final class Messages {
         DEFAULTS.put("admin.players-not-enough", "&cAt least &f{min} &cplayers are required to start (now: &f{current}&c).");
         DEFAULTS.put("admin.started", "&aMatch started.");
         DEFAULTS.put("admin.force-started", "&aMatch force-started with &f{current}&a player(s) &7(match.min-players is {min})&a.");
+        DEFAULTS.put("admin.force-started-arena", "&aArena &f#{arena} &astarted with &f{current}&a eligible player(s) &7(configured minimum: {min})&a.");
+        DEFAULTS.put("admin.force-arena-usage", "&eUsage: /mr forcestart <arena-id>.");
+        DEFAULTS.put("admin.force-arena-invalid", "&cInvalid arena ID '&f{id}&c'. Use an integer from 1 through 8.");
+        DEFAULTS.put("admin.force-arena-unavailable", "&cArena &f#{id} &cis not configured, generated, and ready.");
+        DEFAULTS.put("admin.force-arena-empty", "&cArena &f#{arena} &chas no eligible queued players.");
+        DEFAULTS.put("admin.force-arena-needs-two", "&cArena &f#{arena} &crequires at least &f{min} &celigible real players (now: &f{current}&c).");
+        DEFAULTS.put("admin.force-arena-too-many", "&cArena &f#{arena} &chas &f{current} &celigible players, exceeding its maximum of &f{max}&c.");
+        DEFAULTS.put("admin.force-arena-not-waiting", "&cArena &f#{arena} &cis not waiting for a match.");
         DEFAULTS.put("admin.force-needs-two", "&cA match needs at least &f{min} &cplayers - there is nobody to eliminate otherwise.");
         DEFAULTS.put("admin.no-players", "&cNobody is queued. Players must &f/maceroulette join&c first.");
         DEFAULTS.put("admin.too-many-players", "&cToo many players queued (&f{current}&c, maximum &f{max}&c).");
@@ -140,7 +151,12 @@ public final class Messages {
         DEFAULTS.put("admin.arena-id-invalid", "&cInvalid arena ID '{id}'. Choose an integer from 1 through 8.");
         DEFAULTS.put("admin.arena-incomplete", "&cArena &f#{id} &cis incomplete. Set both its center and waiting lobby before setup.");
         DEFAULTS.put("admin.arena-world-invalid", "&cArena &f#{id} &chas a world that is not currently loaded. No blocks were changed.");
-        DEFAULTS.put("admin.arena-overlap", "&cArena &f#{id} &coverlaps slot &f#{other}&c. Move one slot before generating; no blocks were changed.");
+        DEFAULTS.put("admin.arena-overlap", "&cArena &f#{id} &coverlaps slot &f#{other}&c. Move the configured slots farther apart before generating; no blocks were changed.");
+        DEFAULTS.put("admin.arena-lobby-too-close", "&cArena &f#{id}&c's waiting lobby is inside its own arena clearance. The center and lobby are {actual} blocks apart; move the lobby at least {distance} blocks from the arena center. No blocks were changed.");
+        DEFAULTS.put("admin.boundary-overlap", "&cConfigured {region} in slot &f#{other} &cintersects the 50-block spectator boundary for slot &f#{id}&c. Move the arena or waiting area outside that boundary. No blocks were changed.");
+        DEFAULTS.put("admin.boundary-unavailable", "&cCannot safely place arena &f#{id}&c's 50-block spectator boundary: a wall crosses a protected block, the world is unavailable, or the boundary is outside world height. No blocks were changed.");
+        DEFAULTS.put("match.boundary-conflict", "&cThis arena's spectator boundary conflicts with slot &f#{other}&c. The match was not started; ask an administrator to move one configured region.");
+        DEFAULTS.put("match.boundary-unavailable", "&cThe spectator boundary cannot be safely placed. The match was not started and no arena/player blocks were changed.");
         DEFAULTS.put("admin.arena-setup-failed", "&cSetup for arena &f#{id} &cfailed. Its cleanup journal was retained for recovery.");
         DEFAULTS.put("admin.arena-setup-complete", "&aArena &f#{id} &aand its waiting lobby are ready at &f{world} {x}, {y}, {z}&a. It is now selectable.");
         DEFAULTS.put("admin.arena-built", "&aArena generated with radius &f{radius}&a.");
@@ -167,6 +183,17 @@ public final class Messages {
         DEFAULTS.put("item.compass.name", "&a&lJOIN MACE ROULETTE");
         DEFAULTS.put("item.compass.lore", "&7Right-click to open the match selector.");
         DEFAULTS.put("item.compass-inventory-full", "&eMake one inventory slot available so the selector compass can stay in hotbar slot 1 without replacing your items.");
+        DEFAULTS.put("item.queue-leave.name", "&c&lLeave Queue");
+        DEFAULTS.put("item.queue-leave.lore", "&7Click to leave the queue");
+        DEFAULTS.put("item.hub-return.name", "&c&lReturn to Hub");
+        DEFAULTS.put("item.hub-return.lore", "&7Right-click to return to the network lobby.");
+        DEFAULTS.put("item.hub-return-inventory-full", "&eMake one inventory slot available so the Return to Hub Mace can be placed without replacing your items.");
+        DEFAULTS.put("item.hub-return-match-denied", "&cThe Return to Hub item is only available in the lobby or as a spectator control.");
+        DEFAULTS.put("item.hub-return-command-failed", "&cCould not run /hub. Check that the network lobby command is available and that you can use it.");
+        DEFAULTS.put("item.spectator-play-again.name", "&a&lPlay Again");
+        DEFAULTS.put("item.spectator-play-again.lore", "&7Right-click to join another eligible arena.");
+        DEFAULTS.put("item.spectator-back-to-lobby.name", "&c&lBack to Lobby");
+        DEFAULTS.put("item.spectator-back-to-lobby.lore", "&7Right-click to return to the configured hub.");
         DEFAULTS.put("lobby.joined-via-compass", "&aJoining the queue...");
         DEFAULTS.put("sign.lobby-1", "&b&lMACE ROULETTE");
         DEFAULTS.put("sign.lobby-2", "&7/maceroulette join");
@@ -178,7 +205,7 @@ public final class Messages {
         DEFAULTS.put("sign.swap-3", "&7per match.");
         DEFAULTS.put("sign.clone-1", "&7Mirrors follow");
         DEFAULTS.put("sign.clone-2", "&7their player.");
-        DEFAULTS.put("admin.usage", "&7Use &f/mr help &7for player commands. Arena setup: &f/mr setcenter <id>&7, &f/mr setlobby <id>&7, &f/mr setup <id>&7; central hub: &f/mr sethub.");
+        DEFAULTS.put("admin.usage", "&7Use &f/mr help &7for player commands. Arena setup: &f/mr setcenter <id>&7, &f/mr setlobby <id>&7, &f/mr setup <id>&7; force start: &f/mr forcestart <id>&7; central hub: &f/mr sethub.");
         DEFAULTS.put("admin.unknown-subcommand", "&cUnknown subcommand &f{arg}&c.");
     }
 

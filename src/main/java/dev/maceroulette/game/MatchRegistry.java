@@ -5,6 +5,7 @@ import dev.maceroulette.core.ArenaSlot;
 import dev.maceroulette.core.ArenaRegionPolicy;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.MatchAllocationPolicy;
+import dev.maceroulette.core.SpectatorBoundaryPolicy;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -42,7 +43,7 @@ public final class MatchRegistry {
         File[] files = folder.listFiles();
         if (files == null) return;
         java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
-                "(?:arena|lobby)-journal-match-(\\d+)\\.yml");
+                "(?:(?:arena|lobby)-journal|(?:waiting|spectator)-barrier-journal)-match-(\\d+)\\.yml");
         for (File file : files) {
             java.util.regex.Matcher matcher = pattern.matcher(file.getName());
             if (!matcher.matches()) continue;
@@ -115,9 +116,24 @@ public final class MatchRegistry {
         return true;
     }
 
-    public java.util.OptionalInt overlappingSlot(ArenaSlot candidate) {
-        return ArenaRegionPolicy.overlappingSlot(candidate, slotStore.all(),
+    public java.util.Optional<ArenaRegionPolicy.Conflict> overlapConflict(ArenaSlot candidate) {
+        return ArenaRegionPolicy.conflict(candidate, slotStore.all(),
                 plugin.configManager().model().startingRadius, 11.0);
+    }
+
+    /** Compatibility view for selector/admin code that only needs the conflicting ID. */
+    public java.util.OptionalInt overlappingSlot(ArenaSlot candidate) {
+        var conflict = overlapConflict(candidate);
+        return conflict.isEmpty() ? java.util.OptionalInt.empty()
+                : java.util.OptionalInt.of(conflict.get().slotId());
+    }
+
+    public java.util.Optional<SpectatorBoundaryPolicy.Conflict> spectatorBoundaryConflict(int id) {
+        ArenaSlot candidate = slot(id);
+        if (candidate == null) return java.util.Optional.empty();
+        ConfigModel cfg = plugin.configManager().model();
+        return SpectatorBoundaryPolicy.conflict(candidate, slotStore.all(), cfg.startingRadius, 11.0,
+                cfg.floorThickness, cfg.clearAboveHeight);
     }
 
     public MatchInstance instance(int id) {
@@ -164,6 +180,28 @@ public final class MatchRegistry {
                 membership.remove(player.getUniqueId(), target);
             }
         }
+    }
+
+    /** Removes queue membership only; a stale or forged queue item cannot forfeit a live match. */
+    public synchronized boolean leaveQueued(Player player) {
+        return leaveQueued(player, false);
+    }
+
+    /** Removes queue membership without routing to the internal Mace Roulette lobby. */
+    public synchronized boolean leaveQueuedForExternalReturn(Player player) {
+        return leaveQueued(player, true);
+    }
+
+    private boolean leaveQueued(Player player, boolean externalReturn) {
+        MatchInstance instance = membership.get(player.getUniqueId());
+        if (instance == null || !instance.game().isQueued(player)
+                || instance.game().isParticipant(player)) return false;
+        final boolean[] removed = {false};
+        instance.run(() -> removed[0] = externalReturn
+                ? instance.game().leaveQueuedForExternalReturn(player)
+                : instance.game().leaveQueued(player));
+        if (removed[0]) membership.remove(player.getUniqueId(), instance);
+        return removed[0];
     }
 
     /** Called on the Paper main thread; synchronized as an invariant against future async callers. */
@@ -224,13 +262,99 @@ public final class MatchRegistry {
     }
 
     public synchronized MatchInstance playAgain(Player player) {
-        if (membership.containsKey(player.getUniqueId())) return null;
-        int excluded = lastCompletedInstance.getOrDefault(player.getUniqueId(), -1);
-        MatchInstance chosen = allocate(player, excluded);
-        // If there is no eligible alternative, reuse the source only after it has passed reset.
-        if (chosen == null && excluded > 0) chosen = allocate(player, -1);
-        if (chosen != null) lastCompletedInstance.remove(player.getUniqueId());
-        return chosen;
+        UUID uuid = player.getUniqueId();
+        MatchInstance source = membership.get(uuid);
+        int excluded = source != null ? source.id() : lastCompletedInstance.getOrDefault(uuid, -1);
+        MatchInstance target = chooseInstance(excluded);
+        if (target == null) return null; // never requeue into the match just left or create an instance
+
+        if (source != null) {
+            if (!source.game().isEliminated(player)) return null;
+            if (!source.playerStates().transferTo(target.playerStates(), uuid)) return null;
+            final boolean[] detached = {false};
+            source.run(() -> detached[0] = source.game().detachEliminatedSpectator(uuid));
+            if (!detached[0]) {
+                target.playerStates().transferTo(source.playerStates(), uuid);
+                return null;
+            }
+            source.items().removeSpectatorItems(player);
+            membership.remove(uuid, source);
+        }
+
+        target.run(() -> target.game().join(player));
+        if (target.game().isQueued(player) || target.game().isParticipant(player)) {
+            membership.put(uuid, target);
+            lastCompletedInstance.remove(uuid);
+            return target;
+        }
+        // Eligibility was checked synchronously above; this only protects against an unexpected
+        // plugin callback refusing admission. Restore the pre-match snapshot ownership if possible.
+        if (source != null) {
+            target.playerStates().transferTo(source.playerStates(), uuid);
+            source.run(() -> source.game().rejoinDetachedEliminated(uuid));
+            membership.put(uuid, source);
+            source.items().giveSpectatorItems(player);
+        }
+        return null;
+    }
+
+    private MatchInstance chooseInstance(int excludedId) {
+        List<MatchAllocationPolicy.Candidate> candidates = instances.values().stream()
+                .filter(MatchInstance::ready)
+                .map(instance -> MatchAllocationPolicy.snapshot(instance.id(), instance.game().state(),
+                        instance.game().queue().size(), instance.config().maxPlayers,
+                        instance.game().session() != null, instance.resetBarrierComplete()))
+                .toList();
+        return instances.get(MatchAllocationPolicy.choose(candidates, excludedId).orElse(-1));
+    }
+
+    /**
+     * Restores and detaches an eliminated spectator before an external server command is dispatched.
+     * Unlike returnEliminatedToHub, this never teleports or gives internal-lobby items.
+     */
+    public synchronized boolean detachEliminatedForExternalReturn(Player player) {
+        MatchInstance source = membership.get(player.getUniqueId());
+        if (source == null || !source.game().isEliminated(player)) return false;
+        final boolean[] detached = {false};
+        source.run(() -> {
+            boolean restored = source.playerStates().restore(player, false);
+            if (!restored) {
+                player.setGameMode(org.bukkit.GameMode.SURVIVAL);
+                player.setAllowFlight(false);
+                player.setFlying(false);
+                player.setFallDistance(0.0f);
+            }
+            source.items().removeSpectatorItems(player);
+            detached[0] = source.game().detachEliminatedSpectator(player.getUniqueId());
+            if (detached[0]) source.items().purge(player);
+        });
+        if (!detached[0]) return false;
+        membership.remove(player.getUniqueId(), source);
+        return true;
+    }
+
+    /** Returns an eliminated player to the exact configured hub and detaches them from the source runtime. */
+    public synchronized boolean returnEliminatedToHub(Player player) {
+        MatchInstance source = membership.get(player.getUniqueId());
+        if (source == null || !source.game().isEliminated(player) || plugin.hubLocation() == null) return false;
+        if (!plugin.teleportToConfiguredHub(player)) return false;
+        final boolean[] detached = {false};
+        source.run(() -> {
+            boolean restored = source.playerStates().restore(player, false);
+            if (!restored) {
+                player.setGameMode(org.bukkit.GameMode.SURVIVAL);
+                player.setAllowFlight(false);
+                player.setFlying(false);
+                player.setFallDistance(0.0f);
+            }
+            source.items().removeSpectatorItems(player);
+            detached[0] = source.game().detachEliminatedSpectator(player.getUniqueId());
+        });
+        if (!detached[0]) return false;
+        membership.remove(player.getUniqueId(), source);
+        MatchInstance home = primary();
+        if (home != null) home.run(() -> home.lobby().giveLobbyItems(player));
+        return true;
     }
 
     public synchronized void clearMembership(MatchInstance instance) {
@@ -238,14 +362,18 @@ public final class MatchRegistry {
     }
 
     public void handleJoin(Player player) {
+        handleJoin(player, false);
+    }
+
+    public void handleJoin(Player player, boolean authoritativeHubArrival) {
         MatchInstance instance = forPlayer(player);
         if (instance != null) {
-            instance.run(() -> instance.game().handleJoin(player));
+            instance.run(() -> instance.game().handleJoin(player, authoritativeHubArrival));
             return;
         }
         for (MatchInstance candidate : instances.values()) {
             if (candidate.playerStates().has(player.getUniqueId())) {
-                candidate.run(() -> candidate.game().handleJoin(player));
+                candidate.run(() -> candidate.game().handleJoin(player, authoritativeHubArrival));
                 return;
             }
         }
@@ -259,10 +387,10 @@ public final class MatchRegistry {
                         plugin.getLogger().severe("[player-state] Could not migrate pending snapshot for "
                                 + player.getName() + "; restoring it from memory and retaining its source file.");
                     }
-                    home.game().handleJoin(player);
+                    home.game().handleJoin(player, authoritativeHubArrival);
                 });
             } else {
-                home.run(() -> home.game().handleJoin(player));
+                home.run(() -> home.game().handleJoin(player, authoritativeHubArrival));
             }
         }
     }
@@ -285,6 +413,14 @@ public final class MatchRegistry {
     public void tick() {
         for (MatchInstance instance : List.copyOf(instances.values())) {
             instance.tick();
+        }
+        MatchInstance home = primary();
+        if (home != null) {
+            home.run(() -> {
+                for (Player player : plugin.getServer().getOnlinePlayers()) {
+                    if (!isParticipant(player)) home.lobby().giveLobbyItems(player);
+                }
+            });
         }
     }
 

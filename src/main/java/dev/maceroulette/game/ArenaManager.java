@@ -8,6 +8,7 @@ import dev.maceroulette.core.CircleGeometry;
 import dev.maceroulette.core.ConfigModel;
 import dev.maceroulette.core.PlannedBlock;
 import dev.maceroulette.core.SpawnPoint;
+import dev.maceroulette.core.SpectatorBoundaryPolicy;
 import dev.maceroulette.core.Vec2;
 import java.io.File;
 import java.util.ArrayList;
@@ -346,6 +347,19 @@ public final class ArenaManager {
         out.setYaw(CircleGeometry.mirrorYaw(location.getYaw()));
         out.setPitch(CircleGeometry.mirrorPitch(location.getPitch()));
         return out;
+    }
+
+    /** Keeps spectator flight inside the six-face barrier cube; spectator mode otherwise noclips. */
+    public Location clampSpectatorBoundary(Location location) {
+        if (location == null || location.getWorld() == null) return null;
+        World arenaWorld = world();
+        if (arenaWorld == null || !arenaWorld.equals(location.getWorld())) return null;
+        var bounds = SpectatorBoundaryPolicy.bounds(config().centerX, config().centerY, config().centerZ);
+        Location result = location.clone();
+        result.setX(bounds.clampX(location.getX()));
+        result.setY(bounds.clampY(location.getY()));
+        result.setZ(bounds.clampZ(location.getZ()));
+        return result;
     }
 
     /** Keeps a player inside the playable area after a shrink. */
