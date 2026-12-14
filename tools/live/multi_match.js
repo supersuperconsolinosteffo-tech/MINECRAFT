@@ -61,9 +61,9 @@ async function selectMenuItem(bot, slot, expectedName) {
     await rcon.cmd('tp Mra 1000.5 101 0.5');
     bots.Mra.chat('/mr setcenter 1');
     const centerSet = await L.waitChat(/Arena #1 center set to/, 8000);
-    const boundaryOne = L.clean(await rcon.cmd('mrprobe pregenerate-boundary 1'));
-    if (!/BOUNDARY_CHUNKS_READY id=1/.test(boundaryOne)) {
-      throw new Error(`Could not prepare disposable arena #1 boundary chunks: ${boundaryOne}`);
+    const boundaryOne = L.clean(await rcon.cmd('mrprobe pregenerate-setup-chunks 1'));
+    if (!/SETUP_CHUNKS_READY id=1/.test(boundaryOne)) {
+      throw new Error(`Could not prepare disposable arena #1 setup chunks: ${boundaryOne}`);
     }
     const setupLogMark = L.markLog();
     bots.Mra.chat('/mr setup 1');
@@ -83,9 +83,9 @@ async function selectMenuItem(bot, slot, expectedName) {
     await rcon.cmd('tp Mra 1500.5 101 0.5');
     bots.Mra.chat('/mr setcenter 2');
     const secondCenterSet = await L.waitChat(/Arena #2 center set to/, 8000);
-    const boundaryTwo = L.clean(await rcon.cmd('mrprobe pregenerate-boundary 2'));
-    if (!/BOUNDARY_CHUNKS_READY id=2/.test(boundaryTwo)) {
-      throw new Error(`Could not prepare disposable arena #2 boundary chunks: ${boundaryTwo}`);
+    const boundaryTwo = L.clean(await rcon.cmd('mrprobe pregenerate-setup-chunks 2'));
+    if (!/SETUP_CHUNKS_READY id=2/.test(boundaryTwo)) {
+      throw new Error(`Could not prepare disposable arena #2 setup chunks: ${boundaryTwo}`);
     }
     bots.Mra.chat('/mr setup 2');
     const secondSetupDone = await L.waitChat(/Arena #2 and its waiting lobby are ready/, 45000);

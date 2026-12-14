@@ -47,21 +47,26 @@ public final class PaperProbePlugin extends JavaPlugin implements CommandExecuto
             sender.sendMessage("HUB_PROBE_STATUS caller=" + hubCaller + ", calls=" + hubCallCount);
             return true;
         }
-        if (args.length == 2 && args[0].equalsIgnoreCase("pregenerate-boundary")) {
+        if (args.length == 2 && args[0].equalsIgnoreCase("pregenerate-setup-chunks")) {
             MatchInstance instance = gamePlugin.matches().instance(parseArenaId(args[1]));
             if (instance == null) {
-                sender.sendMessage("BOUNDARY_CHUNKS_FAILED no arena instance");
+                sender.sendMessage("SETUP_CHUNKS_FAILED no arena instance");
                 return true;
             }
             var config = instance.config();
             org.bukkit.World world = Bukkit.getWorld(config.arenaWorld);
             if (world == null) {
-                sender.sendMessage("BOUNDARY_CHUNKS_FAILED no world");
+                sender.sendMessage("SETUP_CHUNKS_FAILED no world");
                 return true;
             }
             java.util.Set<Long> chunks = new java.util.HashSet<>();
             for (BlockPos position : BarrierGeometry.spectatorCube(
                     config.centerX, config.centerY, config.centerZ)) {
+                chunks.add((((long) (position.x() >> 4)) << 32) | ((position.z() >> 4) & 0xffffffffL));
+            }
+            int lobbyHalfWidth = config.buildCentralLobby ? 12 : 3;
+            for (BlockPos position : BarrierGeometry.waitingWalls(config.lobbyX,
+                    (int) Math.floor(config.lobbyY), config.lobbyZ, lobbyHalfWidth)) {
                 chunks.add((((long) (position.x() >> 4)) << 32) | ((position.z() >> 4) & 0xffffffffL));
             }
             boolean loaded = true;
@@ -70,7 +75,7 @@ public final class PaperProbePlugin extends JavaPlugin implements CommandExecuto
                 int chunkZ = (int) packed;
                 loaded &= world.loadChunk(chunkX, chunkZ, true);
             }
-            sender.sendMessage((loaded ? "BOUNDARY_CHUNKS_READY" : "BOUNDARY_CHUNKS_FAILED")
+            sender.sendMessage((loaded ? "SETUP_CHUNKS_READY" : "SETUP_CHUNKS_FAILED")
                     + " id=" + instance.id() + " chunks=" + chunks.size());
             return true;
         }
