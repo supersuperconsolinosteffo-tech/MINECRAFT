@@ -62,7 +62,10 @@ async function selectMenuItem(bot, slot, expectedName) {
     bots.Mra.chat('/mr setcenter 1');
     const centerSet = await L.waitChat(/Arena #1 center set to/, 8000);
     bots.Mra.chat('/mr setup 1');
-    const setupDone = await L.waitChat(/Arena #1 and its waiting lobby are ready/, 15000);
+    const setupDone = await L.waitChat(/Arena #1 and its waiting lobby are ready/, 45000);
+    if (!setupDone) {
+      throw new Error(`Arena #1 setup did not complete; recent chat: ${L.chatTexts().slice(-16).join(' | ')}`);
+    }
 
     // Matchmaking exposes only explicitly configured, successfully generated arena slots.
     // Configure #2 at a distant disposable-world offset so isolation assertions use real arenas.
@@ -73,7 +76,11 @@ async function selectMenuItem(bot, slot, expectedName) {
     bots.Mra.chat('/mr setcenter 2');
     const secondCenterSet = await L.waitChat(/Arena #2 center set to/, 8000);
     bots.Mra.chat('/mr setup 2');
-    const secondSetupDone = await L.waitChat(/Arena #2 and its waiting lobby are ready/, 15000);
+    const secondSetupDone = await L.waitChat(/Arena #2 and its waiting lobby are ready/, 45000);
+    if (!secondLobbySet || !secondCenterSet || !secondSetupDone) {
+      throw new Error(`Arena #2 setup failed: lobby=${!!secondLobbySet} center=${!!secondCenterSet}`
+        + ` setup=${!!secondSetupDone}; recent chat: ${L.chatTexts().slice(-16).join(' | ')}`);
+    }
 
     const generated = process.env.MR_PLUGIN_DIR
       ? require('fs').existsSync(`${process.env.MR_PLUGIN_DIR}/config.yml`)

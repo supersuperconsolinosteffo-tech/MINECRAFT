@@ -1544,6 +1544,10 @@ public final class Tests {
                             && gameMace.contains("tag(meta, KIND_MACE)"));
             check("ordinary untagged maces cannot enter the return-mace handler",
                     listener.contains("plugin.items().isHubReturnMace(item)"));
+            check("ordinary mace combat still uses the gameplay material check",
+                    itemFactory.contains("public boolean isMace(ItemStack stack)")
+                            && itemFactory.contains("stack.getType() == Material.MACE")
+                            && listener.contains("plugin.items().isMace("));
 
             int actionsStart = listener.indexOf("private void useSpectatorAction(Player player, ItemStack item)");
             int actionsEnd = listener.indexOf("\n    /**", actionsStart);
