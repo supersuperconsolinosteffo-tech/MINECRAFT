@@ -55,14 +55,14 @@ async function selectMenuItem(bot, slot, expectedName) {
       `sidebar=${bots.Mra.scoreboard?.sidebar?.name || 'none'}`);
 
     // Follow the owner guide on a clean generated data folder, using only in-game commands.
-    await rcon.cmd('tp Mra 0.5 121 40.5');
-    bots.Mra.chat('/mr setlobby');
-    const lobbySet = await L.waitChat(/Lobby location set to your position/, 8000);
+    await rcon.cmd('tp Mra 0.5 121 70.5');
+    bots.Mra.chat('/mr setlobby 1');
+    const lobbySet = await L.waitChat(/Arena #1 awaiting lobby set/, 8000);
     await rcon.cmd('tp Mra 0.5 101 0.5');
-    bots.Mra.chat('/mr setcenter');
-    const centerSet = await L.waitChat(/Arena center set to/, 8000);
-    bots.Mra.chat('/mr setup');
-    const setupDone = await L.waitChat(/Setup complete: arena and lobby generated/, 15000);
+    bots.Mra.chat('/mr setcenter 1');
+    const centerSet = await L.waitChat(/Arena #1 center set to/, 8000);
+    bots.Mra.chat('/mr setup 1');
+    const setupDone = await L.waitChat(/Arena #1 and its waiting lobby are ready/, 15000);
     const generated = process.env.MR_PLUGIN_DIR
       ? require('fs').existsSync(`${process.env.MR_PLUGIN_DIR}/config.yml`)
         && require('fs').existsSync(`${process.env.MR_PLUGIN_DIR}/messages.yml`)
@@ -73,7 +73,7 @@ async function selectMenuItem(bot, slot, expectedName) {
 
     // Existing connected clients are not the representative new-player experience: move the
     // operator into the generated lobby and reconnect, then join the remaining clients after setup.
-    await rcon.cmd('tp Mra 0.5 120 40.5');
+    await rcon.cmd('tp Mra 0.5 120 70.5');
     bots.Mra.quit();
     await L.sleep(400);
     bots.Mra = await L.join('Mra');
