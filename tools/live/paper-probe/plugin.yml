@@ -6,3 +6,5 @@ depend: [MaceRoulette]
 commands:
   mrprobe:
     description: Disposable integration assertions only.
+  hub:
+    description: Test-only stand-in for the server's external hub command.

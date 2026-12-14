@@ -1512,6 +1512,39 @@ public final class Tests {
                     ? listener.substring(dispatchStart, dispatchEnd) : "";
             check("network command is dispatched as the player", dispatch.contains(
                     "Bukkit.dispatchCommand(player, command)"));
+            check("network dispatch has no coordinate teleport fallback", !dispatch.contains("teleport(")
+                    && !dispatch.contains("plugin.returnPlayer"));
+
+            String commands = java.nio.file.Files.readString(java.nio.file.Path.of(
+                    "src/main/java/dev/maceroulette/command/MaceRouletteCommand.java"));
+            int setHubStart = commands.indexOf("private void setHub(CommandSender sender)");
+            int setHubEnd = commands.indexOf("private void setup(CommandSender sender, String[] args)", setHubStart);
+            String setHub = setHubStart >= 0 && setHubEnd > setHubStart
+                    ? commands.substring(setHubStart, setHubEnd) : "";
+            check("/mr sethub still saves the plugin's internal hub coordinates",
+                    setHub.contains("getConfig().set(\"hub.world\"")
+                            && setHub.contains("getConfig().set(\"hub.x\"")
+                            && setHub.contains("getConfig().set(\"hub.y\"")
+                            && setHub.contains("getConfig().set(\"hub.z\"")
+                            && !setHub.contains("NetworkHubCommand"));
+
+            String itemFactory = java.nio.file.Files.readString(java.nio.file.Path.of(
+                    "src/main/java/dev/maceroulette/game/ItemFactory.java"));
+            int returnItemStart = itemFactory.indexOf("public ItemStack hubReturnMace()");
+            int returnItemEnd = itemFactory.indexOf("public ItemStack playAgainItem()", returnItemStart);
+            String returnItem = returnItemStart >= 0 && returnItemEnd > returnItemStart
+                    ? itemFactory.substring(returnItemStart, returnItemEnd) : "";
+            int gameMaceStart = itemFactory.indexOf("public ItemStack mace()");
+            int gameMaceEnd = itemFactory.indexOf("public ItemStack windCharge()", gameMaceStart);
+            String gameMace = gameMaceStart >= 0 && gameMaceEnd > gameMaceStart
+                    ? itemFactory.substring(gameMaceStart, gameMaceEnd) : "";
+            check("lobby return mace and gameplay mace retain distinct PDC identities",
+                    !ItemFactory.KIND_HUB_RETURN.equals(ItemFactory.KIND_MACE)
+                            && returnItem.contains("tag(meta, KIND_HUB_RETURN)")
+                            && gameMace.contains("tag(meta, KIND_MACE)"));
+            check("ordinary untagged maces cannot enter the return-mace handler",
+                    listener.contains("plugin.items().isHubReturnMace(item)"));
+
             int actionsStart = listener.indexOf("private void useSpectatorAction(Player player, ItemStack item)");
             int actionsEnd = listener.indexOf("\n    /**", actionsStart);
             String actions = actionsStart >= 0 && actionsEnd > actionsStart
@@ -1859,6 +1892,21 @@ public final class Tests {
         checkEquals("exact selected ready arena with 2 queued starts",
                 ArenaForceStartPolicy.Decision.START,
                 ArenaForceStartPolicy.evaluate(3, 3, true, GameState.COUNTDOWN, false, 2, 8));
+        checkEquals("four queued players can be force-started",
+                ArenaForceStartPolicy.Decision.START,
+                ArenaForceStartPolicy.evaluate(3, 3, true, GameState.WAITING, false, 4, 8));
+        boolean allArenaIdsAccepted = true;
+        for (int arenaId = 1; arenaId <= 8; arenaId++) {
+            if (!ArenaSlot.validId(arenaId) || ArenaForceStartPolicy.evaluate(arenaId, arenaId, true,
+                    GameState.WAITING, false, 2, 8) != ArenaForceStartPolicy.Decision.START) {
+                allArenaIdsAccepted = false;
+            }
+        }
+        check("arena IDs 1 through 8 each allow an isolated two-player force start", allArenaIdsAccepted);
+        checkEquals("arena ID zero is rejected", ArenaForceStartPolicy.Decision.WRONG_ARENA,
+                ArenaForceStartPolicy.evaluate(0, 0, true, GameState.WAITING, false, 2, 8));
+        checkEquals("arena ID nine is rejected", ArenaForceStartPolicy.Decision.WRONG_ARENA,
+                ArenaForceStartPolicy.evaluate(9, 9, true, GameState.WAITING, false, 2, 8));
         checkEquals("exact selected ready arena can start from WAITING",
                 ArenaForceStartPolicy.Decision.START,
                 ArenaForceStartPolicy.evaluate(3, 3, true, GameState.WAITING, false, 2, 8));
@@ -1874,6 +1922,9 @@ public final class Tests {
         checkEquals("running session cannot be force-started",
                 ArenaForceStartPolicy.Decision.NOT_WAITING,
                 ArenaForceStartPolicy.evaluate(3, 3, true, GameState.ROUND_INTRO, true, 4, 8));
+        checkEquals("an active session is refused even if its state is anomalously WAITING",
+                ArenaForceStartPolicy.Decision.NOT_WAITING,
+                ArenaForceStartPolicy.evaluate(3, 3, true, GameState.WAITING, true, 4, 8));
         checkEquals("resetting state is not eligible",
                 ArenaForceStartPolicy.Decision.NOT_WAITING,
                 ArenaForceStartPolicy.evaluate(3, 3, true, GameState.RESETTING, false, 4, 8));
@@ -1883,6 +1934,36 @@ public final class Tests {
         checkEquals("selected arena maximum remains enforced",
                 ArenaForceStartPolicy.Decision.TOO_MANY,
                 ArenaForceStartPolicy.evaluate(3, 3, true, GameState.WAITING, false, 9, 8));
+        try {
+            String command = java.nio.file.Files.readString(java.nio.file.Path.of(
+                    "src/main/java/dev/maceroulette/command/MaceRouletteCommand.java"));
+            int forceStartBegin = command.indexOf("private void forceStart(CommandSender sender, String[] args)");
+            int forceStartEnd = command.indexOf("private void stop(CommandSender sender)", forceStartBegin);
+            String forceStart = forceStartBegin >= 0 && forceStartEnd > forceStartBegin
+                    ? command.substring(forceStartBegin, forceStartEnd) : "";
+            String game = java.nio.file.Files.readString(java.nio.file.Path.of(
+                    "src/main/java/dev/maceroulette/game/GameManager.java"));
+            int gameForceBegin = game.indexOf("public boolean forceStart(org.bukkit.command.CommandSender sender)");
+            int gameForceEnd = game.indexOf("private boolean start(", gameForceBegin);
+            String gameForce = gameForceBegin >= 0 && gameForceEnd > gameForceBegin
+                    ? game.substring(gameForceBegin, gameForceEnd) : "";
+            check("/mr forcestart and /mr fs require exactly one explicit arena ID",
+                    command.contains("case \"forcestart\", \"fs\" -> forceStart(sender, args);")
+                            && forceStart.contains("if (args.length != 2)"));
+            check("force-start enforces its permission and routes only to the selected instance",
+                    forceStart.contains("requireAdmin(sender, \"forcestart\")")
+                            && forceStart.contains("instance.run(() ->")
+                            && forceStart.contains("instance.game().forceStart(sender)")
+                            && !forceStart.contains("plugin.game().forceStart"));
+            int eligibilityCheck = gameForce.indexOf("if (decision != StartPolicy.Decision.START)");
+            int countdownCancellation = gameForce.indexOf("countdownTask.cancel()");
+            check("force-start cancels only the selected countdown after passing eligibility checks",
+                    eligibilityCheck >= 0 && countdownCancellation > eligibilityCheck
+                            && gameForce.contains("countdownTask = null")
+                            && gameForce.contains("return startMatch(true,"));
+        } catch (java.io.IOException failure) {
+            check("arena force-start implementation source is available for regression checks", false);
+        }
 
         MatchSession twoRealParticipants = new MatchSession(8, false);
         UUID first = UUID.fromString("00000000-0000-0000-0000-000000000101");

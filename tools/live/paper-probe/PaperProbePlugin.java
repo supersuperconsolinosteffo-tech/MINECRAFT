@@ -19,6 +19,8 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class PaperProbePlugin extends JavaPlugin implements CommandExecutor {
     private MaceRoulettePlugin gamePlugin;
     private volatile String result = "NOT_RUN";
+    private volatile String hubCaller = "NONE";
+    private int hubCallCount;
 
     @Override
     public void onEnable() {
@@ -27,10 +29,33 @@ public final class PaperProbePlugin extends JavaPlugin implements CommandExecuto
             throw new IllegalStateException("MaceRoulette dependency did not enable");
         }
         getCommand("mrprobe").setExecutor(this);
+        getCommand("hub").setExecutor(this);
     }
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (command.getName().equalsIgnoreCase("hub")) {
+            hubCaller = sender instanceof Player ? sender.getName() : "CONSOLE";
+            hubCallCount++;
+            if (sender instanceof Player) sender.sendMessage("HUB_PROBE_OK");
+            else sender.sendMessage("HUB_PROBE_NOT_PLAYER");
+            return true;
+        }
+        if (args.length == 1 && args[0].equalsIgnoreCase("hub-status")) {
+            sender.sendMessage("HUB_PROBE_STATUS caller=" + hubCaller + ", calls=" + hubCallCount);
+            return true;
+        }
+        if (args.length == 2 && args[0].equalsIgnoreCase("give-hub-mace")) {
+            Player target = Bukkit.getPlayerExact(args[1]);
+            MatchInstance instance = gamePlugin.matches().primary();
+            if (target == null || instance == null) {
+                sender.sendMessage("hub mace probe requires an online player and primary instance");
+                return true;
+            }
+            instance.run(() -> instance.lobby().giveHubReturnMace(target));
+            sender.sendMessage("HUB_MACE_GIVEN " + target.getName());
+            return true;
+        }
         if (args.length == 1 && args[0].equalsIgnoreCase("status")) {
             sender.sendMessage("PROBE_RESULT " + result);
             return true;

@@ -67,9 +67,11 @@ async function selectMenuItem(bot, slot, expectedName) {
       ? require('fs').existsSync(`${process.env.MR_PLUGIN_DIR}/config.yml`)
         && require('fs').existsSync(`${process.env.MR_PLUGIN_DIR}/messages.yml`)
       : true;
+    const setupArenaStatus = L.clean(await rcon.cmd('maceroulette arenas'));
+    const recentSetupChat = L.chatTexts().slice(-12).join(' | ').slice(-700);
     record('clean install generated config and setup works using the documented owner flow',
       !!lobbySet && !!centerSet && !!setupDone && generated,
-      `lobby=${!!lobbySet} center=${!!centerSet} setup=${!!setupDone} config=${generated}`);
+      `lobby=${!!lobbySet} center=${!!centerSet} setup=${!!setupDone} config=${generated}; arenas=${setupArenaStatus.slice(0, 450)}; chat=${recentSetupChat}`);
 
     // Existing connected clients are not the representative new-player experience: move the
     // operator into the generated lobby and reconnect, then join the remaining clients after setup.
@@ -109,9 +111,11 @@ async function selectMenuItem(bot, slot, expectedName) {
       /#1 COUNTDOWN.*4\/8/.test(current) && countdownNotices() === noticesBefore,
       `${row(current, 1)}; countdown notices ${noticesBefore}->${countdownNotices()}`);
 
-    bots.Mra.chat('/mr start');
+    L.resetChat();
+    bots.Mra.chat('/mr forcestart 1');
     const firstStart = await L.waitChat(/MACE ROULETTE - 4 players/, 12000);
-    record('Match A starts immediately with four players', !!firstStart, firstStart?.[0] || 'no start message');
+    record('Force Start for arena 1 starts its four-player countdown using the normal match lifecycle',
+      !!firstStart, firstStart?.[0] || 'no start message');
 
     // Use Quick Join for the first B member (which creates a new runtime), then select Match #2
     // explicitly for the remaining three, proving both selector admission paths.
@@ -203,6 +207,21 @@ async function selectMenuItem(bot, slot, expectedName) {
       bots.Mra.entity && Math.abs(bots.Mra.entity.position.y - 120) < 3,
       bots.Mra.entity ? `y=${bots.Mra.entity.position.y.toFixed(1)}` : 'no player entity');
 
+    await rcon.cmd('mrprobe give-hub-mace Mra');
+    await L.sleep(300);
+    L.resetChat();
+    const lobbyPositionBeforeHub = bots.Mra.entity.position.clone();
+    bots.Mra.setQuickBarSlot(8);
+    bots.Mra.activateItem();
+    const hubCommandConfirmed = await L.waitChat(/HUB_PROBE_OK/, 5000);
+    const hubProbeStatus = L.clean(await rcon.cmd('mrprobe hub-status'));
+    await L.sleep(300);
+    const lobbyPositionAfterHub = bots.Mra.entity.position;
+    const unchangedByPlugin = lobbyPositionBeforeHub.distanceTo(lobbyPositionAfterHub) < 1.5;
+    record('tagged lobby return mace executes /hub as the player without plugin-side teleport',
+      !!hubCommandConfirmed && /caller=Mra, calls=1/.test(hubProbeStatus) && unchangedByPlugin,
+      `${hubCommandConfirmed?.[0] || 'no hub response'}; ${hubProbeStatus}; moved=${!unchangedByPlugin}`);
+
     // Stop primary Match #1, then fill it to its eight-player cap. A ninth test client explicitly
     // tries #1; the selector must reject it rather than exceed capacity or corrupt the queue.
     await rcon.cmd('maceroulette stop');
@@ -216,9 +235,14 @@ async function selectMenuItem(bot, slot, expectedName) {
     current = await status(rcon);
     record('ninth player cannot enter a full eight-player instance',
       /#1 COUNTDOWN.*8\/8/.test(current) && !/#1 .*9\/8/.test(current), row(current, 1));
-    bots.Mra.chat('/mr start');
-    const eightStart = await L.waitChat(/MACE ROULETTE - 8 players/, 12000);
-    record('an eight-player match starts successfully', !!eightStart, eightStart?.[0] || 'no start message');
+    // Force-start is player-scoped and cannot take a running arena down with another command.
+    L.resetChat();
+    bots.Mra.chat('/mr fs 1');
+    const runningRejected = await L.waitChat(/already|running|not waiting/i, 5000);
+    const stillRunning = await status(rcon);
+    record('force-start refuses a running arena without changing its active match',
+      !!runningRejected && /#1 (?:ROUND_INTRO|ATTACK|DEFENSE|COMPLETE)/.test(stillRunning),
+      `${runningRejected?.[0] || 'no rejection message'}; ${row(stillRunning, 1)}`);
 
     // Inject one invalid block-data journal entry through a test-only Paper plugin. Real journal
     // restore fails and remains RESETTING; the normal /mr repair command retries, and the selector

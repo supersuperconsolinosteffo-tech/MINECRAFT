@@ -10,7 +10,7 @@ The GitHub-hosted runner can reach Paper's download API even though the local Ar
 
 ## Suites
 
-- `multi_match.js`: documented lobby/arena setup, compass/sidebar, selector clicks, countdown admission, two independent matches, cross-match damage, per-match swap inventory, disconnect/rejoin spectator, independent reset/restoration, arena reuse, Play Again, Back to Lobby, exact eight-player capacity and rejected ninth selector entry.
+- `multi_match.js`: documented lobby/arena setup, compass/sidebar, selector clicks, countdown admission, arena-specific `/mr forcestart 1` and `/mr fs 1` lifecycle/refusal, two independent matches, cross-match damage, per-match swap inventory, disconnect/rejoin spectator, independent reset/restoration, arena reuse, Play Again, Back to Lobby, return-mace `/hub` dispatch verified as the real player using a test-only hub command, exact eight-player capacity and rejected ninth selector entry.
 - `fix_match.js`: real mace-smash elimination through normal gameplay, victory/spectator/return lifecycle, cleanup and an immediately subsequent match.
 - `shutdown_prepare.js` + `shutdown_verify.js`: stage two live matches with unique player inventory markers, shut Paper down while both are active, restart the same server/world, reconnect real clients and check the saved marker inventories, tagged-item cleanup and WAITING recovery.
 - Native NPC packet rendering and SkinRestorer lookup are not covered by this legacy live-client harness; validate them separately on the exact target Paper/API versions. Citizens integration was retired and is not a supported runtime path.
