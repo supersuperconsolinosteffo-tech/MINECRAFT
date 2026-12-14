@@ -57,21 +57,35 @@ async function selectMenuItem(bot, slot, expectedName) {
     // Follow the owner guide on a clean generated data folder, using only in-game commands.
     await rcon.cmd('tp Mra 0.5 121 70.5');
     bots.Mra.chat('/mr setlobby 1');
-    const lobbySet = await L.waitChat(/Arena #1 awaiting lobby set/, 8000);
+    const lobbySet = await L.waitChat(/Arena #1 (?:awaiting|waiting) lobby set/, 8000);
     await rcon.cmd('tp Mra 0.5 101 0.5');
     bots.Mra.chat('/mr setcenter 1');
     const centerSet = await L.waitChat(/Arena #1 center set to/, 8000);
     bots.Mra.chat('/mr setup 1');
     const setupDone = await L.waitChat(/Arena #1 and its waiting lobby are ready/, 15000);
+
+    // Matchmaking exposes only explicitly configured, successfully generated arena slots.
+    // Configure #2 at a distant disposable-world offset so isolation assertions use real arenas.
+    await rcon.cmd('tp Mra 200.5 121 70.5');
+    bots.Mra.chat('/mr setlobby 2');
+    const secondLobbySet = await L.waitChat(/Arena #2 (?:awaiting|waiting) lobby set/, 8000);
+    await rcon.cmd('tp Mra 200.5 101 0.5');
+    bots.Mra.chat('/mr setcenter 2');
+    const secondCenterSet = await L.waitChat(/Arena #2 center set to/, 8000);
+    bots.Mra.chat('/mr setup 2');
+    const secondSetupDone = await L.waitChat(/Arena #2 and its waiting lobby are ready/, 15000);
+
     const generated = process.env.MR_PLUGIN_DIR
       ? require('fs').existsSync(`${process.env.MR_PLUGIN_DIR}/config.yml`)
         && require('fs').existsSync(`${process.env.MR_PLUGIN_DIR}/messages.yml`)
       : true;
     const setupArenaStatus = L.clean(await rcon.cmd('maceroulette arenas'));
-    const recentSetupChat = L.chatTexts().slice(-12).join(' | ').slice(-700);
-    record('clean install generated config and setup works using the documented owner flow',
-      !!lobbySet && !!centerSet && !!setupDone && generated,
-      `lobby=${!!lobbySet} center=${!!centerSet} setup=${!!setupDone} config=${generated}; arenas=${setupArenaStatus.slice(0, 450)}; chat=${recentSetupChat}`);
+    const bothConfigured = /#1 READY/.test(setupArenaStatus) && /#2 READY/.test(setupArenaStatus);
+    const recentSetupChat = L.chatTexts().slice(-16).join(' | ').slice(-900);
+    record('clean install configures two isolated arenas using the documented owner flow',
+      !!lobbySet && !!centerSet && !!setupDone && !!secondLobbySet && !!secondCenterSet
+        && !!secondSetupDone && bothConfigured && generated,
+      `a1=${!!lobbySet}/${!!centerSet}/${!!setupDone} a2=${!!secondLobbySet}/${!!secondCenterSet}/${!!secondSetupDone} config=${generated}; arenas=${setupArenaStatus.slice(0, 500)}; chat=${recentSetupChat}`);
 
     // Existing connected clients are not the representative new-player experience: move the
     // operator into the generated lobby and reconnect, then join the remaining clients after setup.
@@ -126,9 +140,10 @@ async function selectMenuItem(bot, slot, expectedName) {
       /#1 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(current)
         && /#2 COUNTDOWN.*4\/8/.test(current), current.replace(/\s+/g, ' ').slice(0, 260));
 
-    bots.Mre.chat('/mr start');
+    L.resetChat();
+    bots.Mre.chat('/mr fs 2');
     const secondStart = await L.waitChat(/MACE ROULETTE - 4 players/, 12000);
-    record('Match B starts independently in the same Paper process', !!secondStart,
+    record('the /mr fs alias starts only explicitly selected arena 2 beside active arena 1', !!secondStart,
       secondStart?.[0] || 'no start message');
     current = await online(rcon, (text) => /#1 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(text)
       && /#2 (?:ROUND_INTRO|ASSASSIN_ANNOUNCE|MACE_TRAVEL|ATTACK|ROUND_RESOLVING|SHRINKING)/.test(text), 10000);
