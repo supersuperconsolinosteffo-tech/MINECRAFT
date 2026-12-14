@@ -14,10 +14,18 @@ const count = (bot, name) => bot.inventory.items().filter((item) => item.name ==
     const markerResults = NAMES.map((name, index) => count(bots[name], 'diamond') === index + 1);
     L.record('Paper restart restored each online participant original inventory snapshot',
       markerResults.every(Boolean), NAMES.map((name, index) => `${name}:${count(bots[name], 'diamond')}/${index + 1}`).join(' '));
-    const gameItemTotals = NAMES.map((name) => ['mace', 'wind_charge', 'echo_shard']
-      .reduce((sum, item) => sum + count(bots[name], item), 0));
-    L.record('no tagged match combat/swap items survived shutdown cleanup',
-      gameItemTotals.every((total) => total === 0), gameItemTotals.join(','));
+    const itemStatuses = [];
+    for (const name of NAMES) {
+      itemStatuses.push(L.clean(await rcon.cmd(`mrprobe item-status ${name}`)));
+    }
+    const itemCounts = itemStatuses.map((status) => {
+      const match = status.match(/hubReturn=(\d+) gameMace=(\d+) windCharge=(\d+) gameSwap=(\d+) ordinaryMace=(\d+)/);
+      return match ? match.slice(1).map(Number) : null;
+    });
+    L.record('shutdown cleanup removes match-tagged gear and preserves one tagged lobby return mace',
+      itemCounts.every((counts) => counts && counts[0] === 1
+        && counts[1] === 0 && counts[2] === 0 && counts[3] === 0 && counts[4] === 0),
+      itemStatuses.map((status, index) => `${NAMES[index]}:${status}`).join(' | '));
     const states = L.clean(await rcon.cmd('maceroulette matches'));
     L.record('all runtimes restart in an allocatable WAITING state',
       !/#\d+ (?:RESETTING|COMPLETE|ATTACK|ROUND_INTRO|COUNTDOWN)/.test(states)

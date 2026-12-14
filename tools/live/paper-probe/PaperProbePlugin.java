@@ -90,6 +90,30 @@ public final class PaperProbePlugin extends JavaPlugin implements CommandExecuto
             sender.sendMessage("HUB_MACE_GIVEN " + target.getName());
             return true;
         }
+        if (args.length == 2 && args[0].equalsIgnoreCase("item-status")) {
+            Player target = Bukkit.getPlayerExact(args[1]);
+            if (target == null) {
+                sender.sendMessage("ITEM_STATUS_FAILED player-not-online");
+                return true;
+            }
+            int hubReturn = 0;
+            int gameMace = 0;
+            int windCharge = 0;
+            int gameSwap = 0;
+            int ordinaryMace = 0;
+            for (org.bukkit.inventory.ItemStack item : target.getInventory().getContents()) {
+                if (item == null || item.getType().isAir()) continue;
+                if (gamePlugin.items().isHubReturnMace(item)) hubReturn += item.getAmount();
+                else if (gamePlugin.items().isGameMace(item)) gameMace += item.getAmount();
+                else if (gamePlugin.items().isGameWindCharge(item)) windCharge += item.getAmount();
+                else if (gamePlugin.items().isGameSwap(item)) gameSwap += item.getAmount();
+                else if (item.getType() == org.bukkit.Material.MACE) ordinaryMace += item.getAmount();
+            }
+            sender.sendMessage("ITEM_STATUS player=" + target.getName() + " hubReturn=" + hubReturn
+                    + " gameMace=" + gameMace + " windCharge=" + windCharge + " gameSwap=" + gameSwap
+                    + " ordinaryMace=" + ordinaryMace);
+            return true;
+        }
         if (args.length == 1 && args[0].equalsIgnoreCase("status")) {
             sender.sendMessage("PROBE_RESULT " + result);
             return true;
